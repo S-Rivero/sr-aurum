@@ -54,12 +54,12 @@ from sr_aurum.backtest import run_backtest
 
 strategy = load_strategy("config/strategies/dev_smoke.yaml")
 print(strategy.base_tf)        # 1h
-print(strategy.warmup_reqs)    # {'1h': 104, '4h': 300}
+print(strategy.warmup_reqs)    # {'1h': 140, '4h': 300}
 
 result = run_backtest(strategy, {"1h": df_1h, "4h": df_4h})
 ```
 
-Hay 10 indicadores y 27 reglas. Agregar uno es agregar un archivo: se
+Hay 10 indicadores y 26 reglas. Agregar uno es agregar un archivo: se
 auto-registra, no hay switch central.
 
 ---

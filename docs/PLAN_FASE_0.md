@@ -121,7 +121,7 @@ Los ocho puntos, y que se hizo con cada uno.
    de lo pedido: compara el PREFIJO ENTERO `[0..t]`, no solo el punto `t`. Un
    rolling centrado de radio `w` rompe la invariancia en los ultimos `w`
    indices, asi que comparar solo `t` dejaba pasar casos. Cubre los 10 calculos
-   y las 27 reglas, mas dos meta-tests que registran look-ahead a proposito.
+   y las 26 reglas, mas dos meta-tests que registran look-ahead a proposito.
 3. **Los fixtures son guard de regresion, no de correccion.** La regla de
    precedencia esta escrita en el docstring del test, en `CLAUDE.md` y en la
    tabla de deuda conocida: cuando la referencia externa discrepe, gana la
