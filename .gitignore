@@ -1,0 +1,42 @@
+# === SECRETOS — critico ===
+.env
+.env.*
+!.env.example
+secrets/
+*.key
+*.pem
+
+# === Estado local: bases de datos ===
+# Ninguna .db entra a git. El estado es local y reconstruible; ademas
+# guarda credenciales y PnL real.
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+data/
+
+# === Entornos ===
+.venv/
+venv/
+env/
+
+# === Python ===
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+
+# === Herramientas ===
+.pytest_cache/
+.hypothesis/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# === Sistema operativo / editor ===
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

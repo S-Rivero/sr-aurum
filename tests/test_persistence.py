@@ -1,0 +1,137 @@
+"""
+Conexion a SQLite y versionado de esquema.
+
+Lo que se prueba aca no es SQLite: son las dos cosas que SQLite hace mal por
+defecto y que importan para un ledger.
+
+1. `foreign_keys` viene APAGADO por defecto. Un FK declarado sin el pragma es
+   decorativo: acepta huerfanos sin chistar. Aurum tenia cinco FK declarados
+   y ninguno activo.
+2. No hay migraciones. Sin `user_version`, cambiar el esquema de una tabla con
+   anios de velas adentro se vuelve una operacion manual y riesgosa.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+
+import pytest
+
+from sr_aurum.persistence import connect, migrate, schema_version
+
+
+@pytest.fixture
+def conn(tmp_path):
+    c = connect(tmp_path / "state.db")
+    yield c
+    c.close()
+
+
+# ---------------------------------------------------------------------------
+# 1. Pragmas
+# ---------------------------------------------------------------------------
+
+
+def test_foreign_keys_are_enforced(conn):
+    conn.executescript(
+        """
+        CREATE TABLE parent (id INTEGER PRIMARY KEY);
+        CREATE TABLE child (id INTEGER PRIMARY KEY, parent_id INTEGER REFERENCES parent(id));
+        """
+    )
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute("INSERT INTO child (id, parent_id) VALUES (1, 999)")
+
+
+def test_wal_is_enabled(conn):
+    assert conn.execute("PRAGMA journal_mode").fetchone()[0].lower() == "wal"
+
+
+def test_rows_are_accessible_by_name(conn):
+    conn.execute("CREATE TABLE t (a INTEGER, b TEXT)")
+    conn.execute("INSERT INTO t VALUES (1, 'x')")
+    row = conn.execute("SELECT * FROM t").fetchone()
+    assert row["a"] == 1
+    assert row["b"] == "x"
+
+
+def test_parent_directory_is_created(tmp_path):
+    c = connect(tmp_path / "nested" / "deep" / "state.db")
+    c.close()
+    assert (tmp_path / "nested" / "deep" / "state.db").is_file()
+
+
+def test_read_only_connection_rejects_writes(tmp_path):
+    path = tmp_path / "state.db"
+    w = connect(path)
+    w.execute("CREATE TABLE t (a INTEGER)")
+    w.commit()
+    w.close()
+
+    r = connect(path, read_only=True)
+    try:
+        with pytest.raises(sqlite3.OperationalError):
+            r.execute("INSERT INTO t VALUES (1)")
+    finally:
+        r.close()
+
+
+# ---------------------------------------------------------------------------
+# 2. Migraciones
+# ---------------------------------------------------------------------------
+
+
+def test_fresh_database_starts_at_zero(conn):
+    assert schema_version(conn) == 0
+
+
+def test_migrations_apply_in_order(conn):
+    migrations = [
+        (1, "CREATE TABLE a (id INTEGER PRIMARY KEY);"),
+        (2, "CREATE TABLE b (id INTEGER PRIMARY KEY);"),
+    ]
+    assert migrate(conn, migrations) == 2
+    tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    assert {"a", "b"} <= tables
+
+
+def test_migrations_are_idempotent(conn):
+    migrations = [(1, "CREATE TABLE a (id INTEGER PRIMARY KEY);")]
+    migrate(conn, migrations)
+    assert migrate(conn, migrations) == 1  # segunda corrida: no re-ejecuta
+
+
+def test_only_pending_migrations_run(conn):
+    migrate(conn, [(1, "CREATE TABLE a (id INTEGER PRIMARY KEY);")])
+    migrate(
+        conn,
+        [
+            (1, "CREATE TABLE a (id INTEGER PRIMARY KEY);"),  # ya aplicada: si corriera, falla
+            (2, "CREATE TABLE b (id INTEGER PRIMARY KEY);"),
+        ],
+    )
+    assert schema_version(conn) == 2
+
+
+def test_a_failed_migration_leaves_the_previous_version(conn):
+    migrate(conn, [(1, "CREATE TABLE a (id INTEGER PRIMARY KEY);")])
+    with pytest.raises(sqlite3.Error):
+        migrate(conn, [(2, "ESTO NO ES SQL VALIDO;")])
+    assert schema_version(conn) == 1
+
+
+def test_callable_migrations_are_supported(conn):
+    def step(c):
+        c.execute("CREATE TABLE built_in_python (id INTEGER PRIMARY KEY)")
+
+    assert migrate(conn, [(1, step)]) == 1
+    tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    assert "built_in_python" in tables
+
+
+def test_migrations_run_sorted_even_if_declared_out_of_order(conn):
+    migrations = [
+        (2, "CREATE TABLE b (id INTEGER PRIMARY KEY, a_id INTEGER REFERENCES a(id));"),
+        (1, "CREATE TABLE a (id INTEGER PRIMARY KEY);"),
+    ]
+    assert migrate(conn, migrations) == 2

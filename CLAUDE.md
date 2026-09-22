@@ -1,0 +1,214 @@
+# CLAUDE.md — sr-aurum
+
+Guia de trabajo para el asistente. Leer entero antes del primer cambio.
+
+Sistema de trading algoritmico, un operador, capital de USD 1.000 a 3.000.
+Objetivo formal: **maximizar CAGR sujeto a una restriccion de drawdown maximo**.
+CAGR solo no es optimizable (cualquier edge positivo sube su CAGR con leverage
+hasta reventar); el drawdown es la restriccion que hace que el problema este
+bien planteado.
+
+---
+
+## 1. Invariantes duras
+
+No se negocian. Un cambio que las rompa no entra, aunque los tests pasen.
+
+1. **Sin look-ahead.** Toda vela usada para decidir esta CERRADA. El guard
+   generico es `tests/test_truncation_invariance.py`: el valor en `t` no puede
+   cambiar cuando se agregan velas posteriores a `t`. Un indicador o una regla
+   nueva tiene que quedar cubierto ahi.
+2. **Ningun `float` toca dinero.** Cuando exista el ledger, todo importe y toda
+   cantidad son `Decimal`. El borde con el exchange y con pandas convierte;
+   nada mas abajo usa `float`.
+3. **La invariante contable es exacta:**
+   `capital_inicial + PnL_realizado - fees - funding == capital_actual`.
+   Se asierta, no se comenta. Nada de `max(0, ...)` que la esconda.
+4. **El exchange es la fuente de verdad.** El estado se reconstruye desde el
+   exchange, nunca desde memoria ni desde un archivo suelto. Divergencia de
+   reconciliacion fuera de tolerancia = HALT.
+5. **Idempotencia por `clientOrderId` deterministico.** Un reintento tras
+   timeout no puede duplicar una orden.
+6. **Backtest y live comparten codigo de decision.** Si corren logica distinta,
+   el gate de tracking error no puede existir: no hay con que comparar.
+7. **El sweep verifica mesetas, no elige picos.** Un resultado que se cae al
+   mover un lookback de 50 a 55 no es edge, es un accidente.
+8. **El holdout se mira UNA sola vez.** Si falla, la estrategia se cayo. No se
+   reintenta con otros parametros: eso lo quema para siempre.
+9. **Retiros DESHABILITADOS en la API key**, con IP whitelist. Es configuracion
+   en el panel de Binance, no codigo, y es el control mas importante que hay.
+10. **Nada de secretos ni `.db` en git.** Ver `.gitignore`; el workflow de CI
+    lo verifica en cada corrida.
+
+---
+
+## 2. Estructura
+
+```
+config/strategies/*.yaml   Config de estrategias. FUENTE DE VERDAD, versionada.
+src/sr_aurum/
+  rules/                   Arbol de reglas + plugins de indicadores.
+    rule_classes.py          Rule / OperatorRule / ExplicitRule / IndicatorRule,
+                             RULES_SINGLETONS, INDICATOR_CALC_CATALOG,
+                             _align_to_base (semantica MTF), evaluate_tree.
+    _helpers.py              Primitivas: EWM, true range, cruces, giros.
+    _<indicador>.py          Un plugin por indicador. Se auto-registra.
+  pipeline/                Calculo de indicadores y plan de carga de velas.
+  config/                  Schema Pydantic + loader YAML.
+  persistence/             Conexion SQLite + migraciones por user_version.
+  backtest/simple.py       Semilla del SimulatedVenue. NO es el motor final.
+tests/                     128 tests. Ver seccion 4.
+.claude/agents/            Los tres gates de revision adversarial.
+docs/PLAN_FASE_0.md        Auditoria de Aurum y plan del port.
+```
+
+**Config vs estado.** El YAML versionado es config: se lee, se rehidrata, se ve
+en el diff quien cambio que parametro y cuando. SQLite es estado durable:
+velas, ordenes, fills, posiciones, asientos. No se mezclan. Una estrategia en
+una tabla no es auditable; una posicion en un YAML no es durable.
+
+---
+
+## 3. Como se agrega un indicador
+
+Un archivo, nada mas. `src/sr_aurum/rules/_<nombre>.py` con cuatro partes:
+
+1. `_calc_<nombre>(df, spec) -> dict[rol, Series]` y registro en
+   `INDICATOR_CALC_CATALOG`.
+2. `_pipeline_<nombre>(cfg) -> list[dict]` con `kind`, `timeframe`, params y
+   `cols`.
+3. `_warmup_<nombre>(cfg) -> int`.
+4. Una o mas `IndicatorRule`, cada una con su `_eval_*`.
+
+El `__init__.py` lo descubre solo. No hay switch central que tocar.
+
+Despues, obligatorio:
+- Sumar los parametros nuevos a `PARAM_POOL` en `tests/conftest.py`.
+- Sumar el kind a `INDICATOR_SPECS` y generar su fixture de paridad.
+
+Si no, fallan `test_every_rule_param_is_covered` y
+`test_every_registered_kind_has_a_fixture`, que existen justamente para eso.
+
+---
+
+## 4. Los tests
+
+| Archivo | Que protege |
+|---|---|
+| `test_truncation_invariance.py` | **Look-ahead.** El guard mas importante. |
+| `test_indicator_parity.py` | Regresion del port desde Aurum. |
+| `test_rules_tree.py` | Arbol, MTF, validacion, no-mutacion de la config. |
+| `test_config_yaml.py` | Rechazo de configs invalidas. |
+| `test_backtest.py` | Ciclo de vida de un trade, SL/TP, ejes no soportados. |
+| `test_pipeline.py` | Calculo y colocacion de columnas. |
+| `test_warmup.py` | Timeframe base y plan de carga. |
+| `test_persistence.py` | Pragmas de SQLite y migraciones. |
+
+```bash
+pytest
+```
+
+**Los fixtures de paridad NO son fuente de verdad.** Prueban que el port no
+cambio numeros. La cadena es: motor viejo de Aurum, plugins de Aurum, estos
+CSV, sr-aurum. En ningun eslabon hay una referencia externa.
+
+> **Regla de precedencia:** cuando en Fase 1 se compare contra TradingView,
+> talib o pandas_ta y discrepe con un fixture, **gana la referencia externa**.
+> El fixture se regenera y se anota el cambio. Un fixture solo sirve para que
+> un cambio no pase desapercibido.
+
+---
+
+## 5. Deuda conocida, heredada del port
+
+Esta escrita en el codigo donde corresponde. Se resuelve en Fase 1, contra
+referencia externa.
+
+- **Siembra de los EWM.** `_apply_ewm` arranca la recursion en el primer valor;
+  TradingView y talib siembran con una SMA del periodo. Afecta a EMA, MACD,
+  RSI, ATR, ADX y SRSI.
+- **Empate de DM en el ADX.** `_calc_adx` resuelve el empate exacto a favor de
+  `dm_plus`; Wilder anula los dos. Ademas el orden de las dos lineas importa: la
+  segunda lee el `dm_plus` ya modificado.
+- **Warmup del PSAR.** Es un 300 fijo sin justificacion escrita. El propio
+  boceto de Aurum decia 30. Hay que medirlo.
+- **El rol `vwap`** es un VWAP rolling sobre `period` velas, no el anclado a la
+  sesion que muestra TradingView. Los nombres de las reglas sugieren otra cosa.
+- **El drawdown del backtest** es sobre trades cerrados, no mark-to-market.
+  Subestima el real. El DD que decide el gate se calcula por vela.
+
+**No portado a proposito:** `rsi_bullish_divergence`. Usaba
+`rolling(2*window+1, center=True)`, leia 5 velas al futuro, y sobrevivio un port
+entero sin que nadie lo viera. Si se quiere la divergencia, se escribe causal
+(pivote confirmado `window` velas despues) y tiene que pasar el guard de
+truncamiento.
+
+---
+
+## 6. Roadmap
+
+Fase 0 (hecha) es el stack de senales: reglas, indicadores, config, backtest
+semilla, 128 tests.
+
+```
+1. Datos      Store de velas (venue, symbol, timeframe, ts_ms). Gaps. Funding
+              historico. Velas sinteticas de fin de semana en TradFi.
+              Verificacion de indicadores contra referencia externa.
+2. Venue      Port + CostModel por venue (spot / usdm_perp / tradfi_perp).
+              Decimal desde el borde.
+3. Ledger     Decimal, journal de eventos, invariante asertada, hypothesis,
+              reconciliacion.  -> gate: ledger-auditor
+4. TradingLoop  TradingLoop(clock, venue) + SimulatedVenue basico.
+5. Live + canario   WallClock + BinanceVenue. El canario ARRANCA ACA.
+6. Research   Funding discreto, fills duales, sweep por meseta, walk-forward,
+              holdout, Deflated Sharpe.  -> gate: strategy-validator
+```
+
+Dos cosas que no son negociables en el orden:
+
+**Backtest y live son el mismo `TradingLoop(clock, venue)`.**
+Backtest es `HistoricalClock + SimulatedVenue(CostModel)`. Live es
+`WallClock + BinanceVenue`. Mismo ledger, mismo riesgo, misma decision.
+`backtest/simple.py` es la semilla del SimulatedVenue, no un motor paralelo.
+
+**El canario corre EN PARALELO al research, no despues.** Valida plomeria (que
+las ordenes salen, que el ledger cierra, que la reconciliacion da cero, que se
+recupera de un crash), no economia. Con USD 100 y minimos de notional no hay
+muestra ni fills representativos. Son dos validaciones distintas y tardan
+distinto: el canario son 6 semanas de calendario, el research es trabajo. Por
+eso se solapan.
+
+---
+
+## 7. Lo que NO hacer
+
+- **No agregar un indicador sin sumarlo a `PARAM_POOL` y a los fixtures.**
+- **No usar `float` para dinero**, ni siquiera "por ahora".
+- **No tratar `config/strategies/dev_smoke.yaml` como una estrategia.** Es un
+  fixture de smoke test. Nadie corrio research sobre esa combinacion.
+- **No mover config a SQLite** ni estado a YAML.
+- **No introducir ORM ni NoSQL.** La persistencia es `sqlite3` con SQL
+  explicito: el ledger tiene que poder leerlo de punta a punta una persona que
+  audita.
+- **No agregar un `except` que se trague un error de dinero.**
+- **No elegir parametros por el maximo de una metrica** sin mirar la vecindad.
+- **No tocar el holdout** mas de una vez.
+- **No reintentar una escritura al exchange sin `clientOrderId`.**
+- **No portar mas codigo de Aurum sin auditarlo.** Lo que valia la pena ya esta
+  aca; el resto se descarto por razones escritas en `docs/PLAN_FASE_0.md`.
+
+---
+
+## 8. Decisiones abiertas
+
+Del brief, sin resolver. **No resolverlas por cuenta propia.**
+
+- Tolerancia de drawdown como numero explicito. Regla: el DD en vivo suele ser
+  ~1,5x el del backtest, porque la estrategia se eligio sobre esos datos.
+- Estrategia concreta del sleeve agresivo (sale del research).
+- Elegibilidad de los perps de TradFi desde Argentina (Nest Exchange, FSRA del
+  ADGM: entidad legal distinta, onboarding propio).
+- Tabla de fees vigente y escenario sin la promo de 0% maker.
+- Tolerancia numerica de reconciliacion, por activo.
+- Politica de cuantizacion del ledger: `Decimal` con `quantize` a la precision
+  de `exchangeInfo`, o enteros en unidades minimas.
