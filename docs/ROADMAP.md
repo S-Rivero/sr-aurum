@@ -100,62 +100,71 @@ Definido por la investigacion. Detalle en `research/RESULTADO_UNIVERSO.md`.
 
 | Instrumento | Donde se opera | Sleeve | Nota |
 |---|---|---|---|
-| BTC | Spot, y perpetuo con apalancamiento | Ambos | El perpetuo pide 100 USDT de nocional. A 5x son 20 USDT de margen, asi que entra |
+| BTC | Spot, y perpetuo con apalancamiento | Ambos | El perpetuo pide 100 USDT de nocional. A 5x son 20 USDT de margen |
 | ETH | Spot y perpetuo | Ambos | Perpetuo desde 20 USDT, holgado |
-| **PAXG** | **Spot** | **Conservador** | **Oro largo. Sin funding, que es lo que importa en tenencias de dias o meses** |
-| XAU (oro) | Perpetuo TradFi | Corto y agresivo | Minimo 5 USDT. **Acceso desde Argentina sin verificar** |
-| XAG (plata) | Perpetuo TradFi | Corto y agresivo | Minimo 5 USDT. Mismo condicionamiento |
-| SOL | Spot y perpetuo | Agresivo | Opcional. Cuenta como el mismo trade que BTC en el sizing |
+| SOL | Spot y perpetuo | Ambos | |
+| XRP | Spot y perpetuo | Ambos | |
+| DOGE | Perpetuo | Agresivo | Sin spot en el universo |
+| PAXG | Spot | Conservador | Oro. Solo largo |
 
-**Sobre el oro: PAXG y XAUUSDT son complementarios, no alternativas.** El brief
-habia descartado PAXG por liquidez y comisiones, criterio que vale para el
-sleeve agresivo. Para el conservador se da vuelta: nuestra propia regla de venue
-dice que arriba de 4 dias de tenencia el spot gana, porque el funding acumulado
-supera la ventaja de comision. El conservador tiene horizonte de dias a meses,
-asi que el oro largo va a PAXG y el perpetuo queda para los cortos y para el
-agresivo.
+**El universo es lo que se mantiene, no lo que se opera siempre.** Que simbolos
+estan activos para cada estrategia es configuracion en su YAML. Tener la serie
+descargada no obliga a generar senales sobre ella. Si conviene correr todo a la
+vez o restringir por estrategia se decide con el research, no ahora.
 
-Efecto util: si TradFi no estuviera habilitado, el oro largo no se cae. Solo se
-pierde el corto sobre oro y el oro en el agresivo.
+**El oro va en spot, no en perpetuo.** En tenencias de dias o semanas el funding
+acumulado se come la ventaja de comision del perpetuo, y en estres puede pasar a
+cobrarse cada hora. Se opera **PAXG**: de los dos tokens de oro disponibles, el
+emisor es una trust company regulada, lo que importa cuando el activo queda
+quieto semanas. Solo largo, solo conservador.
 
-Pendiente de medir: spread de PAXG y su premio o descuento contra el oro spot.
-Es un token con mecanica de redencion y puede desviarse.
+Pendiente de medir en Fase 1: spread de PAXG y su premio o descuento contra el
+oro spot, y si conviene el par contra USDC, que tiene promocion de comision
+taker pero menos volumen.
 
-**BTC, ETH y SOL son el mismo trade.** Correlacionan entre 0,85 y 0,99, y se
-aprietan justo en el estres, que es cuando el sizing importa. Correr la misma
-señal en los tres no diversifica: concentra apalancamiento sin que se vea. Se
-elige **uno** como representante de beta cripto por señal.
+**Correlacion dentro de cripto.** BTC, ETH y SOL correlacionan entre 0,85 y
+0,99, y se aprietan justo en el estres. Correr la misma senal en los tres
+concentra exposicion sin que se vea en el sizing. XRP y DOGE tienen algo mas de
+comportamiento propio, DOGE sobre todo, pero siguen siendo beta cripto.
 
-La diversificacion real es **{BTC, oro}**, extendible a **{BTC, oro, plata}**
-sabiendo que los dos metales correlacionan entre si.
+No es motivo para sacarlos del universo: es motivo para que **el tope de
+exposicion agregada se calcule sobre el bloque cripto entero**, no por simbolo.
+Cinco posiciones cripto abiertas no son cinco apuestas.
 
-Profundidad de historia por instrumento: BTC de 6 a 8 anios, ETH de 5 a 6, el
-resto de cripto 3. No se usa el maximo disponible: los primeros meses de cada
-serie tienen microestructura muy distinta a la actual y contaminan la
-validacion.
+Profundidad de historia por instrumento:
+
+| | Anios recomendados |
+|---|---|
+| BTC | 6 a 8 |
+| ETH | 5 a 6 |
+| SOL, XRP | 3 a 4 |
+| DOGE | 2 a 3 |
+
+No se usa el maximo disponible: los primeros meses de cada serie tienen una
+microestructura muy distinta a la actual y contaminan la validacion.
 
 ### Series de validacion frente a series de ejecucion
 
-**No son lo mismo y conviene tenerlo separado desde el principio.**
+**Para el oro no son la misma serie, y conviene tenerlo separado desde el
+principio.**
 
-XAUUSDT tiene menos de un anio. Con eso no se valida nada. Pero el oro tiene
-fijaciones de LBMA desde 1968 y futuros de COMEX desde 2000: decadas de datos
-diarios, gratis, que es donde el trend following tiene su registro largo.
+PAXG como token tiene pocos anios. Con eso no se valida una regla de tendencia.
+Pero el oro tiene fijaciones de LBMA desde 1968 y futuros de COMEX desde 2000:
+decadas de datos diarios, gratis, que es donde el trend following tiene su
+registro largo.
 
 | | Serie de validacion | Serie de ejecucion |
 |---|---|---|
-| Oro | Oro spot diario, LBMA desde 1968 o COMEX desde 2000 | PAXG spot y XAUUSDT perpetuo |
-| Plata | Plata spot diaria | XAGUSDT perpetuo |
+| Oro | Oro spot diario, LBMA desde 1968 o COMEX desde 2000 | PAXG spot en Binance |
 | Cripto | Las propias series de Binance, con la profundidad de la tabla | Las mismas |
 
 La regla se valida sobre la serie larga; la ejecucion se modela sobre el
-instrumento real, con su funding, su spread y sus minimos. **Hay que declararlo
-en cada resultado**, porque el costo de ejecucion del perpetuo no existe en la
-serie de validacion y hay que sumarlo aparte.
+instrumento real, con su spread, su premio contra el oro spot y sus minimos.
+**Hay que declararlo en cada resultado**, porque el costo de ejecutar en PAXG no
+existe en la serie de validacion y hay que sumarlo aparte.
 
-Es el enfoque correcto y el que sostiene el principio de la validacion cruzada:
-la regla tiene que funcionar por algo estructural, no por haber sido ajustada a
-una serie.
+Es el enfoque que sostiene el principio de la validacion cruzada: la regla tiene
+que funcionar por algo estructural, no por haber sido ajustada a una serie.
 
 ### Donde corre
 
@@ -190,58 +199,50 @@ proyecto, y la alerta no puede depender de la misma maquina que se cayo.
 
 ## 2. Que cambio con la investigacion
 
-Cuatro hallazgos que modifican decisiones ya tomadas.
-
 ### El funding puede pasar a cobrarse cada hora
 
-Asumi 8 horas. **Es peor que eso.** El intervalo cambia a **cada hora** cuando
-la tasa toca su tope, y vuelve a 4 horas recien despues de 16 periodos
-tranquilos. En metales paso de 4 a 8 horas en enero de 2026.
+Asumi 8 horas. **Es peor que eso.** En los perpetuos de cripto el intervalo pasa
+a **cada hora** cuando la tasa toca su tope, y vuelve a bajar recien despues de
+16 periodos tranquilos.
 
-O sea que en un episodio de estres, que es exactamente cuando un short de swing
-esta ganando, el costo de carry se multiplica por ocho respecto del supuesto
-normal. Refuerza la decision ya tomada: el intervalo se lee por simbolo desde la
-API y cada evento se guarda con su timestamp real. **Nunca se generan asumiendo
-tres por dia.**
+O sea que en un episodio de estres, que es exactamente cuando un short esta
+ganando, el costo de carry se multiplica por ocho respecto del supuesto normal.
+Refuerza la decision ya tomada: el intervalo se lee por simbolo desde la API y
+cada evento se guarda con su timestamp real. **Nunca se generan asumiendo tres
+por dia.**
 
-### Las velas sinteticas de fin de semana dejaron de existir
+### Solo hay oro entre los commodities tokenizados
 
-Los perpetuos de metales pasaron de 24/7 a 24/5 el 15 de septiembre de 2026. No
-operan de viernes 21:00 a domingo 21:00 UTC.
+No hay plata, cobre ni otros. Los perpetuos de metales quedan fuera del alcance
+y con ellos se va todo el problema de las velas sinteticas de fin de semana, que
+era una complicacion prevista para la Fase 1.
 
-Simplifica la Fase 1: hacia adelante el fin de semana es un hueco, igual que en
-cualquier futuro clasico. El problema queda acotado al historico de enero a
-septiembre de 2026, donde si hay velas sinteticas y hay que marcarlas o
-filtrarlas antes de calcular indicadores, para que las medias moviles no
-arrastren precios artificiales.
+### El oro se valida con una serie y se opera con otra
 
-### Los metales no se pueden validar con su propia serie
+PAXG tiene pocos anios como token. Para validar una regla de tendencia hace
+falta la serie larga del oro spot. Detalle en la seccion de escalas.
 
-XAUUSDT arranca en enero de 2026. **Menos de un anio, con dos rupturas
-estructurales.** No alcanza para validar nada.
+### PAXG cotiza 24/7 pero el oro no
 
-Esto obliga a separar dos cosas que veniamos tratando juntas:
+PAXG opera en el mercado spot de Binance los siete dias, pero el mercado de oro
+subyacente opera 24/5. Los fines de semana el precio de PAXG se mueve por su
+propia oferta y demanda, con el arbitraje contra el oro fisico debilitado porque
+el mercado de referencia esta cerrado.
 
-- **Donde se valida la regla:** oro spot diario, con decadas de historia, desde
-  fuentes externas. Es donde el trend following tiene su registro largo.
-- **Donde se ejecuta:** el perpetuo XAUUSDT, con su funding y su microestructura.
-
-Es el enfoque correcto y es el que sostiene el principio de la validacion
-cruzada: la regla tiene que funcionar por algo estructural, no por haber sido
-ajustada a una serie. Pero **hay que declararlo**, y hay que modelar aparte el
-costo de ejecucion del perpetuo, que en la serie de validacion no existe.
+No es lo mismo que una vela sintetica, pero tampoco es descubrimiento de precio
+del oro. **Pendiente de medir en Fase 1:** cuanto se desvia PAXG del oro spot
+los fines de semana, y si conviene no generar senales en esa ventana.
 
 ### Con USD 100 el perpetuo de BTC queda afuera
 
 El nocional minimo del perpetuo BTCUSDT es 100 USDT desde noviembre de 2023. Con
-una sleeve agresiva de USD 100, una posicion minima es la sleeve entera y no
-queda margen para gestionar riesgo.
+una sleeve agresiva de USD 100 a 1x, una posicion minima es la sleeve entera.
 
-Consecuencia: **BTC se opera en spot** en las etapas chicas. El perpetuo de ETH,
-con minimo de 20 USDT, si entra. Los metales, con minimo de 5 USDT, tambien.
+A 5x el margen baja a 20 USDT y el perpetuo vuelve a entrar. En spot el minimo
+ronda los 5 USDT y no hay problema.
 
 Refuerza lo que ya sabiamos: **el canario valida plomeria, no economia.** A ese
-tamaño los minimos impiden sizear bien.
+tamano los minimos impiden sizear bien.
 
 ---
 
@@ -312,17 +313,22 @@ Hoy no lo sabemos. Los indicadores se portaron de Aurum y solo se comprobo que
 el port no cambio nada, no que estuvieran bien. Si el RSI esta mal calculado,
 todo lo que venga despues esta construido sobre arena.
 
-Entrega: base de velas, historico de funding, y un archivo de tests con valores
-de referencia externa que resuelve la deuda conocida de la siembra de los
-promedios exponenciales, el empate del ADX y el warmup del Parabolic SAR.
+Tambien entra aca la serie larga de oro desde fuente externa, que es con la que
+se valida la regla del conservador, y la medicion del spread y el premio de PAXG
+contra el oro spot.
+
+Entrega: base de velas de cripto y PAXG, historico de funding, serie larga de
+oro, y un archivo de tests con valores de referencia externa que resuelve la
+deuda conocida de la siembra de los promedios exponenciales, el empate del ADX y
+el warmup del Parabolic SAR.
 
 ### Fase 2 — Venue
 
 **En criollo: enchufar el sistema a los mercados.**
 
-Un "venue" es un lugar donde se opera: Binance spot, perpetuos de cripto,
-perpetuos de metales. Cada uno tiene comisiones distintas, minimos distintos,
-reglas distintas y costos distintos.
+Un "venue" es un lugar donde se opera: Binance spot y perpetuos de cripto.
+Cada uno tiene comisiones distintas, minimos distintos, reglas distintas y
+costos distintos. El spot no paga funding; el perpetuo si.
 
 Esta fase construye una capa que traduce "comprá esto" a lo que cada mercado
 entiende, y que sabe cuanto cuesta operar en cada uno. La estrategia **no sabe
@@ -506,25 +512,13 @@ Cambiarlas requiere justificacion escrita.
 
 | Decision | Quien | Bloquea |
 |---|---|---|
-| Acceso a perpetuos TradFi (XAUUSDT) desde Argentina | Santi, verificando en su cuenta | Corto sobre oro y oro en el agresivo |
-| Spread y premio de PAXG contra oro spot | Diseño Fase 1 | Oro largo del conservador |
+| Spread y premio de PAXG contra oro spot, y USDT contra USDC | Diseño Fase 1 | Oro del conservador |
 | Fuente de historia larga de oro para validar | Diseño Fase 1 | Validacion del conservador |
 | Herramienta de referencia externa para indicadores | Diseño Fase 1 | Fase 1 |
 | Tolerancia numerica de reconciliacion por activo | Diseño Fase 3 | Fase 3 |
 | Cuantizacion del ledger | Diseño Fase 3 | Fase 3 |
 | Estrategia concreta del sleeve agresivo | Research | Fase 6 |
 | Proveedor final de VPS y contratacion | Santi | Fase 5 |
-
-**Sobre la primera:** hay que verificarla con **XAUUSDT**, no con PAXG. PAXG es
-un token spot de Paxos que cotiza en el mercado spot comun; XAUUSDT es el
-perpetuo de Nest Exchange, otra entidad con onboarding propio. Operar PAXG
-confirma acceso a spot, no a la pestaña TradFi.
-
-Si TradFi resultara bloqueado, el impacto es acotado: el oro largo del
-conservador sigue disponible via PAXG. Se pierden el corto sobre oro y el oro en
-el agresivo.
-
----
 
 ## 8. El riesgo que ningun backtest modela
 
