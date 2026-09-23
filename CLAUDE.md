@@ -59,7 +59,9 @@ src/sr_aurum/
   backtest/simple.py       Semilla del SimulatedVenue. NO es el motor final.
 tests/                     128 tests. Ver seccion 4.
 .claude/agents/            Los tres gates de revision adversarial.
+docs/ROADMAP.md            Escalas del proyecto y las 6 fases. LEER.
 docs/PLAN_FASE_0.md        Auditoria de Aurum y plan del port.
+docs/research/             Investigaciones de universo y hosting, con sus prompts.
 ```
 
 **Config vs estado.** El YAML versionado es config: se lee, se rehidrata, se ve
@@ -147,6 +149,9 @@ truncamiento.
 
 ## 6. Roadmap
 
+**El roadmap completo, con las escalas del proyecto y cada fase explicada, vive
+en `docs/ROADMAP.md`.** Aca queda solo el resumen.
+
 Fase 0 (hecha) es el stack de senales: reglas, indicadores, config, backtest
 semilla, 128 tests.
 
@@ -203,11 +208,14 @@ eso se solapan.
 
 Del brief, sin resolver. **No resolverlas por cuenta propia.**
 
-- Tolerancia de drawdown como numero explicito. Regla: el DD en vivo suele ser
-  ~1,5x el del backtest, porque la estrategia se eligio sobre esos datos.
+Ya cerradas, no volver a preguntarlas: drawdown maximo **25%** (objetivo de
+diseño en backtest 17%), universo y profundidad de historia, y hosting en VPS
+pago con IPv4 estatica. Ver `docs/ROADMAP.md`.
+
 - Estrategia concreta del sleeve agresivo (sale del research).
-- Elegibilidad de los perps de TradFi desde Argentina (Nest Exchange, FSRA del
-  ADGM: entidad legal distinta, onboarding propio).
+- Acceso a los perpetuos de metales desde Argentina. La investigacion no
+  encontro que Argentina este restringida ni habilitada por nombre. Se resuelve
+  mirando si la pestaña TradFi esta activa en la cuenta.
 - Tabla de fees vigente y escenario sin la promo de 0% maker.
 - Tolerancia numerica de reconciliacion, por activo.
 - Politica de cuantizacion del ledger: `Decimal` con `quantize` a la precision

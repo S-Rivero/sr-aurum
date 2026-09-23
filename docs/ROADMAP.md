@@ -1,7 +1,7 @@
 # Roadmap y escalas del proyecto
 
-Documento vivo. Define **las escalas** (cuanto capital, cuantos instrumentos,
-cuanto drawdown, donde corre) y **el orden de construccion**. El detalle de
+Documento vivo. Define **las escalas** (cuanto capital, que instrumentos, cuanto
+drawdown, donde corre) y **el orden de construccion**. El detalle de
 implementacion de cada fase se escribe cuando le toca, no antes.
 
 Estado: Fase 0 completa. Fase 1 en diseño.
@@ -21,262 +21,379 @@ Estado: Fase 0 completa. Fase 1 en diseño.
 **En testnet se usan los numeros de produccion, no numeros de juguete.** El
 dinero de testnet es gratis, asi que el unico valor de elegir un monto es que
 los minimos de nocional y el sizing se comporten como se van a comportar en
-serio. Un testnet con USD 100.000 no prueba nada del sistema real.
+serio.
 
-**Reparto entre sleeves: 75% conservador, 25% agresivo.** Es el reparto que
-propusiste y tiene fundamento: el sleeve conservador es el unico con base de
-evidencia larga, decadas de trend following fuera de muestra sobre commodities.
-El agresivo todavia no tiene estrategia definida. Se pesa hacia donde hay mas
-evidencia, no hacia donde hay mas expectativa.
+**Reparto: 75% conservador, 25% agresivo.** El sleeve conservador es el unico
+con base de evidencia larga. El agresivo todavia no tiene estrategia definida.
+Se pesa hacia donde hay mas evidencia, no hacia donde hay mas expectativa.
 
 ### Sizing
 
-**El tamano de posicion es una fraccion del equity del sleeve, nunca un monto
-fijo en dolares.** Un monto fijo deja de tener sentido apenas el equity cambia y
-no escala cuando subis capital.
+**Fraccion del equity del sleeve, nunca un monto fijo en dolares.** Un monto
+fijo deja de tener sentido apenas el equity cambia y no escala.
 
-La forma concreta es sizing por riesgo: la posicion se calcula para que la
-distancia hasta el stop loss represente un porcentaje fijo del equity del
-sleeve. Con 1% de riesgo por operacion y un stop a 5%, la posicion es 20% del
-sleeve. Asi el tamano se adapta solo a la volatilidad del instrumento.
+Sizing por riesgo: la posicion se calcula para que la distancia hasta el stop
+represente un porcentaje fijo del equity del sleeve. Con 1% de riesgo y un stop
+a 5%, la posicion es 20% del sleeve. Se adapta solo a la volatilidad del
+instrumento.
 
-Con DCA, **la posicion es la escalera completa, no el primer escalon.** Si son
-cuatro escalones de USD 50, la posicion es de 200 y ese capital queda reservado
-desde el primer escalon.
+Con DCA, **la posicion es la escalera completa, no el primer escalon.**
 
-### Una tension que hay que nombrar
+### Drawdown maximo: 25%
 
-A USD 100 o 300 por sleeve, **los minimos de orden de Binance impiden sizear
-correctamente.** Si el minimo de BTCUSDT perpetuo es 0,001 BTC, a precios
-actuales eso es alrededor de USD 100 de nocional, o sea la sleeve agresiva
-entera en una sola posicion.
+Decidido. Objetivo de diseño en backtest: **17%**.
 
-Consecuencia: el canario valida plomeria, no economia. No hay muestra
-suficiente y los minimos hacen que el sizing y los fills no sean
-representativos. Son dos validaciones distintas y no se confunden.
+El drawdown en vivo suele ser alrededor de 1,5 veces el del backtest, porque la
+estrategia se eligio sobre esos datos. Diseñar contra 17% para tolerar 25%.
 
-**Pendiente de verificar antes de fijar los montos:** cantidad minima y nocional
-minimo por instrumento. Va en el prompt de investigacion del universo.
+Que controla: el apalancamiento maximo y el sizing. El apalancamiento multiplica
+el drawdown por el mismo factor, asi que si la estrategia sin apalancar tiene 5%
+de drawdown, el apalancamiento maximo es 5.
 
-### Drawdown
+Esta escrito antes de operar a proposito. Durante una caida es imposible
+distinguir "esto es normal para el sistema" de "el edge se murio", y si el
+numero se decide ahi, se decide con miedo.
 
-Rango declarado: 15% a 40%. **Falta el numero unico.**
+### Universo
 
-Tiene que ser uno solo y escrito antes de operar, porque durante el drawdown es
-imposible distinguir "esto es normal para el sistema" de "el edge se murio". Si
-el numero se decide durante la caida, se decide con miedo.
+Definido por la investigacion. Detalle en `research/RESULTADO_UNIVERSO.md`.
 
-Regla de diseño: **el drawdown en vivo suele ser alrededor de 1,5 veces el del
-backtest**, porque la estrategia se eligio sobre esos datos.
+| Instrumento | Donde se opera | Sleeve | Nota |
+|---|---|---|---|
+| BTC | **Spot** | Ambos | El perpetuo pide 100 USDT de nocional minimo: fuera de alcance con USD 100 |
+| ETH | Spot y perpetuo | Ambos | Perpetuo desde 20 USDT, holgado |
+| XAU (oro) | Perpetuo | Ambos | Minimo 5 USDT. **Acceso desde Argentina sin verificar** |
+| XAG (plata) | Perpetuo | Ambos | Minimo 5 USDT. Mismo condicionamiento |
+| SOL | Spot y perpetuo | Agresivo | Opcional. Cuenta como el mismo trade que BTC en el sizing |
 
-| Tolerancia en vivo | Objetivo de diseño en backtest |
-|---|---|
-| 15% | 10% |
-| 25% | 17% |
-| 40% | 27% |
+**BTC, ETH y SOL son el mismo trade.** Correlacionan entre 0,85 y 0,99, y se
+aprietan justo en el estres, que es cuando el sizing importa. Correr la misma
+señal en los tres no diversifica: concentra apalancamiento sin que se vea. Se
+elige **uno** como representante de beta cripto por señal.
 
-Que controla este numero: el apalancamiento maximo y el sizing. El
-apalancamiento multiplica el drawdown por el mismo factor, asi que si la
-estrategia sin apalancar tiene 5% de drawdown y tolerás 25%, el apalancamiento
-maximo es 5.
+La diversificacion real es **{BTC, oro}**, extendible a **{BTC, oro, plata}**
+sabiendo que los dos metales correlacionan entre si.
 
-**Recomendacion: 25%.** Es el medio de tu rango. 15% es muy restrictivo para
-trend following, cuya distribucion de retornos tiene colas largas por diseño.
-40% es tolerable en abstracto pero muy pocos lo aguantan cuando pasa.
-
-### Universo de instrumentos
-
-**Pendiente de investigacion.** Ver `docs/research/PROMPT_UNIVERSO.md`.
-
-Decidido de antemano: cripto mas metales via perpetuos de TradFi de Binance.
-PAXG descartado a favor de XAUUSDT. Equities y trading por noticias fuera de
-alcance.
-
-Sale de ahi: universo final, profundidad de historia por instrumento, minimos de
-orden, estructura de correlacion, set de validacion cruzada de 15 a 20
-instrumentos que no se operan, y tratamiento de las velas sinteticas de fin de
-semana.
+Profundidad de historia por instrumento: BTC de 6 a 8 anios, ETH de 5 a 6, el
+resto de cripto 3. No se usa el maximo disponible: los primeros meses de cada
+serie tienen microestructura muy distinta a la actual y contaminan la
+validacion.
 
 ### Donde corre
 
-**Pendiente de investigacion.** Ver `docs/research/PROMPT_HOSTING.md`.
+**VPS pago con IPv4 estatica dedicada incluida.** Contabo como primera opcion,
+Hetzner si hay stock. Mismo lugar para canario y produccion, para no tener que
+volver a poner la IP en la whitelist.
 
-Restriccion dura ya conocida: **hace falta IP publica de salida fija**, porque
-la API key va con whitelist de IP. Eso descarta la mayoria de los tiers gratuitos
-con IP dinamica.
+Costo del orden de USD 48 a 72 al anio, que sobre USD 2.000 es entre 2,4% y
+3,6%. Es el costo fijo mas grande del proyecto y mas que las comisiones. Se
+justifica igual: perder una posicion abierta por una caida cuesta mas.
 
-Restriccion economica: a USD 2.000 de capital, un VPS de USD 4 por mes es 2,4%
-anual, mas que las comisiones. Es el costo fijo mas grande del proyecto.
+Descartados y por que:
 
----
+- **La casa.** Las conexiones hogareñas del AMBA salen por CGNAT o con IP
+  dinamica. **El DNS dinamico no resuelve esto**, porque Binance filtra la IP de
+  salida numerica, no un nombre. IP fija residencial es producto de negocios con
+  CUIT.
+- **Oracle Always Free.** Da IP reservada gratis, pero reclama instancias
+  inactivas si el uso de CPU, red y memoria queda bajo 20% durante 7 dias. **Un
+  bot que duerme entre velas de 1 minuto cae justo en ese umbral.** Sumado a
+  relatos de cierres de cuenta sin aviso, no va con dinero real.
+- **Regiones de Estados Unidos.** Binance las bloquea. El tier gratuito de
+  Google Cloud solo existe ahi.
+- **Plataformas tipo Heroku, Render, Railway o Fly.** No dan IP de salida fija.
 
-## 2. Decisiones cerradas
-
-Cerradas en diseño. Cambiarlas requiere justificacion escrita.
-
-### Datos
-
-- **Timeframe base: 1 minuto.** Todo lo de granularidad mayor se resamplea hacia
-  arriba. Una sola fuente de verdad, imposible que el 1h guardado y el 4h
-  guardado queden inconsistentes, y el manejo de huecos se hace una sola vez.
-- **El costo de resamplear es despreciable** porque se hace una vez por corrida,
-  no una por combinacion de parametros. Las velas no cambian entre
-  combinaciones; los indicadores si, y eso ya se recalcula.
-- **Spot y perpetuo se almacenan por separado.** Son instrumentos distintos con
-  precios distintos, y esa diferencia es justamente lo que genera el funding. La
-  clave incluye el venue. Aurum no lo hacia y las velas se pisaban.
-- **Por debajo de 1 minuto las velas son la abstraccion equivocada.** A esa
-  resolucion se trabaja con operaciones, no con barras.
-- **Datos tick a tick (aggTrades): diferidos, no cancelados.** A ordenes de USD
-  100 a 200 sos microscopico respecto de la profundidad del nivel, asi que la
-  posicion en la cola es irrelevante y la vela de 1m alcanza para saber si un
-  limite se habria llenado. **Disparador para bajarlos:** si el research muestra
-  que lo que funciona son movimientos por debajo del piso de 0,8%, donde el
-  spread pasa a ser del 10 al 25% del movimiento.
-- **Funding: se baja y se almacena**, con los timestamps reales que devuelve la
-  API. El intervalo no siempre es de 8 horas: hay pares con funding cada 4 horas
-  y Binance puede cambiarlo en episodios de volatilidad. Generarlos asumiendo
-  tres por dia hace que se cuente de menos justo cuando mas importa.
-- **Almacenamiento: SQLite para estado y para velas. Parquet para datos en bruto
-  de alto volumen**, si alguna vez entran los aggTrades. Meter mil millones de
-  filas en SQLite es pelearse con la herramienta.
-
-### Ejecucion
-
-- **Decision sobre velas cerradas, en backtest y en vivo.** Si el live reacciona
-  intra-minuto, el backtest no lo puede reproducir y el gate de tracking error
-  deja de existir.
-- **Entrada a la apertura de la vela siguiente, no al cierre de la que dispara.**
-  La vela cierra, el sistema evalua, la orden sale unos cientos de milisegundos
-  despues, y para entonces el precio es aproximadamente la apertura de la
-  siguiente. Entrar al cierre de la vela que dispara asume latencia cero y es
-  sistematicamente optimista. **Corrige el comportamiento actual de
-  `backtest/simple.py`.**
-- **Politica de orden: entrada taker, stop loss taker, take profit maker.** La
-  entrada y el stop tienen urgencia que justifica cruzar el spread. El take
-  profit no: el precio objetivo ya se conoce. Con 50% de acierto eso baja el
-  round trip promedio de 0,08% a 0,06%.
-- **Fill parcial: se acepta y se complementa.** Si pasa un tiempo sin completar,
-  se evalua lo ejecutado y se emite una orden nueva por el resto. No cuesta fees
-  extra porque Binance cobra sobre cantidad ejecutada, no por orden. **Tiene que
-  estar modelado en el backtest tambien**, porque cambia el precio de entrada
-  promedio.
-- **En vivo, stop loss y take profit son ordenes reales en reposo en el
-  exchange**, no chequeos por software. Se ejecutan aunque el proceso se muera.
-  En backtest se simulan contra el rango de la vela, con el stop ganando el
-  empate.
-- **Eleccion de venue por tiempo de tenencia.** Conservador long a spot,
-  conservador short a perpetuo, agresivo a futuros. El punto de cruce esta en
-  unos cuatro dias.
-
-### Estrategia
-
-- **DCA es un eje, no un modo.** `entry: single | dca` ya esta en el esquema.
-  Si conviene DCA o stop loss depende del activo y **lo decide el research**,
-  corriendo la misma estrategia con los dos valores sobre los mismos datos.
-- **DCA sin tope es la forma clasica de fundir una cuenta.** Va con tope duro de
-  escalones, capital de la escalera completa reservado desde el primer escalon,
-  y un stop catastrofico debajo del ultimo escalon. DCA y stop loss no son
-  excluyentes.
-- **El drawdown se mide sobre la escalera completa**, no sobre el primer escalon.
-- **El apalancamiento no crea edge.** Multiplica el movimiento y la comision por
-  el mismo factor, asi que el hit rate de break-even no cambia. Lo que cambia es
-  la velocidad a la que te enteras, y el drawdown, que se multiplica igual.
+Configuracion minima desde el dia uno: servicio systemd con reinicio
+automatico, y un healthcheck **externo** que avise si el bot deja de reportar.
+Un bot muerto con posicion abierta y sin aviso es el peor escenario del
+proyecto, y la alerta no puede depender de la misma maquina que se cayo.
 
 ---
 
-## 3. Fases
+## 2. Que cambio con la investigacion
 
-Cada fase se diseña antes de construirse. Los agentes revisan, no diseñan.
+Cuatro hallazgos que modifican decisiones ya tomadas.
+
+### El funding puede pasar a cobrarse cada hora
+
+Asumi 8 horas. **Es peor que eso.** El intervalo cambia a **cada hora** cuando
+la tasa toca su tope, y vuelve a 4 horas recien despues de 16 periodos
+tranquilos. En metales paso de 4 a 8 horas en enero de 2026.
+
+O sea que en un episodio de estres, que es exactamente cuando un short de swing
+esta ganando, el costo de carry se multiplica por ocho respecto del supuesto
+normal. Refuerza la decision ya tomada: el intervalo se lee por simbolo desde la
+API y cada evento se guarda con su timestamp real. **Nunca se generan asumiendo
+tres por dia.**
+
+### Las velas sinteticas de fin de semana dejaron de existir
+
+Los perpetuos de metales pasaron de 24/7 a 24/5 el 15 de septiembre de 2026. No
+operan de viernes 21:00 a domingo 21:00 UTC.
+
+Simplifica la Fase 1: hacia adelante el fin de semana es un hueco, igual que en
+cualquier futuro clasico. El problema queda acotado al historico de enero a
+septiembre de 2026, donde si hay velas sinteticas y hay que marcarlas o
+filtrarlas antes de calcular indicadores, para que las medias moviles no
+arrastren precios artificiales.
+
+### Los metales no se pueden validar con su propia serie
+
+XAUUSDT arranca en enero de 2026. **Menos de un anio, con dos rupturas
+estructurales.** No alcanza para validar nada.
+
+Esto obliga a separar dos cosas que veniamos tratando juntas:
+
+- **Donde se valida la regla:** oro spot diario, con decadas de historia, desde
+  fuentes externas. Es donde el trend following tiene su registro largo.
+- **Donde se ejecuta:** el perpetuo XAUUSDT, con su funding y su microestructura.
+
+Es el enfoque correcto y es el que sostiene el principio de la validacion
+cruzada: la regla tiene que funcionar por algo estructural, no por haber sido
+ajustada a una serie. Pero **hay que declararlo**, y hay que modelar aparte el
+costo de ejecucion del perpetuo, que en la serie de validacion no existe.
+
+### Con USD 100 el perpetuo de BTC queda afuera
+
+El nocional minimo del perpetuo BTCUSDT es 100 USDT desde noviembre de 2023. Con
+una sleeve agresiva de USD 100, una posicion minima es la sleeve entera y no
+queda margen para gestionar riesgo.
+
+Consecuencia: **BTC se opera en spot** en las etapas chicas. El perpetuo de ETH,
+con minimo de 20 USDT, si entra. Los metales, con minimo de 5 USDT, tambien.
+
+Refuerza lo que ya sabiamos: **el canario valida plomeria, no economia.** A ese
+tamaño los minimos impiden sizear bien.
+
+---
+
+## 3. Las fases, en criollo
+
+Seis etapas. Cada una se diseña antes de construirse.
 
 ### Fase 1 — Datos
 
-Store de velas con clave `(venue, symbol, timeframe, ts_ms)`, inserciones en
-lote, deteccion de huecos, historico de funding con timestamps reales, marca de
-vela sintetica para metales. Descarga desde los dumps de Binance Data Vision, no
-paginando la API.
+**En criollo: conseguir los precios historicos y guardarlos bien.**
 
-Ademas, y es lo que mas valor tiene: **verificacion de indicadores contra
-referencia externa.** Archivo nuevo `test_indicator_reference.py` con valores de
-TradingView, talib o pandas_ta. Resuelve la deuda conocida de la siembra de los
-EWM, el empate de DM del ADX y el warmup del PSAR. Cuando discrepe con los
-fixtures de paridad, gana la referencia externa.
+Bajar las velas de Binance, guardarlas en una base con la clave correcta,
+detectar huecos, y bajar tambien el historico de funding. Y lo mas importante:
+**verificar que nuestros indicadores dan los mismos numeros que TradingView.**
 
-Bloqueada por: resultado del prompt de universo.
+Hoy no lo sabemos. Los indicadores se portaron de Aurum y solo se comprobo que
+el port no cambio nada, no que estuvieran bien. Si el RSI esta mal calculado,
+todo lo que venga despues esta construido sobre arena.
+
+Entrega: base de velas, historico de funding, y un archivo de tests con valores
+de referencia externa que resuelve la deuda conocida de la siembra de los
+promedios exponenciales, el empate del ADX y el warmup del Parabolic SAR.
 
 ### Fase 2 — Venue
 
-Puerto de venue con un modelo de costos por cada uno: spot, perpetuo USDⓈ-M,
-perpetuo de TradFi. `Decimal` desde el borde. La estrategia no sabe donde corre:
-declara requisitos y el validador rechaza lo imposible.
+**En criollo: enchufar el sistema a los mercados.**
+
+Un "venue" es un lugar donde se opera: Binance spot, perpetuos de cripto,
+perpetuos de metales. Cada uno tiene comisiones distintas, minimos distintos,
+reglas distintas y costos distintos.
+
+Esta fase construye una capa que traduce "comprá esto" a lo que cada mercado
+entiende, y que sabe cuanto cuesta operar en cada uno. La estrategia **no sabe
+donde corre**: declara lo que necesita y el sistema rechaza las combinaciones
+imposibles, como querer ir en corto en spot.
+
+Entrega: el puerto de venue con su modelo de costos, y `Decimal` desde el borde.
 
 Gate: `security-reviewer`.
 
 ### Fase 3 — Ledger
 
-`Decimal`, journal de eventos append-only, invariante asertada, property tests
-con hypothesis, reconciliacion contra el exchange con tolerancia por activo.
+**En criollo: la contabilidad.**
+
+El libro que anota cada peso que entra y sale: cada compra, cada venta, cada
+comision, cada pago de funding. Y que **tiene que cerrar exacto**, no
+aproximado.
+
+La cuenta es: capital inicial mas ganancias menos comisiones menos funding tiene
+que dar igual al capital actual. Si da 0,02 de diferencia, el ledger no esta
+"casi bien", esta roto y el error todavia es chico. Despues se acumula hasta que
+la comparacion contra Binance no cierra y hay que frenar todo para entender por
+que.
+
+Ademas se compara contra el exchange despues de cada ciclo. **Binance es la
+fuente de verdad, no nuestra memoria.** Si hay diferencia mas alla de la
+tolerancia, el sistema se frena solo.
 
 Gate: `ledger-auditor`.
 
 ### Fase 4 — TradingLoop
 
-`TradingLoop(clock, venue)` mas `SimulatedVenue` basico. Backtest es reloj
-historico mas venue simulado; live es reloj real mas venue de Binance. Mismo
-ledger, mismo riesgo, misma decision.
+**En criollo: el motor.**
 
-Absorbe `backtest/simple.py`, corrigiendo la entrada a la apertura de la vela
-siguiente. Sus tests actuales son la especificacion que el venue simulado tiene
-que seguir cumpliendo.
+El bucle que mira el reloj, pide los precios, evalua las reglas, decide, y manda
+las ordenes.
+
+La clave es que **es un solo motor para las dos cosas.** Para backtest se le
+enchufa un reloj historico y un mercado simulado; para operar en vivo, el reloj
+real y Binance. Mismo ledger, mismo riesgo, misma decision.
+
+Si el backtest y el live corrieran codigo distinto, no habria forma de saber si
+el backtest describe la realidad. Con un solo motor, la comparacion es directa.
+
+Absorbe el backtest semilla que ya existe, corrigiendo una cosa: hoy entra al
+cierre de la vela que dispara la señal, y eso asume latencia cero. En la
+realidad la vela cierra, el sistema evalua, la orden sale unos cientos de
+milisegundos despues, y para entonces el precio es aproximadamente la apertura
+de la vela siguiente. **Entrar a la apertura de la siguiente, no al cierre de la
+que dispara.**
 
 Gate: `design-reviewer`.
 
 ### Fase 5 — Live y canario
 
-Venue de Binance con `clientOrderId` deterministico, reconciliacion post ciclo,
-recuperacion desde el exchange, halt, y bot de Telegram con `/status`, `/pnl`,
-`/positions` y `/halt`.
+**En criollo: prenderlo con plata de verdad, pero poquita.**
 
-**El canario arranca aca, en paralelo al research.** Seis semanas, USD 100
-reales. Criterios de aprobacion: cero divergencias de reconciliacion, cero
-excepciones no manejadas, recuperacion verificada tras matar el proceso, y
-tracking error dentro de tolerancia contra el backtest corrido sobre los mismos
-datos que vio el live.
+Conectarlo a Binance real y dejarlo correr con USD 100 durante seis semanas.
+Con bot de Telegram para ver como va y para poder frenarlo desde el telefono.
+
+El canario esta explicado abajo en detalle.
 
 Gate: `security-reviewer` y `ledger-auditor`.
 
-Bloqueada por: resultado del prompt de hosting.
-
 ### Fase 6 — Research
 
-Funding discreto en los timestamps reales, fills optimista y pesimista, sweep
-que verifica mesetas, walk-forward anclado, holdout de tres anios mirado una sola
-vez, Deflated Sharpe, benchmark pasivo, riesgo a nivel portfolio con la
-estructura de correlacion.
+**En criollo: descubrir que operar.**
 
-Corre en paralelo al canario. Es donde se decide que se opera.
+Hasta aca construimos la maquina pero no sabemos que estrategia poner adentro.
+Esta fase es probar reglas en serio, con todas las trampas estadisticas tapadas:
+
+- Barrer parametros para verificar que el resultado sea una **meseta** y no un
+  pico. Si funciona con lookback 50 y se cae con 55, no hay edge, hubo suerte.
+- Probar la regla sobre 15 o 20 instrumentos que **no vamos a operar**. Si la
+  misma regla con los mismos parametros funciona en petroleo, cobre, indices y
+  bonos, captura algo estructural. Si solo funciona en oro, aprendio la historia
+  del oro.
+- Apartar los ultimos tres anios y **mirarlos una sola vez**, al final. Si
+  fallan, la estrategia se cayo. No se reintenta con otros parametros: eso quema
+  esos tres anios para siempre.
+- Compararse contra no hacer nada: mitad Bitcoin, mitad oro, rebalanceado cada
+  trimestre. Si no le gana ajustado por riesgo, el sistema es un hobby caro.
+
+Corre **en paralelo al canario**, no despues.
 
 Gate: `strategy-validator`.
 
 ---
 
-## 4. Decisiones abiertas
+## 4. Que es el canario
 
-| Decision | Quien | Bloquea |
-|---|---|---|
-| Numero unico de tolerancia de drawdown | Santi | Sizing, apalancamiento |
-| Universo de instrumentos y profundidad | Research | Fase 1 |
-| Donde corre en produccion | Research | Fase 5 |
-| Elegibilidad de perpetuos de TradFi desde Argentina | Research | Metales |
-| Tolerancia numerica de reconciliacion por activo | Diseño Fase 3 | Fase 3 |
-| Cuantizacion del ledger: `Decimal` con `quantize` o enteros en unidades minimas | Diseño Fase 3 | Fase 3 |
-| Herramienta de referencia externa para indicadores | Diseño Fase 1 | Fase 1 |
-| Estrategia concreta del sleeve agresivo | Research | Fase 6 |
-| Procesamiento de volumenes grandes si entran los aggTrades | Diferido | Diferido |
+El nombre viene de las minas de carbon. Los mineros bajaban con un canario en
+una jaula: si el canario se moria, habia gas y habia que salir. Un aviso chico y
+barato antes de que el problema te cueste caro.
+
+Aca es lo mismo: **USD 100 reales, seis semanas, para que si algo esta roto se
+rompa con 100 dolares y no con 3.000.**
+
+**Que valida:** que las ordenes salen de verdad, que el ledger cierra contra
+Binance, que la reconciliacion da cero, que el sistema se levanta solo si se
+cae, y que lo que hace en vivo se parece a lo que el backtest dijo que iba a
+hacer.
+
+**Que NO valida:** si la estrategia gana plata. En seis semanas con USD 100 no
+hay muestra suficiente, y los minimos de orden hacen que el sizing y los fills
+no sean representativos. **Son dos validaciones distintas y no se confunden.**
+Que el canario termine en verde no dice nada sobre el edge; que termine en rojo,
+tampoco.
+
+**Criterios para aprobarlo**, todos obligatorios:
+
+| Criterio | Umbral |
+|---|---|
+| Semanas sin intervencion manual | 6 |
+| Divergencias de reconciliacion | 0 |
+| Excepciones no manejadas | 0 |
+| Recuperacion tras matar el proceso | Verificada |
+| Tracking error contra el backtest | Dentro de tolerancia |
+
+El ultimo es el interesante: se corre el backtest sobre **los mismos datos que
+vio el live** y se comparan las dos secuencias de decisiones. Si el live entro
+donde el backtest no, o salio a otro precio, ahi aparece la diferencia entre el
+modelo y la realidad. Es la unica forma de saber si el backtest sirve para algo.
+
+Por eso corre en paralelo al research: el canario son seis semanas de
+**calendario** que pasan igual trabajes o no, y el research es **trabajo**. No
+tiene sentido encadenarlos.
 
 ---
 
-## 5. El riesgo que ningun backtest modela
+## 5. Decisiones cerradas
+
+Cambiarlas requiere justificacion escrita.
+
+### Datos
+
+- **Timeframe base: 1 minuto.** Todo lo mayor se resamplea hacia arriba. Una
+  sola fuente de verdad y el manejo de huecos se hace una vez.
+- **El costo de resamplear es despreciable** porque se hace una vez por corrida,
+  no una por combinacion de parametros.
+- **Spot y perpetuo se almacenan por separado.** Son instrumentos distintos con
+  precios distintos, y esa diferencia es lo que genera el funding.
+- **Por debajo de 1 minuto las velas son la abstraccion equivocada.**
+- **Datos tick a tick: diferidos, no cancelados.** A ordenes de USD 100 a 200
+  sos microscopico respecto de la profundidad del nivel, asi que la vela de 1m
+  alcanza para saber si un limite se habria llenado. **Disparador para
+  bajarlos:** si el research muestra que lo que funciona son movimientos por
+  debajo del piso de 0,8%.
+- **Funding: se almacena con los timestamps reales de la API**, leyendo el
+  intervalo por simbolo. Puede ser de 8, 4 o 1 hora segun el momento.
+- **SQLite para estado y velas. Parquet para datos en bruto de alto volumen**,
+  si alguna vez entran los tick a tick.
+
+### Ejecucion
+
+- **Decision sobre velas cerradas, en backtest y en vivo.** Si el live reacciona
+  intra-minuto, el backtest no lo puede reproducir.
+- **Entrada a la apertura de la vela siguiente**, no al cierre de la que dispara.
+- **Entrada taker, stop loss taker, take profit maker.** La entrada y el stop
+  tienen urgencia que justifica cruzar el spread; el take profit no.
+- **Fill parcial: se acepta y se complementa.** Modelado tambien en el backtest,
+  porque cambia el precio de entrada promedio.
+- **En vivo, stop loss y take profit son ordenes reales en reposo en el
+  exchange**, no chequeos por software. Se ejecutan aunque el proceso se muera.
+- **Eleccion de venue por tiempo de tenencia.** El cruce esta en unos 4 dias.
+
+### Estrategia
+
+- **DCA es un eje, no un modo.** Si conviene DCA o stop loss lo decide el
+  research corriendo las dos variantes sobre los mismos datos.
+- **DCA va con tope duro de escalones, capital de la escalera completa reservado
+  desde el primer escalon, y un stop catastrofico debajo del ultimo.** No son
+  excluyentes.
+- **El apalancamiento no crea edge.** Multiplica el movimiento y la comision por
+  el mismo factor. Lo que multiplica de verdad es el drawdown.
+- **Un solo representante de beta cripto por señal.**
+
+---
+
+## 6. Decisiones abiertas
+
+| Decision | Quien | Bloquea |
+|---|---|---|
+| Acceso a perpetuos de metales desde Argentina | Santi, verificando en su cuenta | Que oro y plata entren al universo |
+| Fuente de historia larga de oro para validar | Diseño Fase 1 | Validacion del conservador |
+| Herramienta de referencia externa para indicadores | Diseño Fase 1 | Fase 1 |
+| Tolerancia numerica de reconciliacion por activo | Diseño Fase 3 | Fase 3 |
+| Cuantizacion del ledger | Diseño Fase 3 | Fase 3 |
+| Estrategia concreta del sleeve agresivo | Research | Fase 6 |
+| Proveedor final de VPS y contratacion | Santi | Fase 5 |
+
+**La primera es la mas urgente y la podes resolver vos en cinco minutos:**
+entrar a tu cuenta de Binance con residencia argentina y ver si la pestaña de
+TradFi esta activa y deja abrir posicion. Si esta bloqueada, oro y plata salen
+del universo, la diversificacion real cae bastante, y hay que bajar el
+apalancamiento objetivo en consecuencia.
+
+---
+
+## 7. El riesgo que ningun backtest modela
 
 El costo caracteristico del trend following son los tramos planos: uno a tres
 anios sin ir a ningun lado mientras comprar y mantener funciona perfecto. Ahi
