@@ -8,10 +8,42 @@ diseño, no se improvisa en el codigo.
 
 ---
 
-## Como se usa
+## Flujo de trabajo
 
-Al arrancar una fase, pegar el prompt de abajo reemplazando `<N>`. El asistente
-ya tiene `CLAUDE.md`, `ROADMAP.md` y `FASES.md` en contexto.
+**Una fase por vez. Nunca las seis juntas.** El diseño de cada fase depende de
+como quedo realmente la anterior, no de como la imaginamos. Diseñar la Fase 6
+hoy es escribir ficcion prolija que se tira cuando se llega.
+
+**Chat nuevo por fase.** Ademas de arrancar con contexto limpio, hay una razon
+mejor: si un chat nuevo no puede diseñar la fase leyendo solo los documentos del
+repo, es que los documentos estan incompletos. Conviene descubrirlo en la Fase 1
+y no en la Fase 4.
+
+El ciclo, por fase:
+
+| Paso | Que pasa | Donde |
+|---|---|---|
+| 1 | Se diseña con el prompt de abajo | Chat nuevo |
+| 2 | **Santi revisa** y responde las decisiones que le tocan | — |
+| 3 | Se construye paso a paso, suite verde en cada commit | Mismo chat |
+| 4 | Corre el gate que indica `FASES.md` | Mismo chat, via subagente |
+| 5 | Se actualiza `CLAUDE.md` con lo que cambio | Mismo chat |
+
+El paso 2 no es opcional. El prompt de diseño prohibe escribir codigo de
+produccion justamente para que exista ese corte.
+
+Si el gate del paso 4 devuelve un hallazgo con encabezado **REDISEÑO**, se
+vuelve al paso 1. No se parchea un diseño equivocado: una implementacion
+prolija de un diseño malo es peor que una rechazada, porque da confianza que no
+corresponde.
+
+**Modelo:** Opus para el diseño. Son decisiones de arquitectura con
+consecuencias largas, no recuperacion de datos.
+
+## Como se usa el prompt
+
+Pegar el bloque de abajo reemplazando `<N>` por el numero de fase. El asistente
+carga `CLAUDE.md` solo; los demas documentos los lee el prompt.
 
 Si preferis, el mismo texto sirve como checklist para revisar un diseño que ya
 existe.
@@ -85,17 +117,6 @@ Reglas:
 - Cita el numero de requerimiento (F<N>.x) donde corresponda, para poder
   rastrear despues que quedo cubierto.
 ```
-
----
-
-## Despues del diseño
-
-1. **Reviso el diseño** y respondo las decisiones que me tocan.
-2. **Se construye** paso a paso, con la suite verde en cada commit.
-3. **Corre el gate** que indica `FASES.md` para esa fase.
-4. Si el gate devuelve un hallazgo con encabezado **REDISEÑO**, se vuelve al
-   punto 1. No se parchea un diseño equivocado.
-5. Se actualiza `CLAUDE.md` con lo que cambio: estructura, tests, deuda.
 
 ---
 
