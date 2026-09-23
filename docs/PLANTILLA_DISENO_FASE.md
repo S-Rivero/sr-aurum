@@ -37,8 +37,36 @@ vuelve al paso 1. No se parchea un diseño equivocado: una implementacion
 prolija de un diseño malo es peor que una rechazada, porque da confianza que no
 corresponde.
 
-**Modelo:** Opus para el diseño. Son decisiones de arquitectura con
-consecuencias largas, no recuperacion de datos.
+### Modelo y esfuerzo
+
+**Diseño: el modelo mas capaz disponible, con esfuerzo alto.** Son decisiones de
+arquitectura que se propagan: un error en el diseño del ledger se paga en las
+tres fases siguientes. `FASES.md` restringe bastante, asi que cualquier modelo
+decente produce un diseño razonable; donde se paga la diferencia es en el
+juicio, no en la redaccion: detectar que un requerimiento esta sutilmente mal
+escrito, que dos se contradicen, o que la forma obvia de resolver uno rompe una
+invariante.
+
+**Implementacion: esfuerzo medio por defecto, alto donde un bug seria
+silencioso.** Escribir un store o un descargador es trabajo mecanico y el diseño
+ya resolvio lo dificil. Subir el esfuerzo ahi no compra nada y alarga el ciclo.
+
+| Fase | Por defecto | Alto en |
+|---|---|---|
+| 1. Datos | Medio | Verificacion de indicadores contra referencia externa |
+| 2. Venue | Medio | Cuantizacion y `clientOrderId` |
+| 3. Ledger | **Alto en todo** | — |
+| 4. TradingLoop | Medio | Fills del venue simulado y no-duplicacion |
+| 5. Live | Medio | Reconciliacion, recuperacion y halt |
+| 6. Research | Medio | Meseta, Deflated Sharpe, walk-forward |
+
+La Fase 3 es alta entera porque es el unico modulo con una invariante exacta y
+property tests. No tiene parte mecanica.
+
+**Los tests van con mas esfuerzo que la implementacion que prueban.** Un test
+debil es peor que no tener test: da confianza que no corresponde. Si hay que
+elegir un solo momento del ciclo para subir el esfuerzo, es cuando se escribe la
+tabla de tests de la seccion 6 y cuando se implementan.
 
 ## Como se usa el prompt
 
