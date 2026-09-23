@@ -46,13 +46,53 @@ Decidido. Objetivo de diseño en backtest: **17%**.
 El drawdown en vivo suele ser alrededor de 1,5 veces el del backtest, porque la
 estrategia se eligio sobre esos datos. Diseñar contra 17% para tolerar 25%.
 
-Que controla: el apalancamiento maximo y el sizing. El apalancamiento multiplica
-el drawdown por el mismo factor, asi que si la estrategia sin apalancar tiene 5%
-de drawdown, el apalancamiento maximo es 5.
+Que controla: **el riesgo por operacion y el tope de exposicion agregada.** Con
+sizing por riesgo, el drawdown sale del riesgo por operacion multiplicado por la
+racha de perdidas, no del apalancamiento. Ver la seccion de apalancamiento: si
+el sizing esta bien hecho, apalancar no relaja ni agrava este limite.
 
 Esta escrito antes de operar a proposito. Durante una caida es imposible
 distinguir "esto es normal para el sistema" de "el edge se murio", y si el
 numero se decide ahi, se decide con miedo.
+
+### Apalancamiento
+
+**Maximo 5x, y solo en el sleeve agresivo.** El conservador va sin apalancar.
+
+**El apalancamiento es una herramienta de margen, no de sizing.** La distincion
+decide si ayuda o funde:
+
+- Como amplificador de exposicion: mismo margen, 5 veces el nocional. El
+  drawdown sobre el equity se multiplica por 5. Asi se revientan cuentas.
+- Como eficiencia de margen: el nocional que el riesgo permite, con menos margen
+  posteado. El drawdown no cambia y se libera capital.
+
+Lo segundo es lo que resuelve el problema del nocional minimo. Con una sleeve
+agresiva de USD 500, 1% de riesgo por operacion y un stop a 2%, el nocional de
+la posicion es USD 250. A 1x eso inmoviliza la mitad de la sleeve; a 5x, USD 50.
+Si el stop pega se pierden USD 5 en los dos casos.
+
+**El tamaño sale del riesgo y el apalancamiento se deriva de ahi, nunca al
+reves.**
+
+**Regla de distancia a liquidacion.** A apalancamiento L la liquidacion esta
+aproximadamente a un movimiento adverso de 100/L por ciento. El stop tiene que
+estar como minimo tres veces mas cerca que la liquidacion:
+
+| Apalancamiento | Liquidacion aprox. | Stop maximo tolerable |
+|---|---|---|
+| 3x | 33% | 11% |
+| 5x | 20% | 6,6% |
+| 10x | 10% | 3,3% |
+
+Si el stop queda demasiado cerca de la liquidacion, una mecha liquida la
+posicion antes de que el stop se ejecute, y se pierde el margen entero en vez de
+la perdida planificada. Con stops intradiarios de 2% o 3%, 5x queda holgado.
+
+**Interaccion con el drawdown.** El limite de 25% se mide sobre el equity total,
+no por operacion. El apalancamiento no lo relaja: si el sizing por riesgo esta
+bien hecho, el drawdown depende del riesgo por operacion y de la racha, no del
+apalancamiento.
 
 ### Universo
 
@@ -60,11 +100,26 @@ Definido por la investigacion. Detalle en `research/RESULTADO_UNIVERSO.md`.
 
 | Instrumento | Donde se opera | Sleeve | Nota |
 |---|---|---|---|
-| BTC | **Spot** | Ambos | El perpetuo pide 100 USDT de nocional minimo: fuera de alcance con USD 100 |
+| BTC | Spot, y perpetuo con apalancamiento | Ambos | El perpetuo pide 100 USDT de nocional. A 5x son 20 USDT de margen, asi que entra |
 | ETH | Spot y perpetuo | Ambos | Perpetuo desde 20 USDT, holgado |
-| XAU (oro) | Perpetuo | Ambos | Minimo 5 USDT. **Acceso desde Argentina sin verificar** |
-| XAG (plata) | Perpetuo | Ambos | Minimo 5 USDT. Mismo condicionamiento |
+| **PAXG** | **Spot** | **Conservador** | **Oro largo. Sin funding, que es lo que importa en tenencias de dias o meses** |
+| XAU (oro) | Perpetuo TradFi | Corto y agresivo | Minimo 5 USDT. **Acceso desde Argentina sin verificar** |
+| XAG (plata) | Perpetuo TradFi | Corto y agresivo | Minimo 5 USDT. Mismo condicionamiento |
 | SOL | Spot y perpetuo | Agresivo | Opcional. Cuenta como el mismo trade que BTC en el sizing |
+
+**Sobre el oro: PAXG y XAUUSDT son complementarios, no alternativas.** El brief
+habia descartado PAXG por liquidez y comisiones, criterio que vale para el
+sleeve agresivo. Para el conservador se da vuelta: nuestra propia regla de venue
+dice que arriba de 4 dias de tenencia el spot gana, porque el funding acumulado
+supera la ventaja de comision. El conservador tiene horizonte de dias a meses,
+asi que el oro largo va a PAXG y el perpetuo queda para los cortos y para el
+agresivo.
+
+Efecto util: si TradFi no estuviera habilitado, el oro largo no se cae. Solo se
+pierde el corto sobre oro y el oro en el agresivo.
+
+Pendiente de medir: spread de PAXG y su premio o descuento contra el oro spot.
+Es un token con mecanica de redencion y puede desviarse.
 
 **BTC, ETH y SOL son el mismo trade.** Correlacionan entre 0,85 y 0,99, y se
 aprietan justo en el estres, que es cuando el sizing importa. Correr la misma
@@ -78,6 +133,29 @@ Profundidad de historia por instrumento: BTC de 6 a 8 anios, ETH de 5 a 6, el
 resto de cripto 3. No se usa el maximo disponible: los primeros meses de cada
 serie tienen microestructura muy distinta a la actual y contaminan la
 validacion.
+
+### Series de validacion frente a series de ejecucion
+
+**No son lo mismo y conviene tenerlo separado desde el principio.**
+
+XAUUSDT tiene menos de un anio. Con eso no se valida nada. Pero el oro tiene
+fijaciones de LBMA desde 1968 y futuros de COMEX desde 2000: decadas de datos
+diarios, gratis, que es donde el trend following tiene su registro largo.
+
+| | Serie de validacion | Serie de ejecucion |
+|---|---|---|
+| Oro | Oro spot diario, LBMA desde 1968 o COMEX desde 2000 | PAXG spot y XAUUSDT perpetuo |
+| Plata | Plata spot diaria | XAGUSDT perpetuo |
+| Cripto | Las propias series de Binance, con la profundidad de la tabla | Las mismas |
+
+La regla se valida sobre la serie larga; la ejecucion se modela sobre el
+instrumento real, con su funding, su spread y sus minimos. **Hay que declararlo
+en cada resultado**, porque el costo de ejecucion del perpetuo no existe en la
+serie de validacion y hay que sumarlo aparte.
+
+Es el enfoque correcto y el que sostiene el principio de la validacion cruzada:
+la regla tiene que funcionar por algo estructural, no por haber sido ajustada a
+una serie.
 
 ### Donde corre
 
@@ -167,7 +245,58 @@ tamaño los minimos impiden sizear bien.
 
 ---
 
-## 3. Las fases, en criollo
+## 3. Como se evalua una estrategia
+
+El drawdown es la restriccion, pero no alcanza para comparar candidatas.
+
+### La tasa de acierto nunca se reporta sola
+
+La tasa de acierto y el tamaño relativo de ganancias contra perdidas son dos
+caras de lo mismo. Para empatar, una estrategia necesita:
+
+| Tasa de acierto | Ganancia media / perdida media, solo para empatar |
+|---|---|
+| 30% | 2,33 |
+| 40% | 1,50 |
+| 50% | 1,00 |
+| 60% | 0,67 |
+| 70% | 0,43 |
+
+Un 30% de acierto no es peor que un 70%: es otro perfil. El trend following vive
+en el 30 o 40 por ciento con ganadores grandes. La reversion a la media vive en
+el 70 con ganadores chicos y algun perdedor enorme. **Reportar una sin la otra
+no dice nada.**
+
+### El set de metricas
+
+| Metrica | Para que |
+|---|---|
+| **Calmar (CAGR / maxDD)** | La principal. Retorno por unidad del riesgo que restringe el proyecto |
+| **Sharpe** | Retorno por unidad de volatilidad |
+| **Expectativa por operacion** | El edge crudo: acierto x ganancia media menos fallo x perdida media |
+| **Profit factor** | Ganancia bruta sobre perdida bruta. Sin sentido con cero perdedores: pedir el N |
+| **Tasa de acierto y payoff, juntas** | El perfil. Las dos o ninguna |
+| **Racha maxima de perdidas** | Si se puede sostener |
+| **Tramo plano mas largo** | Lo mismo, en tiempo de calendario |
+| **Max drawdown mark-to-market** | Por vela, no sobre trades cerrados |
+
+### Por que las dos ultimas importan tanto como las primeras
+
+Dos estrategias con Calmar identico pueden ser vivencialmente opuestas.
+
+Con 30% de acierto, diez perdidas seguidas tienen cerca de 3% de probabilidad
+por ventana. En doscientas operaciones **va a pasar**. Si en ese momento se
+apaga el sistema, el edge no se realiza y las metricas del backtest no
+describieron nada de lo que ocurrio.
+
+Es la version cuantificada del riesgo que ningun backtest modela, al final de
+este documento. Las metricas de racha y de tramo plano existen para que la
+decision de bancarla o no se tome **antes**, con el numero a la vista, y no
+durante.
+
+---
+
+## 4. Las fases, en criollo
 
 Seis etapas. Cada una se diseña antes de construirse.
 
@@ -283,7 +412,7 @@ Gate: `strategy-validator`.
 
 ---
 
-## 4. Que es el canario
+## 5. Que es el canario
 
 El nombre viene de las minas de carbon. Los mineros bajaban con un canario en
 una jaula: si el canario se moria, habia gas y habia que salir. Un aviso chico y
@@ -324,7 +453,7 @@ tiene sentido encadenarlos.
 
 ---
 
-## 5. Decisiones cerradas
+## 6. Decisiones cerradas
 
 Cambiarlas requiere justificacion escrita.
 
@@ -373,11 +502,12 @@ Cambiarlas requiere justificacion escrita.
 
 ---
 
-## 6. Decisiones abiertas
+## 7. Decisiones abiertas
 
 | Decision | Quien | Bloquea |
 |---|---|---|
-| Acceso a perpetuos de metales desde Argentina | Santi, verificando en su cuenta | Que oro y plata entren al universo |
+| Acceso a perpetuos TradFi (XAUUSDT) desde Argentina | Santi, verificando en su cuenta | Corto sobre oro y oro en el agresivo |
+| Spread y premio de PAXG contra oro spot | Diseño Fase 1 | Oro largo del conservador |
 | Fuente de historia larga de oro para validar | Diseño Fase 1 | Validacion del conservador |
 | Herramienta de referencia externa para indicadores | Diseño Fase 1 | Fase 1 |
 | Tolerancia numerica de reconciliacion por activo | Diseño Fase 3 | Fase 3 |
@@ -385,15 +515,18 @@ Cambiarlas requiere justificacion escrita.
 | Estrategia concreta del sleeve agresivo | Research | Fase 6 |
 | Proveedor final de VPS y contratacion | Santi | Fase 5 |
 
-**La primera es la mas urgente y la podes resolver vos en cinco minutos:**
-entrar a tu cuenta de Binance con residencia argentina y ver si la pestaña de
-TradFi esta activa y deja abrir posicion. Si esta bloqueada, oro y plata salen
-del universo, la diversificacion real cae bastante, y hay que bajar el
-apalancamiento objetivo en consecuencia.
+**Sobre la primera:** hay que verificarla con **XAUUSDT**, no con PAXG. PAXG es
+un token spot de Paxos que cotiza en el mercado spot comun; XAUUSDT es el
+perpetuo de Nest Exchange, otra entidad con onboarding propio. Operar PAXG
+confirma acceso a spot, no a la pestaña TradFi.
+
+Si TradFi resultara bloqueado, el impacto es acotado: el oro largo del
+conservador sigue disponible via PAXG. Se pierden el corto sobre oro y el oro en
+el agresivo.
 
 ---
 
-## 7. El riesgo que ningun backtest modela
+## 8. El riesgo que ningun backtest modela
 
 El costo caracteristico del trend following son los tramos planos: uno a tres
 anios sin ir a ningun lado mientras comprar y mantener funciona perfecto. Ahi
