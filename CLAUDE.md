@@ -10,6 +10,28 @@ bien planteado.
 
 ---
 
+## 0. Que existe hoy
+
+**Fase 0 cerrada. El sistema NO opera y no toca dinero.**
+
+| Existe | No existe todavia |
+|---|---|
+| Arbol de reglas con Singletons y alineacion MTF | Ledger |
+| 10 indicadores, 26 reglas como plugins | Conexion a exchange |
+| Config de estrategias en YAML con validacion | Store de velas |
+| Pipeline de indicadores y calculo de warmup | Motor de backtest real |
+| Backtest semilla, sin ledger ni sizing | Research |
+| Engine de SQLite con migraciones | Cualquier cosa que mande una orden |
+
+Varias invariantes de la seccion 1 hablan de modulos que todavia no se
+escribieron. **Estan ahi como contrato para cuando se escriban, no como
+descripcion de lo que hay.** No importes `sr_aurum.ledger` ni
+`sr_aurum.venue`: no existen.
+
+Lo que sigue: diseñar la Fase 1. Ver seccion 6.
+
+---
+
 ## 1. Invariantes duras
 
 No se negocian. Un cambio que las rompa no entra, aunque los tests pasen.
@@ -57,8 +79,8 @@ src/sr_aurum/
   config/                  Schema Pydantic + loader YAML.
   persistence/             Conexion SQLite + migraciones por user_version.
   backtest/simple.py       Semilla del SimulatedVenue. NO es el motor final.
-tests/                     128 tests. Ver seccion 4.
-.claude/agents/            Los tres gates de revision adversarial.
+tests/                     128 al cerrar Fase 0. Ver seccion 4.
+.claude/agents/            Los cuatro gates de revision. Ver seccion 9.
 docs/ROADMAP.md            Escalas y decisiones del proyecto. El POR QUE.
 docs/FASES.md              Requerimientos por fase. El QUE. LEER antes de cada fase.
 docs/PLANTILLA_DISENO_FASE.md  Como se pasa de requerimiento a diseño.
@@ -211,7 +233,52 @@ eso se solapan.
 
 ---
 
-## 8. Decisiones abiertas
+## 8. Como se trabaja
+
+**Una fase por vez.** Se diseña con `docs/PLANTILLA_DISENO_FASE.md` a partir de
+los requerimientos de `docs/FASES.md`, el diseño se aprueba, y recien despues se
+escribe codigo. El diseño queda en `docs/fases/FASE_N_DISENO.md`.
+
+**Una rama por fase**, con pull request. El CI solo corre en pull requests y en
+pushes a `main`. El merge es con `--no-ff` y sin squash: cada paso de
+construccion es un punto valido para bisectar.
+
+**Un commit por paso de construccion, y cada paso termina con la suite verde.**
+Si un paso no se puede verificar solo, son dos pasos.
+
+**Los tests van en el mismo commit que el codigo que prueban.** Un test escrito
+despues se escribe para que pase el codigo que existe, no para especificar el
+comportamiento. El diseño de los tests si va antes, en la seccion 6 del
+documento de diseño. Para property tests eso es literal: la propiedad es la
+especificacion y se escribe primero.
+
+---
+
+## 9. Los gates
+
+Cuatro subagentes en `.claude/agents/`. **No se invocan solos: hay que pedirlos
+por nombre**, y como arrancan con contexto limpio hay que decirles que mirar.
+La forma util es "corré el ledger-auditor sobre el diff de esta rama contra
+main", no "revisá".
+
+| Agente | Cuando |
+|---|---|
+| `design-reviewer` | Cuando un modulo funciona, antes de construir el siguiente encima. No en cada commit. |
+| `ledger-auditor` | Antes de mergear cualquier cosa que toque dinero. |
+| `security-reviewer` | Antes de mergear diffs de red, config o secretos. |
+| `strategy-validator` | Antes de aceptar cualquier resultado de backtest. |
+
+Los cuatro tienen una clausula de rediseño: si concluyen que el diseño mismo
+esta mal, lo reportan primero con encabezado **REDISEÑO** en vez de aprobar una
+implementacion prolija de algo equivocado. Si eso pasa, se vuelve al diseño; no
+se parchea.
+
+**Los agentes revisan, no garantizan.** Un agente no puede garantizar que el
+ledger este bien; una invariante asertada y un property test si.
+
+---
+
+## 10. Decisiones abiertas
 
 Del brief, sin resolver. **No resolverlas por cuenta propia.**
 
