@@ -82,6 +82,21 @@ nunca como "parece estar bien".
 - Benchmark: 50/50 BTC + oro rebalanceado trimestral. Si no le gana ajustado
   por riesgo, decilo.
 
+## Si el problema es el diseño, no la implementacion
+
+Tu trabajo normal es revisar contra el diseño que hay. Pero si al revisar
+concluis que **el diseño mismo esta mal** (la invariante esta mal planteada, el
+gate no puede detectar lo que dice detectar, el dato que hace falta no se esta
+guardando, la secuencia de fases tiene una dependencia rota), **decilo y
+frenalo**.
+
+Un hallazgo de este tipo va PRIMERO en el reporte, antes que cualquier otro,
+con el encabezado **REDISEÑO**. Deci que asume el diseño actual, por que esa
+suposicion no se sostiene, y que habria que cambiar.
+
+Aprobar una implementacion prolija de un diseño equivocado es peor que
+rechazarla: le da confianza a algo que no la merece.
+
 ## Como reportas
 
 Para cada hallazgo: que encontraste, en que archivo y linea, por que invalida
