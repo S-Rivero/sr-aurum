@@ -59,7 +59,10 @@ src/sr_aurum/
   backtest/simple.py       Semilla del SimulatedVenue. NO es el motor final.
 tests/                     128 tests. Ver seccion 4.
 .claude/agents/            Los tres gates de revision adversarial.
-docs/ROADMAP.md            Escalas del proyecto y las 6 fases. LEER.
+docs/ROADMAP.md            Escalas y decisiones del proyecto. El POR QUE.
+docs/FASES.md              Requerimientos por fase. El QUE. LEER antes de cada fase.
+docs/PLANTILLA_DISENO_FASE.md  Como se pasa de requerimiento a diseño.
+docs/fases/                Diseños detallados, uno por fase.
 docs/PLAN_FASE_0.md        Auditoria de Aurum y plan del port.
 docs/research/             Investigaciones de universo y hosting, con sus prompts.
 ```
@@ -156,18 +159,22 @@ Fase 0 (hecha) es el stack de senales: reglas, indicadores, config, backtest
 semilla, 128 tests.
 
 ```
-1. Datos      Store de velas (venue, symbol, timeframe, ts_ms). Gaps. Funding
-              historico. Velas sinteticas de fin de semana en TradFi.
+1. Datos      Store de velas 1m (venue, symbol, timeframe, ts_ms). Huecos.
+              Funding con timestamps reales. Serie larga de oro.
               Verificacion de indicadores contra referencia externa.
-2. Venue      Port + CostModel por venue (spot / usdm_perp / tradfi_perp).
-              Decimal desde el borde.
-3. Ledger     Decimal, journal de eventos, invariante asertada, hypothesis,
+2. Venue      Puerto + CostModel por venue (spot / usdm_perp).
+              Decimal desde el borde. clientOrderId deterministico.
+3. Ledger     Decimal, diario de eventos, invariante asertada, hypothesis,
               reconciliacion.  -> gate: ledger-auditor
-4. TradingLoop  TradingLoop(clock, venue) + SimulatedVenue basico.
+4. TradingLoop  TradingLoop(clock, venue) + SimulatedVenue + fills duales.
 5. Live + canario   WallClock + BinanceVenue. El canario ARRANCA ACA.
-6. Research   Funding discreto, fills duales, sweep por meseta, walk-forward,
-              holdout, Deflated Sharpe.  -> gate: strategy-validator
+6. Research   Sweep por meseta, walk-forward anclado, holdout, Deflated
+              Sharpe, validacion cruzada.  -> gate: strategy-validator
 ```
+
+**Requerimientos detallados por fase: `docs/FASES.md`.** Cada fase se diseña
+con `docs/PLANTILLA_DISENO_FASE.md` antes de escribir codigo, y el diseño queda
+en `docs/fases/FASE_N_DISENO.md`.
 
 Dos cosas que no son negociables en el orden:
 
@@ -213,9 +220,6 @@ diseño en backtest 17%), universo y profundidad de historia, y hosting en VPS
 pago con IPv4 estatica. Ver `docs/ROADMAP.md`.
 
 - Estrategia concreta del sleeve agresivo (sale del research).
-- Acceso a los perpetuos de metales desde Argentina. La investigacion no
-  encontro que Argentina este restringida ni habilitada por nombre. Se resuelve
-  mirando si la pestaña TradFi esta activa en la cuenta.
 - Tabla de fees vigente y escenario sin la promo de 0% maker.
 - Tolerancia numerica de reconciliacion, por activo.
 - Politica de cuantizacion del ledger: `Decimal` con `quantize` a la precision
