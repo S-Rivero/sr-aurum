@@ -1,0 +1,1317 @@
+# Fase 1 — Datos: diseño detallado
+
+Generado a partir de `docs/FASES.md` (seccion Fase 1) con
+`docs/PLANTILLA_DISENO_FASE.md`. Se aprueba antes de escribir codigo. Si al
+implementar aparece algo que este documento no previo, se actualiza el
+documento, no se improvisa en el codigo.
+
+Este documento tiene que bastar solo: lo implementa alguien sin acceso a la
+conversacion que lo produjo. Por eso cada decision no obvia lleva la
+alternativa descartada, y la seccion 10 lista los lugares donde un
+implementador se puede equivocar sin que un test lo note.
+
+Convenciones del documento:
+
+- `F1.x` refiere a los requerimientos de `docs/FASES.md`.
+- **[VERIFICAR]** marca un hecho externo que no se pudo confirmar al diseñar
+  (el entorno de diseño no tenia acceso a `data.binance.vision`, a la API de
+  Binance ni a Stooq). El diseño esta hecho para ser robusto a las dos
+  lecturas posibles de cada uno; la seccion 11 los junta.
+- **[SANTI]** marca un paso que depende de una persona, no del codigo.
+
+Estado de partida: Fase 0 cerrada, suite verde con 128 tests, rama
+`Fase_1-Datos` sobre `main`.
+
+---
+
+## 1. RESUMEN
+
+Al terminar la fase existe una base SQLite de mercado (`market.db`) con velas
+de 1 minuto de Binance spot y perpetuos para el universo del roadmap, cargadas
+desde los dumps oficiales con checksum verificado, con clave
+`(venue, symbol, '1m', ts_ms)` y precios almacenados exactos como enteros;
+todo timeframe superior se deriva por resampleo verificado contra el que
+publica Binance. Existe el historico de funding de los perpetuos con los
+timestamps reales de cada cobro, una base separada (`external.db`) con la
+serie larga diaria del oro y 15 a 20 series diarias de instrumentos que no
+se operan, y una funcion que enumera huecos y un reporte que los explica.
+Los diez indicadores quedan verificados contra TA-Lib con fixtures
+versionados, lo que cierra la deuda conocida de siembra de EWM, empate de DM
+en el ADX y warmup del PSAR, y descubre y corrige una cuarta discrepancia (la
+desviacion estandar de Bollinger). Queda medido el premio de PAXG contra el
+oro spot, su spread efectivo, la comparacion USDT/USDC y su comportamiento de
+fin de semana, en un informe en `docs/research/`. El sistema sigue sin operar
+ni tocar dinero.
+
+---
+
+## 2. DECISIONES
+
+Una por cada punto de "Decisiones a tomar en el diseño" de `FASES.md`
+(D1 a D5), mas las que aparecieron al diseñar y no se pueden dejar al
+implementador (D6 a D12).
+
+### D1. Herramienta de referencia externa para indicadores (F1.10)
+
+Opciones consideradas:
+
+| Opcion | Por que no / por que si |
+|---|---|
+| **TA-Lib, corrido offline una vez para generar fixtures versionados** | **Elegida.** Es la referencia de facto de la industria, sus convenciones estan documentadas (siembra SMA de los EWM, Wilder en RSI/ATR/ADX, desviacion poblacional en Bollinger) y coinciden con TradingView en todo lo que este proyecto usa. Es una libreria C con instalacion pesada, por eso NO entra a `requirements.lock` ni a CI: la corre el generador una vez y lo que se versiona es el CSV de salida mas el script exacto que lo produjo. |
+| pandas_ta | Descartada. Reimplementacion en Python con convenciones mezcladas (algunos indicadores siembran, otros no), mantenimiento irregular, y se rompe con los pines de numpy. No es referencia de nada: es otro port. |
+| TradingView solo | Descartada como unica fuente. No tiene API: la unica forma es exportar a mano, no se puede regenerar. Queda como **verificacion puntual manual** (seccion 6, tabla de spot-checks) para los indicadores donde TA-Lib y TradingView podrian diferir. |
+| Libreria `ta` (bukosabino) | Descartada. Pure Python, sin pretension de exactitud contra nada. |
+| TA-Lib en CI como dependencia | Descartada. Obliga a compilar la libreria C en el runner y a cambiar el lock por un test que no cambia entre corridas. Los fixtures versionados prueban lo mismo. |
+
+Que significa "coincide": se compara cada rol de cada `kind` contra la salida
+de TA-Lib con `rtol=1e-9, atol=1e-9`, **desde el primer indice valido de la
+referencia** (`first_valid` en el archivo de metadatos del fixture) y solo
+donde la referencia es finita. Antes de ese indice cada implementacion hace lo
+que quiere y no se compara. Los tres casos que no encajan en ese molde:
+
+- **PSAR.** TA-Lib decide la direccion inicial con las dos primeras velas;
+  el codigo actual asume alcista. La inicializacion es irrelevante despues del
+  primer flip porque el SAR se reinicia ahi. Criterio: exacto (`rtol=1e-9`)
+  **desde el primer flip comun en adelante**. Adoptar la inicializacion de
+  TA-Lib es opcional; el criterio no depende de eso.
+- **VWAP rolling.** No es un indicador estandar (ver deuda conocida en
+  `CLAUDE.md`). No hay referencia externa. Se verifica contra un calculo
+  naive independiente escrito en el test (suma de `tp*vol` sobre suma de
+  `vol` con un loop, no con `rolling`), y el informe de la fase lo deja
+  escrito como "sin referencia externa".
+- **OBV.** TA-Lib arranca en `volume[0]`; el codigo actual arranca en 0
+  porque `diff()` da NaN en la primera vela. Es un offset constante, y las
+  reglas solo comparan diferencias. Se compara `obv - obv[first_valid]`
+  contra lo mismo de la referencia, y se documenta.
+
+**Discrepancia esperada mas alla de la deuda conocida:** `_calc_bb` usa
+`rolling().std()` de pandas, que es muestral (`ddof=1`). TA-Lib y TradingView
+usan desviacion poblacional (`ddof=0`). Va a fallar la referencia y hay que
+corregirlo a `ddof=0` (gana la referencia, `CLAUDE.md` seccion 4).
+
+### D2. Fuente concreta de la serie larga de oro (F1.8)
+
+| Opcion | Por que no / por que si |
+|---|---|
+| **Stooq, simbolo `XAUUSD`, diario, descarga manual del CSV** | **Elegida.** Es oro spot (lo que dice el roadmap: "oro spot diario"), diario, gratis, y es la misma fuente que usa el set de validacion cruzada para indices y metales, asi que hay un solo parser. No tiene API y la descarga web tiene CAPTCHA: el archivo lo baja una persona y lo deja en `data/external/raw/stooq/xauusd_d.csv`; la ingesta si es automatica. **[VERIFICAR]** desde que fecha arranca la serie; si arranca despues de 2000 se complementa con la opcion 3. |
+| FRED, serie LBMA (`GOLDAMGBD228NLBM`) | Descartada. FRED la discontinuo en 2022 por licencia de ICE Benchmark; no hay datos recientes. |
+| Yahoo, `GC=F` (COMEX continuo) | Descartada como principal: es un futuro continuo con artefactos de rollover en el precio; ademas la API cambia y las librerias no oficiales se rompen. Queda como **cruce de control** opcional, ingerido por el mismo parser generico CSV si Santi lo baja. |
+| Nasdaq Data Link (`LBMA/GOLD`) | Descartada. Requiere cuenta y el dataset LBMA paso a ser restringido. |
+| LBMA directo | Descartada. La redistribucion esta restringida y no hay descarga historica programatica. |
+
+**[SANTI]** Descargar el CSV de Stooq y dejarlo en la ruta indicada. El
+archivo NO se versiona (licencia y tamaño; ademas `data/` esta en
+`.gitignore`). Solo se versiona un fixture de 30 filas para el test del
+parser.
+
+### D3. Una base o varias, y como se particiona
+
+| Opcion | Por que no / por que si |
+|---|---|
+| **Dos archivos: `market.db` (Binance: velas 1m, funding, log de ingesta) y `external.db` (series diarias externas)** | **Elegida.** Distinta fuente, distinta cadencia, distinto ciclo de vida y distinta licencia. Una maquina de research puede llevar `external.db` (unos 30 MB) sin arrastrar los 2 a 3 GB de velas. El estado (ledger, ordenes) va en un tercer archivo cuando exista (restriccion dura 3: velas y estado no comparten archivo). |
+| Un archivo por `(venue, symbol)` | Descartada. Cualquier consulta cruzada (PAXG contra oro, BTC spot contra perp) necesita `ATTACH`, y un sweep que corre varios simbolos abre N conexiones. La ventaja real (borrar un simbolo = borrar un archivo) se resuelve con un `DELETE` por clave, que sobre la PK clusterizada es barato. |
+| Todo en un archivo | Descartada por lo dicho arriba: mezcla ciclos de vida y licencias. |
+| Particion por tabla por timeframe | No aplica: solo se almacena `1m` (F1.4) y el DDL lo fuerza con un `CHECK`. |
+
+Dentro de `market.db` no hay particion: una tabla `candles` con PK compuesta
+`(venue, symbol, timeframe, ts_ms)` y `WITHOUT ROWID`, asi la PK es el indice
+clusterizado y toda lectura por serie y rango es un barrido secuencial.
+
+### D4. Como se cachea el resampleo dentro de una corrida de sweep
+
+| Opcion | Por que no / por que si |
+|---|---|
+| **Objeto explicito `FrameCache` en memoria, uno por corrida, que resamplea cada timeframe una sola vez y entrega copias superficiales** | **Elegida.** El roadmap ya lo dice: el costo es despreciable porque se hace una vez por corrida, no por combinacion. Un objeto que se pasa por parametro no es un global de proceso, asi que la Fase 6 lo puede paralelizar (un `FrameCache` por worker). Entrega `df.copy(deep=False)`: con copy-on-write de pandas 3 es gratis y evita que `populate_indicators`, que agrega columnas al DataFrame que recibe, contamine el frame cacheado de la combinacion siguiente. |
+| Cache en disco de los timeframes resampleados (SQLite o Parquet) | Descartada. Contradice el espiritu de F1.4 (una sola fuente de verdad) y crea el problema de invalidacion: un hueco corregido en 1m deja el 1h viejo en disco. |
+| Recalcular por combinacion de parametros | Descartada. Un sweep de 10.000 combinaciones sobre 4 años de 1m resamplea 4 millones de filas 10.000 veces por cada timeframe. |
+| Cache a nivel modulo (`functools.lru_cache` sobre una funcion global) | Descartada. Es un global de proceso, invisible, y rompe la paralelizacion de F6 ("sin globals de proceso"). |
+
+### D5. Que se hace con un hueco: rechazar, acortar o marcar (F1.6)
+
+Elegido: **las tres, en capas distintas, y ninguna rellena.**
+
+1. **El store guarda lo que existe.** Nunca inserta una vela inventada, ni
+   por interpolacion ni por repeticion del cierre anterior. No existe una
+   funcion de relleno en el paquete.
+2. **`gaps.find_gaps` enumera** los intervalos faltantes de una serie para un
+   rango y un paso. Es una funcion pura sobre timestamps.
+3. **El cargador rechaza por defecto.** `load_frames(..., on_gap="raise")`
+   lanza `GapError` con la lista de huecos si el rango pedido tiene alguno.
+   Quien quiera **acortar** el rango lo hace con la lista en la mano y vuelve
+   a pedir; la decision de donde arrancar es del research, no del store.
+4. **`on_gap="allow"` marca.** Devuelve los frames con las filas ausentes
+   (no filas NaN) y la lista de huecos adjunta en `FrameCache.gaps`; el
+   resampleo agrega la columna `n_base` con cuantas velas base formaron cada
+   vela superior, asi un bucket incompleto es visible.
+5. **`config/data/known_gaps.yaml` explica.** Los huecos conocidos (mantenimientos
+   de Binance, listado, minutos sin operaciones en series iliquidas) se
+   declaran con rango y motivo. El reporte de huecos los separa en
+   "explicados" y "no explicados"; el criterio de aceptacion de la fase es
+   que la segunda lista este vacia o cada entrada tenga un ticket.
+
+Alternativa descartada: rellenar con el cierre anterior y volumen cero
+"porque Binance hace lo mismo". No es cierto en general (ver seccion 11 sobre
+minutos sin trades) y aunque lo fuera, una vela inventada es indistinguible
+de una real en el store. Si alguna vez hace falta un relleno, es una
+operacion explicita en la Fase 4 sobre el frame en memoria, marcada, nunca
+en el store.
+
+### D6. Representacion numerica en el store (no listada en FASES.md; decide la exactitud)
+
+Elegido: **`INTEGER` en unidades de `1e-8`** para precios, volumenes y
+tasas de funding (`SCALE = 10**8`). Un precio de `98123.45000000` se guarda
+como `9812345000000`.
+
+Por que: Binance publica todos los numeros como texto decimal con hasta 8
+decimales. Almacenarlos como `REAL` los aproxima en binario; volver a
+`Decimal` desde un `float` es exactamente el modo de falla que la invariante
+2 de `CLAUDE.md` prohibe (un implementador hace `Decimal(0.1)` y obtiene 55
+digitos de basura). Con enteros:
+
+- La conversion a `Decimal` para la Fase 4 (el `SimulatedVenue` llena a
+  precios de vela) es exacta: `Decimal(n) / SCALE`.
+- La conversion a `float64` para pandas es una division vectorizada en una
+  sola funcion (`read_candles`), que es el borde permitido.
+- Las sumas del resampleo (volumen, volumen en quote, trades) son exactas, y
+  el test F1.5 puede exigir igualdad, no tolerancia.
+- El rango entra en int64 con margen: precio de BTC `1e5 * 1e8 = 1e13`;
+  volumen de DOGE por minuto `5e7 * 1e8 = 5e15`; limite `9.2e18`.
+
+Alternativas descartadas: `REAL` (inexacto, y las sumas del resampleo
+dejan de ser comparables por igualdad); `TEXT` (exacto pero el doble de
+espacio y sin aritmetica en SQL); `Decimal` con `quantize` (es la decision
+abierta de la Fase 3 para el ledger y no se resuelve aca: el store no decide
+como cuantiza el ledger, solo no le pierde digitos).
+
+Regla de parseo: se lee el texto con `Decimal`, se multiplica por `SCALE`, y
+si el resultado no es entero **se rechaza el archivo** con un error que
+nombra fila y columna. Excepcion documentada: `quote_volume` y
+`taker_buy_quote_volume` son informativos (no los usa el venue) y se
+redondean a 8 decimales con `ROUND_HALF_EVEN` si vienen con mas
+**[VERIFICAR]** si eso ocurre en los dumps.
+
+Para lectura humana en `sqlite3` se crea una vista `candles_h` que divide por
+`1e8` y muestra `ts_utc`. Es una vista, no una tabla; no se lee desde codigo.
+
+### D7. Origen del funding: API, no dumps (F1.7)
+
+Elegido: **`GET /fapi/v1/fundingRate`** paginado por `startTime`/`endTime`
+con `limit=1000` (sin autenticacion, peso 1), mas **`GET /fapi/v1/fundingInfo`**
+para el intervalo vigente por simbolo. F1.7 lo pide literalmente asi
+("los timestamps reales que devuelve la API"), el volumen es minimo (tres
+eventos por dia durante ocho años son 8.760 filas, nueve llamadas) y no hay
+rate limit que cuidar.
+
+Alternativa descartada: los dumps `fundingRate` de Data Vision
+**[VERIFICAR]** su existencia y columnas. Tendrian la ventaja de traer el
+intervalo por evento, pero suman un parser mas para nueve llamadas, y F1.3
+("dumps, no API") habla de velas, no de funding.
+
+El intervalo historico **no se asume ni se guarda como constante**: se deriva
+de la diferencia entre `fundingTime` consecutivos (`funding.intervals`) y el
+vigente se guarda en `funding_info` con la fecha en que se leyo.
+
+### D8. Cliente HTTP: `urllib.request` de la biblioteca estandar
+
+La Fase 2 decide ccxt o httpx. Esta fase baja archivos estaticos y llama a un
+endpoint publico sin firma: `urllib` alcanza, respeta `HTTPS_PROXY`, y no
+agrega dependencias al lock. El acceso a la red se inyecta como un callable
+(`Fetcher = Callable[[str], bytes | None]`) para que ningun test toque la
+red. Cuando la Fase 2 elija cliente, reemplazar el fetcher es un cambio en
+un archivo.
+
+### D9. Punto de entrada: `python -m sr_aurum.data <subcomando>`
+
+Un `cli.py` chico con `argparse`. Subcomandos: `sync`, `funding`, `gaps`,
+`external`, `paxg-report`. Nada de logica adentro: parsea argumentos, abre
+conexiones, llama a la funcion del modulo, imprime el reporte que la funcion
+devuelve como texto. Regla del design-reviewer: una funcion que calcula no
+imprime.
+
+### D10. Los zips crudos se conservan en disco
+
+`data/raw/binance/<venue>/<symbol>/<dataset>/<archivo>.zip`. Son la entrada
+cruda; conservarlos permite re-ingerir sin volver a bajar (un cambio de
+esquema, un bug de parseo). Cuestan del orden de 1,3 GB para el universo
+completo. Estan bajo `data/`, que `.gitignore` excluye.
+
+### D11. El paquete se llama `sr_aurum.data` y hay que corregir `.gitignore`
+
+`FASES.md` nombra los modulos `data/...`. Pero `.gitignore` tiene la linea
+`data/` sin anclar, que ignora **cualquier** directorio llamado `data`,
+incluido `src/sr_aurum/data/`. Se verifico con `git check-ignore`: hoy un
+`git add` del paquete no agregaria nada y no avisaria. Correccion: anclar la
+regla a la raiz (`/data/`). Es el primer commit de la fase. Se mantiene el
+nombre `data` de `FASES.md`; renombrar el modulo para esquivar un
+`.gitignore` mal escrito seria arreglar el sintoma.
+
+### D12. Un solo catalogo de timeframes, compartido con `pipeline`
+
+`pipeline/warmup.py` tiene hoy `_TF_GRANULARITY_ORDER`. El resampleo
+necesita el mismo catalogo con la duracion en milisegundos y la frecuencia de
+pandas de cada timeframe. Dos tablas iguales en dos modulos se desincronizan;
+el catalogo vive en `data/timeframes.py` y `pipeline/warmup.py` lo importa.
+La restriccion dura 2 (el store no importa `config` ni `rules`) no se toca:
+la dependencia va de `pipeline` hacia `data`, no al reves.
+
+Los timeframes `3d`, `1w` y `1M` quedan en el catalogo (el arbol de reglas los
+acepta) pero **el resampleo los rechaza** con `UnsupportedTimeframe`: sus
+anclas de calendario (semana desde el lunes 00:00 UTC, mes desde el dia 1,
+`3d` desde una epoca que Binance no documenta) no se verificaron contra un
+dump (F1.5). Se habilitan cuando exista el fixture que los verifique.
+
+---
+
+## 3. MODULOS Y CONTRATOS
+
+Todo bajo `src/sr_aurum/data/`. Ningun modulo de este paquete importa
+`sr_aurum.config` ni `sr_aurum.rules` (restriccion dura 2). Ningun modulo
+imprime: devuelven datos o texto.
+
+Tipos comunes: `venue` es `Literal["spot", "usdm_perp"]`, los mismos
+literales que `config/schema.py` usa en `Market`, pero declarados aca de
+nuevo a proposito (importar `config` esta prohibido). `ts_ms` es `int`,
+milisegundos UTC, etiqueta de **apertura** de la vela (convencion de Binance,
+la misma que asume `_align_to_base`).
+
+### `data/__init__.py`
+
+Reexporta lo publico: `open_market_db`, `open_external_db`, `Candle`,
+`insert_candles`, `read_candles`, `iter_candles`, `find_gaps`, `Gap`,
+`GapError`, `resample`, `FrameCache`, `load_frames`, `TIMEFRAMES`.
+
+### `data/timeframes.py`
+
+```python
+@dataclass(frozen=True, slots=True)
+class Timeframe:
+    name: str            # "1m", "1h", "1M"
+    ms: int | None       # duracion fija; None para "1M"
+    pandas_freq: str     # "1min", "1h", "1D", "W-MON", "MS", ...
+    resample_ok: bool    # False para 3d, 1w, 1M hasta que F1.5 los cubra
+
+TIMEFRAMES: dict[str, Timeframe]   # insertado en orden de granularidad
+TIMEFRAME_ORDER: list[str]         # ["1m", "3m", ..., "1M"], el de warmup.py hoy
+BASE_TF: Final = "1m"
+
+def timeframe_ms(name: str) -> int   # KeyError con lista de validos; ValueError para 1M
+```
+
+### `data/schema.py`
+
+```python
+MARKET_SCHEMA_VERSION: Final = 1
+EXTERNAL_SCHEMA_VERSION: Final = 1
+MARKET_MIGRATIONS: list[Migration]      # [(1, DDL_MARKET_V1)]
+EXTERNAL_MIGRATIONS: list[Migration]    # [(1, DDL_EXTERNAL_V1)]
+
+def open_market_db(path: str | Path, *, read_only: bool = False) -> sqlite3.Connection
+def open_external_db(path: str | Path, *, read_only: bool = False) -> sqlite3.Connection
+```
+
+Usan `persistence.connect` y `persistence.migrate` tal como estan. En modo
+`read_only` no migran: si la version es menor a la esperada lanzan
+`SchemaOutdated`.
+
+### `data/candles.py`
+
+```python
+SCALE: Final = 10**8
+
+@dataclass(frozen=True, slots=True)
+class Candle:
+    ts_ms: int
+    open: int; high: int; low: int; close: int      # unidades 1e-8
+    volume: int; quote_volume: int; trades: int
+    taker_buy_volume: int; taker_buy_quote_volume: int
+
+class CandleInvalid(ValueError): ...    # nombra campo y valor
+class CandleConflict(RuntimeError): ... # misma clave, distinto contenido
+
+def to_scaled(text: str, *, field: str, allow_rounding: bool = False) -> int
+def validate_candle(c: Candle) -> None  # grilla de 1m, rango de fechas, OHLC coherente, no negativos
+
+@dataclass(frozen=True, slots=True)
+class InsertReport:
+    inserted: int
+    skipped_identical: int
+
+def insert_candles(conn, venue: str, symbol: str, candles: Sequence[Candle],
+                   *, batch_size: int = 50_000) -> InsertReport
+def read_candles(conn, venue: str, symbol: str, start_ms: int, end_ms: int) -> pd.DataFrame
+def iter_candles(conn, venue: str, symbol: str, start_ms: int, end_ms: int) -> Iterator[Candle]
+def series_bounds(conn, venue: str, symbol: str) -> tuple[int, int] | None
+def count_candles(conn, venue: str, symbol: str, start_ms: int, end_ms: int) -> int
+def delete_series(conn, venue: str, symbol: str) -> int
+```
+
+- `insert_candles` (F1.2): `executemany` con `INSERT ... ON CONFLICT DO NOTHING`,
+  **una transaccion por lote** de `batch_size`; si un lote falla se hace
+  rollback de ese lote entero y se relanza. Si `changes()` es menor que el
+  tamaño del lote, corre una consulta de comparacion sobre el rango del lote
+  y lanza `CandleConflict` con la primera clave que difiere. Nunca `REPLACE`.
+- `read_candles` devuelve `float64` (division por `SCALE`), `DatetimeIndex`
+  UTC etiquetado por apertura, columnas `open, high, low, close, volume,
+  quote_volume, trades, taker_buy_volume, taker_buy_quote_volume`. Es **el
+  unico** lugar del paquete donde un precio se vuelve `float`.
+- `iter_candles` devuelve enteros. Es el camino para quien necesite
+  `Decimal` (Fase 4).
+- Rangos: `start_ms` inclusivo, `end_ms` exclusivo, siempre.
+
+### `data/download.py`
+
+```python
+Fetcher = Callable[[str], bytes | None]      # None en 404; excepcion en otro error
+def urlopen_fetcher(url: str, *, timeout: float = 60.0) -> bytes | None
+
+VENUE_PATH: Final = {"spot": "spot", "usdm_perp": "futures/um"}   # catalogo, no dispatch
+
+@dataclass(frozen=True, slots=True)
+class DumpRef:
+    venue: str
+    symbol: str
+    dataset: Literal["klines", "aggTrades"]
+    interval: str | None          # solo klines
+    period: str                   # "2024-03" o "2024-03-15"
+    kind: Literal["monthly", "daily"]
+    @property
+    def filename(self) -> str
+    @property
+    def url(self) -> str
+    @property
+    def checksum_url(self) -> str
+
+class ChecksumMismatch(RuntimeError): ...
+class DumpFormatError(ValueError): ...
+
+def plan_dumps(venue, symbol, since: date, until: date, *, interval: str = "1m") -> list[DumpRef]
+def fetch_dump(ref: DumpRef, raw_dir: Path, *, http: Fetcher) -> Path | None
+def parse_klines(zip_path: Path) -> list[Candle]
+def parse_agg_trades(zip_path: Path) -> pd.DataFrame     # para paxg.py, no entra al store
+
+@dataclass(frozen=True, slots=True)
+class SyncReport:
+    venue: str; symbol: str
+    fetched: int; skipped_cached: int; missing_404: list[str]
+    inserted: int; skipped_identical: int
+    first_ts_ms: int | None; last_ts_ms: int | None
+
+def sync_symbol(conn, *, venue: str, symbol: str, since: date, until: date | None,
+                raw_dir: Path, http: Fetcher, today: date) -> SyncReport
+def sync_universe(conn, universe: list[UniverseEntry], *, raw_dir: Path,
+                  http: Fetcher, today: date) -> list[SyncReport]
+```
+
+- `plan_dumps`: mensuales para todo mes completo en `[since, until)`, diarios
+  para los dias del mes en curso hasta `today - 1` (el diario de hoy no
+  existe: solo velas cerradas, restriccion dura 1).
+- `fetch_dump` (F1.3): baja `.zip.CHECKSUM`, baja `.zip`, calcula SHA-256 y
+  compara; si difiere borra el zip y lanza `ChecksumMismatch`. Si el
+  `.CHECKSUM` no existe pero el zip si **[VERIFICAR]** si pasa en archivos
+  viejos, se ingiere y se registra `sha256` calculado con la marca
+  `checksum_verified = 0` en `ingest_log`. Si el zip ya esta en `raw_dir` con
+  el hash correcto no vuelve a la red.
+- `parse_klines`: detecta cabecera (primer campo no numerico), detecta unidad
+  de timestamp por magnitud (`> 10**14` es microsegundos; spot desde
+  2025-01-01, confirmado en la documentacion de Binance) y convierte a ms
+  **solo si el valor es multiplo exacto de 1000**; si no, `DumpFormatError`.
+  Descarta `close_time` e `ignore`. Devuelve velas validadas.
+- `sync_symbol`: para cada ref del plan: si `ingest_log` ya tiene el archivo
+  con ese hash, salta; si no, fetch, parse, `insert_candles`, y registra en
+  `ingest_log` en la misma transaccion que el ultimo lote. Un 404 mensual
+  posterior al primer archivo existente se reintenta con los 28 a 31 diarios
+  de ese mes; si tampoco existen, el mes queda en `missing_404` y aparece
+  como hueco en el reporte.
+
+### `data/gaps.py`
+
+```python
+@dataclass(frozen=True, slots=True)
+class Gap:
+    start_ms: int      # primera vela faltante
+    end_ms: int        # exclusivo: primera vela presente despues del hueco (o fin del rango)
+    missing: int       # velas faltantes = (end_ms - start_ms) // step_ms
+
+class GapError(ValueError):
+    gaps: list[Gap]
+
+def find_gaps(ts_ms: np.ndarray, step_ms: int, *, start_ms: int | None = None,
+              end_ms: int | None = None) -> list[Gap]
+def gaps_for_series(conn, venue: str, symbol: str, start_ms: int, end_ms: int) -> list[Gap]
+
+@dataclass(frozen=True, slots=True)
+class KnownGap:
+    venue: str | None; symbol: str | None     # None = comodin
+    start_ms: int; end_ms: int; reason: str
+
+def classify(gaps: list[Gap], known: list[KnownGap]) -> tuple[list[tuple[Gap, KnownGap]], list[Gap]]
+def gap_report(conn, universe: list[UniverseEntry], known: list[KnownGap]) -> str   # markdown
+```
+
+- `find_gaps` es pura sobre un array ordenado de timestamps. Un timestamp
+  fuera de grilla o duplicado lanza `ValueError`: no es un hueco, es
+  corrupcion.
+- `classify`: un hueco esta explicado si esta **contenido** en un
+  `KnownGap` que aplique a su venue y simbolo. Solapamiento parcial no
+  explica.
+
+### `data/resample.py`
+
+```python
+class UnsupportedTimeframe(ValueError): ...
+
+def resample(df_base: pd.DataFrame, tf: str, *, drop_open_tail: bool = True) -> pd.DataFrame
+```
+
+- Entrada: el frame de `read_candles` (o cualquier OHLCV con `DatetimeIndex`
+  UTC etiquetado por apertura y paso `1m`). Salida: mismas columnas mas
+  `n_base` (cuantas velas base formaron el bucket). Agregacion:
+  `open=first, high=max, low=min, close=last, volume/quote_volume/trades/
+  taker_*=sum`, con `closed="left", label="left", origin="epoch"`.
+- Buckets sin ninguna vela base **no existen** en la salida (no filas NaN).
+- `drop_open_tail=True`: si la ultima vela base no es el ultimo minuto de su
+  bucket, ese bucket se descarta. Es la vela superior "en formacion"
+  respecto de los datos disponibles; entregarla es el error de Aurum en otra
+  forma. Si el ultimo minuto falta por un hueco real, el bucket se pierde:
+  conservador a proposito.
+- `tf == "1m"` devuelve una copia superficial con `n_base = 1`.
+
+```python
+class FrameCache:
+    def __init__(self, base: pd.DataFrame, *, gaps: list[Gap] = ()) -> None
+    gaps: list[Gap]
+    def get(self, tf: str) -> pd.DataFrame       # copia superficial; resamplea una vez por tf
+    def frames(self, timeframes: Iterable[str]) -> dict[str, pd.DataFrame]   # lo que espera populate_indicators
+    @property
+    def base_range(self) -> tuple[int, int]
+
+def load_frames(conn, venue: str, symbol: str, timeframes: Iterable[str],
+                start_ms: int, end_ms: int, *, on_gap: Literal["raise", "allow"] = "raise") -> FrameCache
+```
+
+### `data/funding.py`
+
+```python
+@dataclass(frozen=True, slots=True)
+class FundingEvent:
+    funding_time_ms: int
+    rate: int                  # unidades 1e-8 (0.0001 -> 10_000)
+    mark_price: int | None     # unidades 1e-8
+
+@dataclass(frozen=True, slots=True)
+class FundingInfo:
+    symbol: str; interval_hours: int; rate_cap: int | None; rate_floor: int | None
+
+class FundingResponseError(ValueError): ...   # campo faltante, tipo raro, no monotono
+
+def parse_funding_page(payload: bytes) -> list[FundingEvent]
+def fetch_funding_history(symbol: str, start_ms: int, end_ms: int, *, http: Fetcher) -> list[FundingEvent]
+def fetch_funding_info(*, http: Fetcher) -> list[FundingInfo]
+def insert_funding(conn, venue: str, symbol: str, events: Sequence[FundingEvent]) -> InsertReport
+def insert_funding_info(conn, venue: str, infos: Sequence[FundingInfo], fetched_at_ms: int) -> int
+def read_funding(conn, venue: str, symbol: str, start_ms: int, end_ms: int) -> pd.DataFrame
+def intervals(conn, venue: str, symbol: str) -> pd.DataFrame   # por evento: horas desde el anterior
+def interval_changes(conn, venue: str, symbol: str) -> pd.DataFrame  # tramos (desde, hasta, horas)
+def sync_funding(conn, symbol: str, *, since_ms: int, http: Fetcher, now_ms: int) -> InsertReport
+```
+
+- `fetch_funding_history` pagina con `limit=1000` avanzando `startTime` al
+  ultimo `fundingTime + 1`. Se detiene cuando una pagina trae menos de 1000
+  o supera `end_ms`. Timestamps no crecientes dentro de una pagina o entre
+  paginas: `FundingResponseError`.
+- Regla F2.7 adelantada: un campo faltante o no parseable falla; nunca un
+  `.get(..., 0)` sobre `fundingRate`.
+
+### `data/external.py`
+
+```python
+@dataclass(frozen=True, slots=True)
+class DailyBar:
+    date_ms: int                       # medianoche UTC del dia
+    open: int | None; high: int | None; low: int | None
+    close: int                         # unidades 1e-8; puede ser negativo (WTI abril 2020)
+
+def parse_stooq_csv(text: str) -> list[DailyBar]     # Date,Open,High,Low,Close,Volume
+def parse_fred_csv(text: str) -> list[DailyBar]      # observation_date,<ID>; "." = sin dato -> fila ausente
+def fred_url(series_id: str) -> str                  # fredgraph.csv?id=...
+def fetch_fred(series_id: str, *, http: Fetcher) -> list[DailyBar]
+def insert_daily(conn, source: str, symbol: str, bars: Sequence[DailyBar], *, meta: ExternalSeries,
+                 file_sha256: str | None, fetched_at_ms: int) -> InsertReport
+def read_daily(conn, source: str, symbol: str, start_ms: int, end_ms: int) -> pd.DataFrame
+def sync_external(conn, manifest: list[ExternalSeries], *, raw_dir: Path, http: Fetcher, now_ms: int) -> list[str]
+```
+
+- Fuentes en Fase 1: `stooq` (archivo local en `raw_dir/stooq/<symbol>_d.csv`,
+  descargado a mano), `fred` (red), `csv` (cualquier archivo con columnas
+  `date,open,high,low,close` para el cruce de control de oro). Un `source`
+  desconocido en el manifiesto falla en la validacion del manifiesto, no
+  aca.
+
+### `data/manifest.py`
+
+Modelos Pydantic con `extra="forbid"` para los tres YAML de `config/data/`:
+
+```python
+class UniverseEntry(BaseModel):   venue, symbol, since: date, until: date | None = None, note: str = ""
+class KnownGapEntry(BaseModel):   venue: str | None, symbol: str | None, start: datetime, end: datetime, reason: str
+class ExternalSeries(BaseModel):  source: Literal["stooq","fred","csv"], symbol, name, kind: Literal["price","yield","level"], role: Literal["gold_validation","crossval","control"]
+
+def load_universe(path) -> list[UniverseEntry]
+def load_known_gaps(path) -> list[KnownGapEntry]
+def load_external(path) -> list[ExternalSeries]
+```
+
+Rechazos: entrada duplicada, `since >= until`, `start >= end`, venue fuera
+del catalogo, menos de 15 series con `role: crossval` (F1.9 lo pide como
+minimo: el manifiesto lo asegura, no el codigo que lo consume).
+
+### `data/paxg.py` (F1.11, F1.12)
+
+Funciones puras sobre frames; el CLI arma el informe.
+
+```python
+def premium_vs_gold(paxg_daily: pd.DataFrame, gold_daily: pd.DataFrame) -> pd.DataFrame
+    # por dia: paxg_close, gold_close, premium_pct; solo dias con ambos
+def pair_comparison(usdt_1m: pd.DataFrame, usdc_1m: pd.DataFrame) -> pd.DataFrame
+    # por dia: quote_volume, trades, minutos con volumen cero, para cada par
+def effective_spread(agg_trades: pd.DataFrame) -> pd.DataFrame
+    # por hora: spread efectivo estimado desde la alternancia comprador/vendedor (isBuyerMaker)
+def weekend_profile(paxg_1m: pd.DataFrame, gold_daily: pd.DataFrame) -> pd.DataFrame
+    # por fin de semana: retorno PAXG vie 21:00 UTC -> dom 22:00 UTC, retorno oro vie close -> lun open,
+    # volatilidad realizada y volumen del fin de semana contra la semana
+def paxg_report(market_conn, external_conn, *, raw_dir: Path) -> str   # markdown
+```
+
+**F1.11 no se puede cumplir como esta escrito** en la parte de "spread":
+los dumps de klines no traen spread, y Data Vision no publica `bookTicker`
+para spot (si para futuros) **[VERIFICAR]**. Correccion propuesta: spread
+**efectivo** estimado desde los dumps `aggTrades` de PAXGUSDT (precio de los
+trades donde el comprador es maker contra los que no, en ventanas de una
+hora), que es lo que un taker paga de verdad, mas, opcional y fuera del
+codigo del sistema, una semana de muestreo en vivo de `bookTicker` que Santi
+puede correr con un script de una pantalla. El informe declara cual de los
+dos metodos produjo cada numero.
+
+### `data/cli.py` y `data/__main__.py`
+
+```python
+def main(argv: Sequence[str] | None = None) -> int
+```
+
+Subcomandos y que llaman:
+
+| Subcomando | Llama a | Escribe |
+|---|---|---|
+| `sync --universe config/data/universe.yaml --db data/market.db --raw data/raw` | `sync_universe` | tabla `candles`, `ingest_log`; resumen a stdout |
+| `funding --db ... --symbols BTCUSDT,...` | `sync_funding`, `fetch_funding_info` | `funding`, `funding_info` |
+| `gaps --db ... --universe ... --known config/data/known_gaps.yaml [--out docs/research/HUECOS.md]` | `gap_report` | markdown |
+| `external --db data/external.db --manifest config/data/external.yaml --raw data/raw` | `sync_external` | `external_daily`, `external_meta` |
+| `paxg-report --market-db ... --external-db ... --out docs/research/RESULTADO_PAXG.md` | `paxg_report` | markdown |
+
+### Codigo existente que se toca
+
+| Archivo | Cambio | Por que |
+|---|---|---|
+| `.gitignore` | `data/` pasa a `/data/` | D11. Sin esto el paquete no entra a git. |
+| `src/sr_aurum/pipeline/warmup.py` | `_TF_GRANULARITY_ORDER` se reemplaza por `from sr_aurum.data.timeframes import TIMEFRAME_ORDER`. API publica (`get_base_tf`, `calculate_candles`) intacta. | D12. |
+| `src/sr_aurum/rules/_helpers.py` | `_apply_ewm` siembra con la SMA de los primeros `period` valores (estandar y Wilder). `_calculate_true_range` devuelve NaN en la primera vela (sin cierre previo), como TA-Lib. | F1.10, deuda 1. |
+| `src/sr_aurum/rules/_adx.py` | Empate exacto de DM anula los dos. Se elimina la dependencia del orden de las dos asignaciones. | F1.10, deuda 2. |
+| `src/sr_aurum/rules/_bb.py` | `rolling().std(ddof=0)`. | Discrepancia nueva (D1). |
+| `src/sr_aurum/rules/_psar.py` | `_warmup_psar` devuelve el numero medido, con la referencia a la medicion en el docstring. Inicializacion: opcional alinear con TA-Lib. | F1.10, deuda 3. |
+| `tests/fixtures/indicators/*.csv` | Regenerados **despues** de que cada correccion pase la referencia, un kind por commit, con el cambio anotado en el mensaje. | `CLAUDE.md` seccion 4. |
+| `tests/conftest.py` | Rutas de los fixtures nuevos (`reference/`, `binance/`, `external/`). `INDICATOR_SPECS` y `PARAM_POOL` no cambian. | |
+| `tests/test_indicator_parity.py` | Docstring: la cadena de evidencia ahora termina en TA-Lib. La logica no cambia. | |
+| `tests/test_config_yaml.py` | El `300` del warmup del PSAR pasa al numero medido. | |
+| `tests/test_truncation_invariance.py` | `_T_MIN` sube si el warmup maximo del pool supera 250. | |
+| `tests/test_warmup.py` | Sin cambios de logica; verifica que el orden importado siga poniendo `1m` antes que `1M`. | |
+| `CLAUDE.md` | Seccion 0 (que existe), 2 (estructura), 5 (deuda: se cierra), 6 (Fase 1 hecha). Ultimo paso. | Plantilla, paso 5. |
+| `docs/fases/README.md` | Ya no esta vacio. | |
+
+`backtest/simple.py` no se toca. Sus tests no dependen de los numeros de
+los indicadores.
+
+---
+
+## 4. DATOS
+
+### 4.1 `market.db`
+
+```sql
+-- migracion 1
+CREATE TABLE candles (
+    venue                   TEXT    NOT NULL CHECK (venue IN ('spot', 'usdm_perp')),
+    symbol                  TEXT    NOT NULL CHECK (symbol = upper(symbol) AND length(symbol) BETWEEN 5 AND 20),
+    timeframe               TEXT    NOT NULL CHECK (timeframe = '1m'),          -- F1.4 en el esquema
+    ts_ms                   INTEGER NOT NULL CHECK (ts_ms % 60000 = 0             -- grilla de 1m
+                                                    AND ts_ms >= 1500000000000     -- 2017-07-14: antes no existia Binance
+                                                    AND ts_ms <  4102444800000),   -- 2100-01-01: un valor en microsegundos cae aca
+    open                    INTEGER NOT NULL,   -- unidades 1e-8 (D6)
+    high                    INTEGER NOT NULL,
+    low                     INTEGER NOT NULL,
+    close                   INTEGER NOT NULL,
+    volume                  INTEGER NOT NULL CHECK (volume >= 0),
+    quote_volume            INTEGER NOT NULL CHECK (quote_volume >= 0),
+    trades                  INTEGER NOT NULL CHECK (trades >= 0),
+    taker_buy_volume        INTEGER NOT NULL CHECK (taker_buy_volume >= 0 AND taker_buy_volume <= volume),
+    taker_buy_quote_volume  INTEGER NOT NULL CHECK (taker_buy_quote_volume >= 0),
+    CHECK (low > 0 AND high >= low AND high >= open AND high >= close AND low <= open AND low <= close),
+    PRIMARY KEY (venue, symbol, timeframe, ts_ms)
+) WITHOUT ROWID;
+
+CREATE VIEW candles_h AS
+SELECT venue, symbol, timeframe, ts_ms,
+       datetime(ts_ms / 1000, 'unixepoch') AS ts_utc,
+       open / 1e8 AS open, high / 1e8 AS high, low / 1e8 AS low, close / 1e8 AS close,
+       volume / 1e8 AS volume, quote_volume / 1e8 AS quote_volume, trades
+FROM candles;
+
+CREATE TABLE ingest_log (
+    id                 INTEGER PRIMARY KEY,
+    venue              TEXT    NOT NULL,
+    symbol             TEXT    NOT NULL,
+    dataset            TEXT    NOT NULL,          -- 'klines-1m', 'aggTrades'
+    filename           TEXT    NOT NULL,
+    sha256             TEXT    NOT NULL,
+    checksum_verified  INTEGER NOT NULL CHECK (checksum_verified IN (0, 1)),
+    rows               INTEGER NOT NULL,
+    first_ts_ms        INTEGER,
+    last_ts_ms         INTEGER,
+    ingested_at_ms     INTEGER NOT NULL,
+    UNIQUE (venue, symbol, dataset, filename)
+);
+
+CREATE TABLE funding (
+    venue            TEXT    NOT NULL CHECK (venue = 'usdm_perp'),   -- spot no paga funding
+    symbol           TEXT    NOT NULL,
+    funding_time_ms  INTEGER NOT NULL CHECK (funding_time_ms >= 1500000000000 AND funding_time_ms < 4102444800000),
+    rate             INTEGER NOT NULL,            -- unidades 1e-8, con signo
+    mark_price       INTEGER,                     -- unidades 1e-8; NULL si la API no lo trae
+    PRIMARY KEY (venue, symbol, funding_time_ms)
+) WITHOUT ROWID;
+
+CREATE TABLE funding_info (
+    venue           TEXT    NOT NULL CHECK (venue = 'usdm_perp'),
+    symbol          TEXT    NOT NULL,
+    fetched_at_ms   INTEGER NOT NULL,
+    interval_hours  INTEGER NOT NULL CHECK (interval_hours IN (1, 2, 4, 8)),
+    rate_cap        INTEGER,                      -- unidades 1e-8
+    rate_floor      INTEGER,
+    PRIMARY KEY (venue, symbol, fetched_at_ms)
+) WITHOUT ROWID;
+```
+
+**Indices.** Solo las claves primarias. Toda consulta del proyecto es
+"una serie, un rango": prefijo `(venue, symbol, timeframe)` mas rango de
+`ts_ms`, que sobre una tabla `WITHOUT ROWID` es un barrido contiguo del
+B-tree. Un indice secundario sobre `ts_ms` solo serviria para "todas las
+series en este minuto", consulta que nadie hace, y duplicaria el tamaño. Si
+la Fase 4 la necesita, es una migracion de una linea.
+
+**Por que los `CHECK`.** No son decorativos: el de `ts_ms` es el que
+convierte un dump en microsegundos mal parseado en un error ruidoso en vez de
+velas del año 57.000; el de `timeframe` es F1.4 hecho esquema; el de OHLC
+atrapa un corrimiento de columnas. `validate_candle` chequea lo mismo en
+Python antes del `executemany` para dar un mensaje con fila y archivo; el
+`CHECK` es la red de abajo.
+
+**`funding_time_ms` no lleva `CHECK` de grilla.** Es lo que la API
+devuelve, con sus milisegundos reales (a veces `...000`, a veces no
+**[VERIFICAR]**). Forzar una grilla seria "asumir tres por dia" en otra
+forma (F1.7).
+
+### 4.2 `external.db`
+
+```sql
+-- migracion 1
+CREATE TABLE external_daily (
+    source   TEXT    NOT NULL CHECK (source IN ('stooq', 'fred', 'csv')),
+    symbol   TEXT    NOT NULL,
+    date_ms  INTEGER NOT NULL CHECK (date_ms % 86400000 = 0),   -- medianoche UTC
+    open     INTEGER,               -- unidades 1e-8; NULL si la fuente solo da cierre (FRED)
+    high     INTEGER,
+    low      INTEGER,
+    close    INTEGER NOT NULL,      -- puede ser negativo: WTI, 20-abr-2020
+    CHECK ((open IS NULL AND high IS NULL AND low IS NULL)
+        OR (high >= low AND high >= open AND high >= close AND low <= open AND low <= close)),
+    PRIMARY KEY (source, symbol, date_ms)
+) WITHOUT ROWID;
+
+CREATE TABLE external_meta (
+    source         TEXT NOT NULL,
+    symbol         TEXT NOT NULL,
+    name           TEXT NOT NULL,
+    kind           TEXT NOT NULL CHECK (kind IN ('price', 'yield', 'level')),
+    role           TEXT NOT NULL CHECK (role IN ('gold_validation', 'crossval', 'control')),
+    file_sha256    TEXT,
+    fetched_at_ms  INTEGER NOT NULL,
+    PRIMARY KEY (source, symbol)
+);
+```
+
+`kind` existe porque el research de la Fase 6 no puede tratar un
+rendimiento (`DGS10`) o un nivel (`VIXCLS`) como un precio sin decirlo:
+log-retornos sobre un rendimiento no significan nada, y sobre WTI en abril
+de 2020 explotan. El store no interpreta `kind`; lo guarda para que quien lea
+la serie no pueda ignorarlo.
+
+### 4.3 Migraciones
+
+`MARKET_MIGRATIONS = [(1, DDL_MARKET_V1)]`, `EXTERNAL_MIGRATIONS = [(1, DDL_EXTERNAL_V1)]`,
+aplicadas con `persistence.migrate` (una transaccion por migracion, ya
+testeado). No hay migracion 0 a 1 "desde Aurum": la base de Aurum no se
+importa (`CLAUDE.md` seccion 7, ultimo punto).
+
+### 4.4 Estimacion de tamaño
+
+Filas por serie-año de 1m: `365.25 * 1440 = 525.960`.
+
+| Serie | Años (roadmap) | Filas |
+|---|---|---|
+| BTCUSDT spot / perp | 8 / 7 | 7,9 M |
+| ETHUSDT spot / perp | 6 / 6 | 6,3 M |
+| SOLUSDT spot / perp | 4 / 4 | 4,2 M |
+| XRPUSDT spot / perp | 4 / 4 | 4,2 M |
+| DOGEUSDT perp | 3 | 1,6 M |
+| PAXGUSDT spot | todo lo listado, ~4 **[VERIFICAR]** | 2,1 M |
+| PAXGUSDC spot | si existe, ~1 **[VERIFICAR]** | 0,5 M |
+| **Total** | **~55 serie-años** | **~27 M** |
+
+Bytes por fila: `ts_ms` 6, nueve enteros de 5 a 7 bytes (~54), tres textos
+de clave (~20), cabecera de registro (~4): ~85 bytes. Con el llenado tipico
+del B-tree, **~2,5 GB** para `candles`. `funding`: 8 años por 1.095
+eventos por 5 simbolos, despreciable. `ingest_log`: ~700 filas. WAL
+transitorio: hasta el tamaño de un lote. Zips crudos en `data/raw`: ~2 MB por
+mes de 1m, **~1,3 GB**. `external.db`: 19 series por ~60 años por 260 dias
+habiles, ~300 mil filas, **~30 MB**.
+
+Memoria al cargar una serie entera en pandas: 4,2 M filas por 9 columnas
+`float64` = ~300 MB por serie de 8 años; un `FrameCache` con 1h y 4h agrega
+menos del 2%. Un sweep carga una serie por vez.
+
+Velocidad esperada de `insert_candles` con lotes de 50.000: del orden de
+300 a 500 mil filas por segundo en SQLite con WAL y `synchronous=NORMAL`;
+un año de 1m son uno o dos segundos. La descarga domina: 660 archivos
+mensuales de 1 a 3 MB.
+
+### 4.5 Estructuras en memoria
+
+Las de la seccion 3: `Candle`, `Gap`, `KnownGap`, `DumpRef`, `SyncReport`,
+`FundingEvent`, `FundingInfo`, `DailyBar`, `InsertReport`, y los modelos
+del manifiesto. Todas `frozen=True, slots=True`.
+
+### 4.6 Archivos de configuracion versionados
+
+`config/data/universe.yaml` (F1 criterio de aceptacion 1, escalas del roadmap):
+
+```yaml
+# Que series se mantienen. No implica que se operen (ROADMAP, Universo).
+# since: a partir de la tabla de profundidad del roadmap, contando desde 2026-09.
+series:
+  - {venue: spot,      symbol: BTCUSDT,  since: 2018-09-01}
+  - {venue: usdm_perp, symbol: BTCUSDT,  since: 2019-09-08}
+  - {venue: spot,      symbol: ETHUSDT,  since: 2020-09-01}
+  - {venue: usdm_perp, symbol: ETHUSDT,  since: 2020-09-01}
+  - {venue: spot,      symbol: SOLUSDT,  since: 2022-09-01}
+  - {venue: usdm_perp, symbol: SOLUSDT,  since: 2022-09-01}
+  - {venue: spot,      symbol: XRPUSDT,  since: 2022-09-01}
+  - {venue: usdm_perp, symbol: XRPUSDT,  since: 2022-09-01}
+  - {venue: usdm_perp, symbol: DOGEUSDT, since: 2023-09-01}
+  - {venue: spot,      symbol: PAXGUSDT, since: 2019-01-01, note: "serie corta: se toma entera; 404 previos al listado son normales"}
+  - {venue: spot,      symbol: PAXGUSDC, since: 2019-01-01, note: "F1.11; si el par no existe, todos los meses dan 404 y el reporte lo dice"}
+```
+
+`config/data/known_gaps.yaml`: arranca vacio salvo comentarios; se llena con
+lo que el reporte de huecos encuentre y se explique.
+
+`config/data/external.yaml` (F1.8, F1.9), propuesta inicial de 18 series de
+validacion cruzada tomada de `docs/research/RESULTADO_UNIVERSO.md` seccion 4:
+
+| source | symbol | kind | role |
+|---|---|---|---|
+| stooq | XAUUSD | price | gold_validation |
+| csv | GC_F | price | control (opcional) |
+| fred | DCOILWTICO, DCOILBRENTEU, DHHNGSP | price | crossval |
+| fred | DGS10, DGS2 | yield | crossval |
+| fred | VIXCLS | level | crossval |
+| fred | DEXUSEU, DEXJPUS, DEXUSUK, DTWEXBGS | price | crossval |
+| fred | NIKKEI225, NASDAQCOM | price | crossval |
+| stooq | ^SPX, ^DAX, ^FTM | price | crossval |
+| stooq | XAGUSD, HG.F, PL.F | price | crossval |
+
+Son 18 con `role: crossval`. **[SANTI]** confirmar o cambiar la lista; es
+config, cambiarla no toca codigo. **[VERIFICAR]** que cada `id` de FRED sea
+diario (varias series de commodities de FRED son mensuales, y `SP500` solo
+cubre diez años; por eso el S&P sale de Stooq).
+
+---
+
+## 5. FLUJO
+
+### 5.1 Sincronizar una serie de velas (F1.1, F1.2, F1.3, F1.4)
+
+1. `cli.main(["sync", ...])` carga `manifest.load_universe` y abre
+   `schema.open_market_db` (aplica la migracion 1 si la base es nueva).
+2. `download.sync_universe` itera entradas; por cada una,
+   `download.sync_symbol`.
+3. `download.plan_dumps(venue, symbol, since, until or today, interval="1m")`
+   devuelve la lista de `DumpRef`: mensuales hasta el ultimo mes completo,
+   diarios del mes en curso hasta ayer.
+4. Por cada `ref`: consulta `ingest_log` por `(venue, symbol, 'klines-1m',
+   filename)`. Si existe con `sha256` igual al del zip en `raw_dir`, salta
+   (`skipped_cached`).
+5. `download.fetch_dump(ref, raw_dir, http=urlopen_fetcher)`: baja el
+   `.CHECKSUM`, baja el `.zip`, `hashlib.sha256` sobre el zip, compara.
+6. `download.parse_klines(zip_path)`: abre el CSV dentro del zip, detecta
+   cabecera, detecta unidad de timestamp, construye `Candle` con
+   `candles.to_scaled` por columna, `candles.validate_candle` por fila.
+7. `candles.insert_candles(conn, venue, symbol, velas, batch_size=50_000)`:
+   por lote, `BEGIN`, `executemany(INSERT ... ON CONFLICT DO NOTHING)`,
+   `changes()`, comparacion si hubo conflictos, `COMMIT`.
+8. En la misma transaccion del ultimo lote, `INSERT INTO ingest_log`.
+9. `sync_symbol` devuelve `SyncReport`; `cli` imprime una linea por serie.
+10. Al final, `cli` corre `gaps.gap_report` sobre el universo y lo imprime
+    (o lo escribe con `--out`), asi ningun `sync` termina sin decir que
+    falta.
+
+Caminos de error:
+
+- **Checksum distinto** (paso 5): `ChecksumMismatch`, el zip se borra, el
+  simbolo se aborta, el resto del universo sigue; el `SyncReport` no se
+  emite para ese simbolo y `cli` devuelve `1`. Nunca se ingiere un archivo
+  no verificado cuando el `.CHECKSUM` existe.
+- **Timestamp en microsegundos no detectado** (paso 6): si por alguna razon
+  la deteccion por magnitud fallara, `validate_candle` rechaza por rango de
+  fecha y, si tambien fallara, el `CHECK` de `ts_ms` rechaza el lote entero
+  y el rollback deja la base como estaba.
+- **Vela con misma clave y distinto contenido** (paso 7): `CandleConflict`
+  con la clave, los dos contenidos y el nombre del archivo. No se pisa. Los
+  dumps son inmutables: una diferencia es un bug de parseo o un archivo
+  corrupto, y hay que mirarlo.
+- **404 de un mes intermedio** (paso 5): se reintenta con los diarios de ese
+  mes; los que sigan en 404 quedan en `missing_404` y se ven como hueco en el
+  paso 10.
+- **Error de red** (paso 5): `urlopen_fetcher` reintenta hasta 4 veces con
+  espera exponencial (2, 4, 8, 16 s) solo ante errores de red o `5xx`;
+  ante `4xx` distinto de 404 falla de inmediato.
+
+### 5.2 Cargar frames para research o backtest (F1.4, F1.5, F1.6)
+
+1. `resample.load_frames(conn, "spot", "BTCUSDT", ["1h", "4h"], start_ms, end_ms)`.
+2. `candles.read_candles` lee el rango de 1m y devuelve `float64`.
+3. `gaps.find_gaps(index_ms, 60_000, start_ms=start_ms, end_ms=end_ms)`.
+4. Con `on_gap="raise"` y lista no vacia: `GapError(gaps)`. Camino de
+   error principal de esta ruta: el research recibe la lista, decide un
+   `start_ms` nuevo y vuelve a llamar. Con `"allow"`: sigue.
+5. `FrameCache(base, gaps=gaps)`; `cache.frames(["1h", "4h"])` llama a
+   `resample.resample(base, tf)` una vez por tf y devuelve copias
+   superficiales.
+6. El consumidor pasa ese dict a `pipeline.populate_indicators` y a
+   `evaluate_tree` como hoy; las columnas de indicadores se agregan a la
+   copia, no al cache.
+
+### 5.3 Sincronizar funding (F1.7)
+
+1. `cli.main(["funding", ...])`, `funding.sync_funding(conn, "BTCUSDT", since_ms=..., http=...)`.
+2. `series_bounds`-equivalente sobre `funding`: ultimo `funding_time_ms`
+   almacenado; `start = ultimo + 1` o `since_ms`.
+3. `funding.fetch_funding_history` pagina: `parse_funding_page` valida cada
+   objeto (campos `symbol`, `fundingTime`, `fundingRate` obligatorios;
+   `markPrice` opcional), convierte con `to_scaled`.
+4. `funding.insert_funding` (mismo patron de lote y conflicto que velas).
+5. `funding.fetch_funding_info` y `insert_funding_info` con `now_ms`.
+6. `cli` imprime `funding.interval_changes` para el simbolo: los tramos de
+   8h, 4h y 1h que la propia serie muestra.
+
+Camino de error: la API devuelve un `fundingRate` vacio o un `fundingTime`
+menor que el anterior: `FundingResponseError`, nada se inserta de esa pagina.
+Un `symbol` distinto al pedido en la respuesta: el mismo error.
+
+### 5.4 Verificar un indicador contra la referencia (F1.10)
+
+1. `tests/fixtures/reference/generate.py` (script versionado, no test)
+   corre **una vez, en una maquina con TA-Lib** sobre
+   `tests/fixtures/indicators/ohlcv.csv` y sobre
+   `tests/fixtures/binance/BTCUSDT-1h-slice.csv` (2.000 velas reales),
+   escribe `reference/<kind>.csv` por rol y `reference/meta.json` con
+   `talib.__version__`, la llamada exacta, y `first_valid` por rol.
+2. `tests/test_indicator_reference.py::test_matches_external_reference[kind]`
+   calcula con `INDICATOR_CALC_CATALOG[kind]` y compara desde `first_valid`.
+3. Si falla: se corrige el `_calc_*` o el helper (nunca el fixture de
+   referencia), se corre la suite, y **recien entonces** se regenera el
+   fixture de paridad de ese kind con `tests/fixtures/indicators/generate.py`
+   (existe implicitamente hoy como el CSV; hay que dejar el script versionado).
+4. El commit dice que numero cambio y por que.
+
+Camino de error: el generador de referencia llamo a TA-Lib con parametros
+que no corresponden al spec (por ejemplo `STOCHRSI` con `fastk_period`
+confundido con `timeperiod`). El test "verificaria" contra basura. Mitigacion
+en la seccion 6: tabla de spot-checks manuales contra TradingView, tres
+valores por indicador, escritos en `docs/research/REFERENCIA_INDICADORES.md`.
+
+### 5.5 Ingerir una serie externa (F1.8, F1.9)
+
+1. `cli.main(["external", ...])`, `manifest.load_external`.
+2. Para `source: stooq` o `csv`: lee `raw_dir/<source>/<symbol>_d.csv`; si
+   no existe, lo reporta como pendiente **[SANTI]** y sigue con las demas.
+   Para `fred`: `fetch_fred(series_id, http)`.
+3. `parse_*` produce `DailyBar`; los dias sin dato (`.` en FRED, fila vacia
+   en Stooq) **no existen** en la salida (D5 aplica tambien aca: no NaN).
+4. `insert_daily` en lote, `external_meta` con hash y fecha.
+
+Camino de error: un CSV de Stooq con columnas en otro idioma o con separador
+`;`: `DumpFormatError` nombrando la cabecera encontrada; nada se inserta.
+
+---
+
+## 6. TESTS
+
+Archivos nuevos: `tests/test_data_candles.py`, `tests/test_data_download.py`,
+`tests/test_data_gaps.py`, `tests/test_data_resample.py`,
+`tests/test_data_funding.py`, `tests/test_data_external.py`,
+`tests/test_data_manifest.py`, `tests/test_data_paxg.py`,
+`tests/test_data_cli.py`, `tests/test_indicator_reference.py`,
+`tests/test_warmup_sufficiency.py`.
+
+**Ningun test toca la red.** Todo lo que baja algo recibe un `Fetcher` falso
+que sirve bytes desde `tests/fixtures/binance/` o falla a proposito.
+
+**H** marca property tests con `hypothesis`, con la razon.
+
+| Test | Propiedad que protege | Falla real que atrapa |
+|---|---|---|
+| **candles** | | |
+| `test_scaled_roundtrip_is_exact` **H** (strings decimales con 0 a 8 decimales, exponentes hasta 1e12) | `to_scaled` y la division en `read_candles` reproducen el texto original digito a digito (D6) | Perdida de precision por pasar por `float` en el parseo |
+| `test_more_than_eight_decimals_is_rejected` | Un dato que no entra en `1e-8` no se trunca en silencio | Cambio de precision en Binance que un redondeo escondería |
+| `test_microsecond_timestamp_is_rejected_by_validate_and_by_check` | Un `ts_ms` fuera de rango falla en Python y en SQL, los dos | El cambio a microsegundos de spot 2025 (documentado) mal parseado |
+| `test_off_grid_timestamp_is_rejected` | `ts_ms % 60000 == 0` | Un dump de otro intervalo cargado como 1m |
+| `test_only_base_timeframe_is_storable` | El `CHECK` de F1.4 | Alguien guarda 1h "para acelerar" |
+| `test_insert_is_batched_in_one_transaction_per_batch` (fila invalida en la posicion k de un lote: cero filas de ese lote quedan, los lotes previos si) | F1.2 | Insercion fila a fila o sin transaccion, que fue lo que infló la base de Aurum |
+| `test_reinsert_identical_is_skipped` | Idempotencia: `skipped_identical == n`, `inserted == 0` | Un `sync` repetido duplica o falla |
+| `test_reinsert_different_raises_conflict` | Nunca `REPLACE`; misma clave con distinto contenido es error | Un archivo corrupto pisa datos buenos |
+| `test_read_range_is_half_open` | `[start, end)` en toda lectura | Off-by-one que duplica la ultima vela al concatenar rangos |
+| `test_read_returns_float_utc_open_labeled_index` | El borde a pandas es uno y esta bien etiquetado | Indice naive o etiquetado por cierre, que corre todas las senales una vela |
+| `test_iter_candles_returns_ints` | El camino para `Decimal` existe y no pasa por `float` | Fase 4 convierte desde el frame `float` |
+| `test_ohlc_incoherent_is_rejected` | `high >= max(open, close)`, etc. | Corrimiento de columnas en un dump |
+| **download** | | |
+| `test_dump_url_layout` (spot y um, mensual y diario, klines y aggTrades) | Las URL coinciden con el layout documentado | Un typo en la ruta que solo se ve como 404 |
+| `test_plan_covers_complete_months_and_daily_tail` | `plan_dumps` no pide el diario de hoy ni el mensual del mes en curso | Se ingiere un mes incompleto como si fuera entero |
+| `test_checksum_mismatch_deletes_file_and_raises` | F1.3 | Un zip cortado por la red se ingiere a medias |
+| `test_parse_with_and_without_header` | Deteccion de cabecera | Archivos viejos sin cabecera cargan la primera vela; nuevos con cabecera revientan o la saltan mal |
+| `test_parse_microseconds_spot_2025` (fixture sintetico con ts en µs) | Deteccion por magnitud y division exacta | Velas del año 57.000 |
+| `test_parse_rejects_non_multiple_of_1000_microseconds` | No se redondea un timestamp | Un dump raro que no es ni ms ni µs |
+| `test_404_before_listing_is_tolerated_and_after_is_reported` | Un 404 antes del primer archivo es normal; despues es hueco | Serie que arranca meses despues de `since` no aborta; un mes perdido no pasa desapercibido |
+| `test_monthly_404_falls_back_to_daily` | Meses que Data Vision solo tiene en diarios | Un mes entero faltante por una convencion de publicacion |
+| `test_sync_is_idempotent_via_ingest_log` (fetcher que cuenta llamadas: la segunda corrida hace cero) | Cache de ingesta | Re-descarga completa en cada corrida |
+| `test_sync_never_calls_network_for_cached_valid_zip` | `raw_dir` como cache | Idem |
+| `test_fetcher_retries_only_on_network_errors` | Reintento acotado y solo donde corresponde | Reintentos infinitos ante un 403 |
+| `test_daily_then_monthly_same_month_is_consistent` | El mensual que reemplaza a los diarios es identico | Diferencias entre diarios y mensual escondidas |
+| **gaps** | | |
+| `test_find_gaps_partition` **H** (grilla aleatoria, subconjunto aleatorio removido: `presentes ∪ huecos == grilla`, huecos disjuntos, ordenados, `missing` correcto). Property porque el espacio de patrones de huecos (al inicio, al final, adyacentes, de una vela) es exactamente donde un test de ejemplo se olvida uno | F1.6 | Hueco al principio o al final del rango no reportado |
+| `test_find_gaps_duplicate_or_off_grid_raises` | Corrupcion no es hueco | Un timestamp duplicado se cuenta como "sin hueco" |
+| `test_no_fill_function_exists` (inspecciona el paquete: ninguna funcion publica con `fill`, `interpolate` o `ffill` en el nombre; y `resample` no produce filas para buckets vacios) | F1.6, ultima frase | Alguien agrega un relleno "provisorio" |
+| `test_classify_requires_containment` | Solapamiento parcial no explica | Un hueco de tres dias "explicado" por un mantenimiento de dos horas |
+| `test_gap_report_lists_unexplained_first` | El reporte sirve para el criterio de aceptacion | Reporte que esconde lo importante al final |
+| **resample** | | |
+| `test_resample_matches_binance_1h_4h_1d` (fixture: 1m real de BTCUSDT de 2 dias sin huecos, y los dumps 1h, 4h y 1d del mismo tramo; igualdad **exacta** en enteros de todas las columnas) | **F1.5** | `closed`/`label` invertidos, ancla de origen mal, sumas de volumen en float |
+| `test_resample_is_prefix_invariant` **H** (t aleatorio: `resample(base[:t])` es prefijo de `resample(base)`; property porque el look-ahead del resampleo depende de donde cae t dentro del bucket) | Invariante 1 de `CLAUDE.md` aplicada al resampleo | Un `label="right"` o un bucket abierto entregado como cerrado |
+| `test_open_tail_bucket_is_dropped` | Restriccion dura 1 | La vela de 4h "en formacion" evaluada como cerrada |
+| `test_partial_bucket_after_gap_has_n_base_lt_expected` | El hueco se ve | Un 1h formado por 12 minutos que parece normal |
+| `test_empty_bucket_does_not_exist` | No NaN | Filas NaN que un `ffill` posterior convierte en precio |
+| `test_calendar_timeframes_are_rejected` (3d, 1w, 1M) | D12 | Semana anclada al domingo |
+| `test_frame_cache_returns_independent_frames` (agregar columna a `get("1h")` no aparece en el siguiente `get("1h")`) | D4 | Contaminacion de columnas entre combinaciones de un sweep |
+| `test_frame_cache_resamples_once_per_tf` (contador sobre `resample`) | D4 | Cache que no cachea |
+| `test_load_frames_raises_on_gap_by_default` / `test_allow_returns_gaps` | D5 | Rango con hueco entra al backtest sin aviso |
+| **funding** | | |
+| `test_parse_page_missing_field_fails_loud` (sin `fundingRate`, sin `fundingTime`, `fundingRate: ""`) | F2.7 adelantada; F1.7 | Un cero contable por `.get(..., 0)` |
+| `test_pagination_advances_and_stops` (fetcher que sirve 3 paginas de 1000, 1000, 17) | Paginacion completa | Historial truncado a 1000 eventos |
+| `test_non_monotonic_timestamps_rejected` | Orden temporal | Paginas solapadas duplicando eventos |
+| `test_intervals_are_derived_not_assumed` (fixture con tramos de 8h, 4h y 1h) | F1.7 | "Tres por dia" cableado |
+| `test_spot_funding_is_rejected_by_schema` | Spot no paga funding | Un evento de funding aplicado a una posicion spot |
+| `test_rate_sign_and_scale_roundtrip` **H** (tasas con signo, 8 decimales) | Exactitud | Tasa negativa perdida o escalada mal |
+| **external** | | |
+| `test_stooq_parse_fixture` / `test_fred_parse_dot_means_absent` | Filas ausentes, no NaN | Feriado convertido en precio cero |
+| `test_negative_close_is_allowed` | WTI 2020 | Un `CHECK (close > 0)` que rompe la ingesta del set de validacion |
+| `test_kind_is_persisted` | `kind` viaja con la serie | Research hace log-retornos sobre `DGS10` |
+| `test_unknown_source_rejected_by_manifest` | Validacion en el borde | Typo `stoq` ignorado |
+| **manifest** | | |
+| `test_universe_rejects_duplicates_and_inverted_ranges` | Config valida | Dos entradas del mismo par con `since` distintos |
+| `test_external_requires_at_least_15_crossval` | F1.9 | Un set de 6 instrumentos "por ahora" |
+| `test_shipped_yamls_load` | Los YAML versionados son validos | Un commit que deja `universe.yaml` roto |
+| **paxg** | | |
+| `test_premium_uses_only_common_days` | Sin alinear con `ffill` | Premio calculado contra el oro del viernes durante todo el fin de semana |
+| `test_weekend_window_is_utc_fri_21_to_sun_22` | Ventana fija en UTC | Ventana corrida por DST local |
+| `test_effective_spread_from_synthetic_trades` (trades sinteticos con spread conocido) | La estimacion recupera el spread | Formula con el signo de `isBuyerMaker` al reves |
+| **cli** | | |
+| `test_cli_sync_smoke` (tmp db, fetcher falso con 2 meses; termina con `gaps` impreso y codigo 0) | Cableado de punta a punta | Subcomando que abre la base pero no migra |
+| `test_cli_exit_code_on_checksum_failure` | Fallar ruidoso hacia el shell | Un cron que "termina bien" con datos incompletos |
+| **referencia externa (F1.10)** | | |
+| `test_every_registered_kind_has_a_reference_fixture` | Un kind nuevo sin referencia no pasa | El mismo agujero que `test_every_registered_kind_has_a_fixture` tapa para paridad |
+| `test_reference_meta_pins_talib_version_and_call` | Reproducibilidad del fixture | Fixture regenerado con otra version y otra llamada sin que se note |
+| `test_matches_external_reference[kind, rol]` sobre OHLCV sintetico **y** sobre el tramo real de BTC | La matematica coincide con TA-Lib desde `first_valid` | Siembra, empate de DM, `ddof`, y cualquier cosa que no se sospecho |
+| `test_psar_matches_after_first_flip` | Criterio del PSAR (D1) | SAR con clamp a las dos velas previas mal aplicado |
+| `test_vwap_matches_naive_loop` | Unico control del VWAP rolling | `rolling().sum()` con ventana corrida |
+| `test_obv_matches_up_to_offset` | OBV salvo constante | Signo del OBV invertido |
+| `test_reference_is_not_vacuous` (por rol, mas de 50 puntos comparados) | Un `first_valid` mal puesto que deja cero puntos | Test verde que no compara nada |
+| `test_bb_uses_population_std` | La correccion nueva no se revierte | Alguien "arregla" el `ddof` de vuelta |
+| **suficiencia de warmup** (nuevo guard generico) | | |
+| `test_warmup_is_sufficient[kind]` **H** (inicio `s` aleatorio; para `t >= s + warmup(spec)`, `calc(data[s:])[t]` coincide con `calc(data)[t]` con `rtol=1e-4`; property porque la convergencia depende de donde arranca la serie respecto de los flips y las rachas, no de un punto) | La contracara de la invariancia por truncamiento: el valor evaluado no depende de cuantas velas de historia se cargaron antes del warmup. Es lo que hace que `calculate_candles` signifique algo | Un warmup corto que hace que backtest y live, que cargan historias distintas, disparen distinto (rompe la invariante 6 sin que nadie lo vea) |
+| `test_psar_warmup_is_measured` (sobre el tramo real de BTC: el maximo de velas entre flips consecutivos es menor que `_warmup_psar`) | F1.10, deuda 3 | El 300 de Aurum, o un numero nuevo sin medir |
+
+**Spot-checks manuales contra TradingView** (no son tests; van en
+`docs/research/REFERENCIA_INDICADORES.md`): para EMA(21), RSI(14),
+MACD(12,26,9), ADX(14), BB(20,2), ATR(14), Williams %R(14), Stoch RSI(14,14,3,3),
+tres velas de BTCUSDT 1h con fecha, valor de TradingView, valor de TA-Lib,
+valor de sr-aurum. Cierra el camino de error de 5.4. **[SANTI]** los valores
+de TradingView se leen a mano.
+
+### Tests existentes que hay que adaptar
+
+| Test | Adaptacion |
+|---|---|
+| `test_config_yaml.py::test_smoke_yaml_loads_and_resolves` | El `300` del PSAR pasa al warmup medido. |
+| `test_indicator_parity.py` | Fixtures regenerados por kind a medida que cada correccion pasa la referencia. La logica del test no cambia; el docstring si. |
+| `test_truncation_invariance.py::_T_MIN` | Sube si algun warmup del pool supera 250 (el del PSAR medido puede). Si sube mucho, el OHLCV sintetico de 500 velas queda corto y hay que regenerarlo a 1.000 (y con el, todos los fixtures de paridad y referencia). Decidirlo al medir. |
+| `test_warmup.py` | Sin cambio de asserts. Si `_TF_GRANULARITY_ORDER` deja de existir, nada lo importaba desde tests. |
+| `test_persistence.py` | Sin cambios; `schema.py` lo reutiliza. |
+| `test_backtest.py::test_full_stack_from_yaml` | Sin cambios: no fija numeros. Se puede sumar un assert de que `run_backtest` acepta `FrameCache.frames(...)` sin conversion. |
+
+---
+
+## 7. PASOS DE CONSTRUCCION
+
+Un paso, un commit, suite verde al final de cada uno. Tamaño: **S** menos de
+150 lineas, **M** hasta 400, **L** mas.
+
+| # | Commit | Contenido | Tamaño |
+|---|---|---|---|
+| 1 | `chore: ancla data/ en .gitignore y catalogo de timeframes` | D11, `data/timeframes.py`, `pipeline/warmup.py` importa el catalogo. Test: `test_warmup` sigue verde y un test nuevo de que `git check-ignore` no ignora el paquete (corre `git` en subprocess si esta disponible, se salta si no). | S |
+| 2 | `data: esquema de market.db y external.db` | `schema.py`, DDL, `open_*_db`, tests de migracion y de cada `CHECK` (microsegundos, timeframe, OHLC, spot en funding). | M |
+| 3 | `data: alta y consulta de velas con enteros exactos` | `candles.py`, property test de roundtrip, lotes, conflicto, rangos semiabiertos, `iter_candles`. | M |
+| 4 | `data: deteccion y clasificacion de huecos` | `gaps.py`, `manifest.py` (solo `KnownGapEntry` y `load_known_gaps`), property test de particion, reporte. | M |
+| 5 | `data: resampleo desde 1m y FrameCache` | `resample.py`, fixtures `tests/fixtures/binance/` (1m de 2 dias + 1h + 4h + 1d), test F1.5 exacto, property de prefijo, cola abierta, cache. | L |
+| 6 | `data: descarga desde Data Vision con checksum` | `download.py` sin `sync_*`: `DumpRef`, `plan_dumps`, `fetch_dump`, `parse_klines`, `parse_agg_trades`, fetcher con reintentos. Fixtures: zips minimos generados en el test (con y sin cabecera, ms y µs, checksum bueno y malo). | L |
+| 7 | `data: sincronizacion de series con log de ingesta` | `sync_symbol`, `sync_universe`, `UniverseEntry`, `load_universe`, `config/data/universe.yaml`, tests de idempotencia y 404. | M |
+| 8 | `data: historico de funding con timestamps reales` | `funding.py`, fixtures JSON de tres paginas y de `fundingInfo`, tests de paginacion, intervalos derivados, campos faltantes. | M |
+| 9 | `data: series externas (oro largo y set de validacion cruzada)` | `external.py`, `ExternalSeries`, `config/data/external.yaml`, fixtures de 30 filas de Stooq y FRED. | M |
+| 10 | `data: CLI` | `cli.py`, `__main__.py`, smoke tests con fetcher falso. | S |
+| 11 | `tests: referencia externa TA-Lib con discrepancias marcadas` | `tests/fixtures/reference/` (CSV + `meta.json` + `generate.py`), `tests/fixtures/binance/BTCUSDT-1h-slice.csv`, `test_indicator_reference.py`, `test_warmup_sufficiency.py`. Cada `(kind, rol)` que hoy falla lleva `pytest.mark.xfail(strict=True, reason="F1.10: <deuda>")`. **Strict**: cuando la correccion llegue, el xfail falla y obliga a sacarlo. La suite queda verde y la deuda queda escrita como tests. | L |
+| 12 | `rules: siembra SMA de los EWM (EMA, MACD, RSI, ATR, SRSI)` | `_apply_ewm`, `_calculate_true_range`; se sacan los xfail de esos kinds; se regeneran sus fixtures de paridad; `_T_MIN` si hace falta. Mensaje del commit: que cambio y cuanto (max abs diff por kind entre fixture viejo y nuevo). | M |
+| 13 | `rules: empate de DM en el ADX anula los dos` | `_adx.py`, xfail fuera, fixture de paridad de `adx` regenerado. | S |
+| 14 | `rules: desviacion poblacional en Bollinger` | `_bb.py` `ddof=0`, xfail fuera, fixture regenerado. | S |
+| 15 | `rules: warmup del PSAR medido` | Medicion sobre la serie real (`docs/research/REFERENCIA_INDICADORES.md`, seccion PSAR, con la distribucion de rachas entre flips por timeframe), `_warmup_psar` con el numero, `test_config_yaml` adaptado, `test_psar_warmup_is_measured`, y si se alinea la inicializacion con TA-Lib, fixture regenerado. | M |
+| 16 | `data: mediciones de PAXG` | `paxg.py`, tests sobre frames sinteticos, subcomando `paxg-report`. | M |
+| 17 | `docs: corrida real del universo, huecos explicados, informe PAXG y referencia` | Corrida de `sync`, `funding`, `external` en la maquina de Santi **[SANTI]**; `config/data/known_gaps.yaml` con lo encontrado; `docs/research/HUECOS.md`, `docs/research/RESULTADO_PAXG.md`, `docs/research/REFERENCIA_INDICADORES.md` con los spot-checks. Sin codigo. | M |
+| 18 | `docs: CLAUDE.md al cierre de la Fase 1` | Secciones 0, 2, 5 y 6. `docs/fases/README.md`. | S |
+
+Orden que no se puede cambiar: 11 antes de 12 a 15 (la referencia existe
+antes de tocar un indicador, y los fixtures de paridad se regeneran despues
+de que la referencia pase, nunca antes). 5 antes de 7 (el `sync` termina con
+el reporte de huecos, que necesita `find_gaps`). 1 antes que todo.
+
+Gates: `design-reviewer` despues del paso 10 sobre la estructura del paquete
+(lo que pide `FASES.md`), y `security-reviewer` sobre el diff de
+`download.py`, `funding.py` y `external.py` antes del merge (regla de
+`CLAUDE.md` seccion 9: red). Ambos antes del paso 17.
+
+---
+
+## 8. RIESGOS
+
+| Riesgo | Como se detecta | Que se hace |
+|---|---|---|
+| **Los dumps de spot desde 2025-01 vienen en microsegundos** (confirmado en la documentacion). | `parse_klines` por magnitud; `validate_candle` por rango; `CHECK` de `ts_ms`. Tres capas. | Convertir solo si es multiplo exacto de 1000; si no, rechazar el archivo. |
+| Archivos con y sin cabecera mezclados en la misma serie. | Test 6 y deteccion por primer campo. | Nada mas: es el caso normal. |
+| Un mes que Data Vision publica tarde o nunca como mensual. | `missing_404` y reporte de huecos. | Fallback a diarios; si no, `known_gaps.yaml` con motivo. |
+| **Minutos sin trades en series iliquidas (PAXG temprano) que aparecen como huecos.** **[VERIFICAR]** si Binance emite velas de volumen cero o las omite. | El reporte de huecos de PAXG va a tener cientos de huecos de un minuto si las omite. | Se explican por rango en `known_gaps.yaml` con motivo `sin operaciones`; el resampleo los absorbe (`n_base < 60`); **no se rellenan**. Si la Fase 4 necesita una grilla completa para PAXG, es una decision explicita de esa fase. |
+| El generador de referencia llama a TA-Lib con los parametros equivocados y el test "verifica" contra basura. | Spot-checks manuales contra TradingView (seccion 6). | La tabla de spot-checks se hace antes de sacar el primer `xfail`. |
+| **Regenerar el fixture de paridad antes de que la referencia pase**: el nuevo fixture congela el numero equivocado y las dos suites quedan verdes. | Solo por orden de commits; ningun test lo ve. | Regla escrita en el paso 12: primero verde contra referencia, despues regenerar. Mensaje del commit con la diferencia maxima por kind. |
+| La siembra SMA cambia el timing de todas las señales del smoke test. | Ningun test fija numeros del backtest semilla. | Esperado. Se anota en el commit. No hay estrategia validada que se invalide (no se hizo research). |
+| El warmup del PSAR medido es grande (miles de velas en tendencias largas de 1d). | La medicion lo muestra. | Se toma el maximo observado mas margen y se documenta que un flip anterior al inicio de la carga no se puede reproducir: el guard de suficiencia pasa a exigir exactitud solo despues del primer flip dentro del warmup. |
+| Stooq cambia el formato del CSV o Santi baja otro. | `parse_stooq_csv` falla por cabecera. | Nombrar la cabecera esperada en el error. |
+| FRED revisa valores historicos (pasa con series economicas). | `insert_daily` detecta conflicto en re-sync. | Un conflicto en `external_daily` **si** se puede resolver reemplazando, pero explicitamente (`--replace-external`) y con el hash viejo y nuevo en `external_meta`. Nunca en `candles`. |
+| PAXG 24/7 contra oro 24/5: el premio del fin de semana se mide contra un oro que no cotiza. | `premium_vs_gold` solo usa dias comunes; `weekend_profile` compara ventanas, no puntos. | Ya esta en el diseño; el informe lo dice. |
+| DST en la ventana de fin de semana del oro (cierre 21:00 o 22:00 UTC segun la epoca). | Test de ventana fija UTC. | Ventana fija generosa (vie 21:00 a dom 22:00 UTC); el informe la declara. |
+| Disco: 2,5 GB de base mas 1,3 GB de zips mas WAL. | `sync` reporta el tamaño al final. | Nada; esta dentro de lo esperado para el VPS y la maquina de research. |
+| `PAXGUSDC` no existe. | Todos los meses en 404. | El reporte lo dice y F1.11 se cierra con "no comparable". |
+
+### Que invariante de `CLAUDE.md` podria romper esta fase sin que los tests lo noten
+
+1. **Invariante 1, sin look-ahead, via resampleo.** El guard de truncamiento
+   existente cubre `_calc_*` y las reglas sobre un frame dado, no la
+   construccion del frame. Un resampleo con `label="right"` o que entregue el
+   bucket en formacion es look-ahead de una vela entera y ningun test de la
+   Fase 0 lo ve. Por eso `test_resample_is_prefix_invariant` y
+   `test_open_tail_bucket_is_dropped` son obligatorios y van en el mismo
+   commit que `resample.py`.
+2. **Invariante 1 via funding.** `funding_time_ms` es cuando se cobro. Si la
+   Fase 4 aplica el evento en la vela cuya apertura es anterior al cobro,
+   usa informacion futura. El store no puede impedirlo; deja el timestamp
+   real y este documento lo advierte para el diseño de la Fase 4.
+3. **Invariante 2, `float` y dinero.** Esta fase no toca dinero, pero produce
+   los precios con los que la Fase 4 va a llenar ordenes. Si la Fase 4 toma
+   el precio del frame `float` en vez de `iter_candles`, la invariante se
+   rompe en silencio. Mitigacion parcial: `iter_candles` existe y esta
+   testeado; la Fase 4 debe usarlo. Se anota en `CLAUDE.md` en el paso 18.
+4. **Invariante 6, backtest y live comparten codigo.** Un warmup
+   insuficiente hace que el mismo codigo de decision de resultados distintos
+   segun cuanta historia se cargo. `test_warmup_is_sufficient` es la
+   respuesta; hasta este diseño no existia nada que lo verificara.
+5. **Invariante 10, nada de `.db` en git.** El CI ya lo verifica. El riesgo
+   nuevo es al reves: `.gitignore` ignorando el paquete de codigo (D11). Se
+   arregla en el paso 1 y el test lo cubre donde `git` esta disponible.
+
+---
+
+## 9. FUERA DE ALCANCE
+
+| Que | A que fase se difiere y por que |
+|---|---|
+| Datos tick a tick, libro de ordenes, `bookTicker` en vivo | Diferido con disparador en `ROADMAP.md` (movimientos bajo 0,8%). Los `aggTrades` de PAXG se usan solo para la medicion de F1.11 y no entran al store. |
+| Velas en vivo (WebSocket, `GET /api/v3/klines` de la ultima vela), relleno al reconectar | F5.9. Esta fase termina en "ayer". |
+| `Decimal` en frames, `CostModel`, `clientOrderId` | Fase 2. El store entrega enteros exactos; que hacer con ellos es del venue. |
+| `SimulatedVenue`, fills, entrada a la apertura siguiente | Fase 4. |
+| Cualquier calculo de metricas o research sobre las series externas | Fase 6. Aca solo se guardan con su `kind`. |
+| Resampleo a `3d`, `1w`, `1M` | Cuando exista fixture de Binance que lo verifique (F1.5 extendido). Se rechazan con error, no se aproximan. |
+| Cache en disco de timeframes resampleados | No se hace (D4). |
+| `rsi_bullish_divergence` causal | No entra: no es de esta fase y nadie la pidio. |
+| Perpetuos de metales (`XAUUSDT`, `XAGUSDT`) y BNB | Fuera del universo por `ROADMAP.md`; el research de universo que los recomendaba es anterior a esa decision. |
+| Parquet | Solo si entran ticks. |
+| Muestreo en vivo de `bookTicker` de PAXG | Opcional, script fuera del paquete, decision de Santi. |
+| Importar la base de velas de Aurum | No. Se baja de nuevo con checksum. |
+
+---
+
+## 10. Donde un implementador se puede equivocar sin que un test lo detecte
+
+Lista para leer antes de cada commit. Cada punto es algo que compila, pasa
+la suite tal como esta diseñada o casi, y esta mal.
+
+1. **`git add` que no agrega el paquete.** Si el paso 1 se saltea o se hace
+   despues, `src/sr_aurum/data/` queda ignorado; localmente todo funciona
+   porque el paquete esta en disco, y el CI falla con `ModuleNotFoundError`
+   recien en el pull request. Verificar con `git status` que los archivos
+   aparecen.
+2. **`Decimal(float)` en el parseo.** `Decimal("0.1")` y `Decimal(0.1)` no
+   son lo mismo. El property test lo atrapa si el implementador parsea desde
+   texto; si convierte a `float` antes del test (por ejemplo con
+   `pd.read_csv` sin `dtype=str`), el test tambien lo atrapa. Pero si lee con
+   `pd.read_csv(..., float_precision="round_trip")` y despues formatea con
+   `f"{x:.8f}"`, pasa el roundtrip y pierde exactitud en valores con mas de
+   15 digitos significativos (BTC en quote volume). Leer como `str`, siempre.
+3. **`min_periods` despues de la siembra SMA.** Si la siembra se implementa
+   poniendo la SMA en el indice `period-1` y NaN antes, `ewm(min_periods=period)`
+   corre el primer valor un indice de mas. El test de referencia lo ve
+   **solo si `first_valid` en `meta.json` es el de TA-Lib y no el que el
+   implementador ajusto para que pase**. No editar `meta.json` a mano.
+4. **`_calculate_true_range` en la primera vela.** TA-Lib no tiene TR en el
+   indice 0. Si se deja `high - low` ahi, el ATR y el ADX difieren en la
+   siembra. Se ve en la referencia, pero solo si `first_valid` es correcto
+   (punto 3).
+5. **El orden de las dos lineas del ADX.** Al reescribir el empate, escribir
+   las mascaras sobre copias (`dm_plus_raw`, `dm_minus_raw`) antes de
+   anular. Si se reusa el patron actual con el orden invertido, cambia el
+   resultado y se parece a "arreglado".
+6. **`resample` con `origin` por defecto.** pandas ancla `origin="start_day"`
+   por defecto: para `4h` sobre un frame que arranca a las 02:00, los buckets
+   caen en 02:00, 06:00, y coinciden con Binance solo por casualidad segun
+   donde empiece el rango. Usar `origin="epoch"`. El test F1.5 lo atrapa
+   **si el fixture no arranca en una hora multiplo de 4**; hacer que el
+   fixture arranque a las 01:00 a proposito.
+7. **`drop_open_tail` decidido por `n_base`.** Un bucket con `n_base == 60`
+   pero cuya ultima vela no es el minuto 59 no existe; un bucket con
+   `n_base == 47` por un hueco y ultima vela en el minuto 59 esta cerrado.
+   La condicion es sobre el timestamp de la ultima vela, no sobre la cuenta.
+8. **Copia superficial que no es copia.** `df.copy(deep=False)` es distinto
+   de `df`; con copy-on-write de pandas 3, `df2 = df; df2["x"] = ...` agrega
+   la columna a los dos. El test de independencia lo atrapa; anotarlo igual
+   porque es facil "optimizarlo" mas adelante.
+9. **`INSERT OR REPLACE`.** Pasa todos los tests salvo
+   `test_reinsert_different_raises_conflict`. Si ese test se escribe
+   despues del codigo, se escribe para que pase. Escribirlo primero.
+10. **Rangos inclusivos en SQL.** `BETWEEN` es inclusivo en los dos
+    extremos. `end_ms` exclusivo se escribe `ts_ms < ?`.
+11. **`fetch_dump` que guarda el zip antes de verificar el checksum y no lo
+    borra al fallar.** La segunda corrida lo encuentra en `raw_dir` y lo
+    ingiere sin verificar. El test de checksum verifica que el archivo no
+    quede; no verificar que la segunda corrida no lo use es el agujero.
+12. **Timestamps de FRED y Stooq como fechas locales.** `date_ms` es
+    medianoche UTC del dia calendario que dice la fuente, sin conversion de
+    zona. Un `pd.Timestamp("2024-03-15").tz_localize("America/Argentina/...")`
+    corre todo tres horas y el `CHECK` de `date_ms % 86400000` lo rechaza,
+    pero solo si se dejo el `CHECK`.
+13. **La ventana de fin de semana en hora local de la maquina.** `weekend_profile`
+    usa el `DatetimeIndex` UTC del frame. Cualquier `.tz_convert` es un
+    error.
+14. **Regenerar los fixtures de paridad "para que pasen" antes de que pase la
+    referencia.** Ya esta en riesgos; es el error mas probable de toda la
+    fase y no hay test que lo vea.
+15. **`xfail` sin `strict=True`.** Un xfail no estricto que empieza a pasar
+    se reporta como XPASS y la suite sigue verde: la correccion llega y nadie
+    saca el marcador. Con `strict=True` la suite falla y obliga.
+16. **Warmup del PSAR "medido" sobre el OHLCV sintetico.** El sintetico es un
+    random walk de 500 velas; las rachas largas entre flips aparecen en
+    series reales de 1d. La medicion es sobre BTCUSDT real en 1h, 4h y 1d,
+    y el numero es el maximo entre los tres timeframes.
+17. **Funding: `startTime` de la pagina siguiente igual al ultimo
+    `fundingTime`.** Repite el ultimo evento; `insert_funding` lo salta como
+    identico y nadie lo nota, pero si la API alguna vez devuelve el mismo
+    evento con `markPrice` distinto salta un `CandleConflict`-equivalente en
+    produccion. Avanzar con `+1`.
+18. **`load_universe` aceptando `since` como string.** Pydantic lo convierte
+    a `date`; una fecha con formato `DD/MM/YYYY` en el YAML falla bien, pero
+    `2024-3-1` tambien pasa. No es un problema; se anota para que nadie
+    agregue un parser propio.
+
+---
+
+## 11. Hechos externos a verificar en la implementacion
+
+Cada uno tiene un lugar donde se comprueba y una consecuencia si sale al
+reves. Ninguno cambia el diseño; cambian un numero o una rama de fallback.
+
+| Hecho | Donde se verifica | Si es al reves |
+|---|---|---|
+| Los dumps de spot llevan cabecera desde cierta fecha y los anteriores no | Primer `sync` real; `parse_klines` ya soporta los dos | Nada |
+| `.CHECKSUM` existe para todos los archivos, incluidos los de 2017 | Primer `sync`; `checksum_verified` en `ingest_log` | Se ingiere con `checksum_verified = 0` y el reporte lo lista |
+| Formato del `.CHECKSUM`: `"<sha256>  <nombre>"` | Primer `fetch_dump` | Ajustar el parser del checksum, no la verificacion |
+| Binance emite velas de volumen cero en minutos sin trades, o las omite | Reporte de huecos de PAXGUSDT temprano | Ver riesgo correspondiente |
+| `PAXGUSDC` existe en spot y desde cuando | 404 en todos los meses o no | F1.11 se cierra como "no comparable" |
+| Fecha de listado de `PAXGUSDT` | Primer archivo mensual que no da 404 | Ajustar `since` en `universe.yaml` |
+| `quote_volume` en los dumps tiene mas de 8 decimales | `to_scaled` con `allow_rounding=False` en la primera corrida | Habilitar el redondeo documentado de D6 solo para los dos campos quote |
+| `fundingTime` devuelto por la API cae en milisegundos exactos o con resto | `funding.intervals` | Nada: se guarda lo que viene |
+| `fundingInfo` devuelve solo simbolos con ajustes, no todos | `fetch_funding_info` | Para los que no aparecen, `interval_hours` se toma de `intervals` (ultimo tramo) y se guarda con `fetched_at_ms` y una nota |
+| Dumps `fundingRate` en Data Vision y sus columnas | No se usan (D7) | Nada |
+| Data Vision no publica `bookTicker` de spot | Listado del bucket | Si lo publica, F1.11 puede usar spread real; se agrega como segunda fuente sin cambiar `effective_spread` |
+| Inicio de la serie `XAUUSD` de Stooq | El CSV que baja Santi | Si arranca despues de 2000, se suma `GC=F` como `csv` de control y se declara en el informe |
+| Cabecera de los CSV de FRED (`DATE` o `observation_date`) | `parse_fred_csv` acepta las dos | Nada |
+| Cada serie FRED propuesta es diaria | Cantidad de filas por año en `external_meta` | Reemplazar por la alternativa de Stooq y anotar |
+| Ancla de Binance para `3d`, `1w`, `1M` | Cuando se necesite, con su dump | Habilitar `resample_ok` con fixture |
+
+---
+
+## 12. Trazabilidad de requerimientos
+
+| Req. | Donde queda cubierto | Tests |
+|---|---|---|
+| F1.1 | DDL de `candles` (4.1), `Candle` (3) | `test_off_grid_timestamp_is_rejected`, `test_microsecond_timestamp_is_rejected_*` |
+| F1.2 | `insert_candles` (3) | `test_insert_is_batched_in_one_transaction_per_batch` |
+| F1.3 | `download.py` (3), flujo 5.1 | `test_checksum_mismatch_deletes_file_and_raises`, `test_dump_url_layout` |
+| F1.4 | `CHECK (timeframe = '1m')`, `resample.py` | `test_only_base_timeframe_is_storable` |
+| F1.5 | `resample.py`, fixture real de Binance | `test_resample_matches_binance_1h_4h_1d` |
+| F1.6 | `gaps.py`, D5 | `test_find_gaps_partition`, `test_no_fill_function_exists`, `test_load_frames_raises_on_gap_by_default` |
+| F1.7 | `funding.py`, D7, DDL sin grilla | `test_intervals_are_derived_not_assumed`, `test_parse_page_missing_field_fails_loud` |
+| F1.8 | `external.py`, D2, `external.yaml` role `gold_validation` | `test_stooq_parse_fixture` |
+| F1.9 | `external.yaml` con 18 `crossval`, `manifest.py` | `test_external_requires_at_least_15_crossval` |
+| F1.10 | D1, pasos 11 a 15, `test_indicator_reference.py` | `test_matches_external_reference`, `test_psar_warmup_is_measured`, `test_warmup_is_sufficient` |
+| F1.11 | `paxg.py`, con la correccion del spread (3) | `test_effective_spread_from_synthetic_trades`, `test_premium_uses_only_common_days` |
+| F1.12 | `paxg.weekend_profile` | `test_weekend_window_is_utc_fri_21_to_sun_22` |
+| Restriccion 1 | `plan_dumps` hasta ayer, `drop_open_tail` | `test_plan_covers_complete_months_and_daily_tail`, `test_open_tail_bucket_is_dropped` |
+| Restriccion 2 | Ningun import de `config`/`rules` en `data/` | Agregar `test_data_package_does_not_import_strategy_code` (inspecciona `sys.modules` tras importar `sr_aurum.data`) al paso 2 |
+| Restriccion 3 | `market.db` y `external.db`; el estado vendra en otro archivo | Por diseño |
+| Restriccion 4 | `.gitignore` anclado, CI existente | CI |
+
+Requerimientos que **no se pueden cumplir como estan escritos** y su
+correccion propuesta: F1.11 en la parte "spread" (seccion 3, `paxg.py`).
+Ninguno mas.
+
+Invariantes de `CLAUDE.md` que este diseño obligaria a violar: ninguna.
