@@ -407,11 +407,19 @@ class DumpRef:
     @property
     def checksum_url(self) -> str
 
+class FetchError(RuntimeError): ...        # red o HTTP != 404, despues de los reintentos
 class ChecksumMismatch(RuntimeError): ...
 class DumpFormatError(ValueError): ...
 
+@dataclass(frozen=True, slots=True)
+class FetchedDump:
+    path: Path
+    sha256: str
+    checksum_verified: bool
+
 def plan_dumps(venue, symbol, since: date, until: date, *, interval: str = "1m") -> list[DumpRef]
-def fetch_dump(ref: DumpRef, raw_dir: Path, *, http: Fetcher) -> Path | None
+def dump_path(ref: DumpRef, raw_dir: Path) -> Path   # raw_dir/binance/<venue>/<symbol>/<dataset>/<archivo>
+def fetch_dump(ref: DumpRef, raw_dir: Path, *, http: Fetcher) -> FetchedDump | None   # None: zip en 404
 def parse_klines(zip_path: Path) -> list[Candle]
 def parse_agg_trades(zip_path: Path) -> pd.DataFrame     # para paxg.py, no entra al store
 
@@ -428,20 +436,48 @@ def sync_universe(conn, universe: list[UniverseEntry], *, raw_dir: Path,
                   http: Fetcher, today: date) -> list[SyncReport]
 ```
 
-- `plan_dumps`: mensuales para todo mes completo en `[since, until)`, diarios
-  para los dias del mes en curso hasta `today - 1` (el diario de hoy no
-  existe: solo velas cerradas, restriccion dura 1).
-- `fetch_dump` (F1.3): baja `.zip.CHECKSUM`, baja `.zip`, calcula SHA-256 y
-  compara; si difiere borra el zip y lanza `ChecksumMismatch`. Si el
-  `.CHECKSUM` no existe pero el zip si **[VERIFICAR]** si pasa en archivos
-  viejos, se ingiere y se registra `sha256` calculado con la marca
-  `checksum_verified = 0` en `ingest_log`. Si el zip ya esta en `raw_dir` con
-  el hash correcto no vuelve a la red.
+- `urlopen_fetcher`: reintenta hasta 4 veces (2, 4, 8, 16 s) solo ante error
+  de red o 5xx; otro 4xx falla de inmediato con `FetchError`; 404 devuelve
+  `None`. Solo acepta `https://`, y lo exige tambien en la URL final despues
+  de redirecciones (`response.geturl()`). `urlopen` y `sleep` son atributos
+  del modulo para que los tests los reemplacen; la firma no cambia.
+- `plan_dumps`: mensual para cada mes completo dentro de `[since, until)`;
+  diarios para los dias de un mes parcial: el del final (con
+  `until = today`, hasta `today - 1`; el diario de hoy no existe: solo velas
+  cerradas, restriccion dura 1) y el del principio si `since` no es dia 1.
+- `fetch_dump` (F1.3) devuelve `FetchedDump(path, sha256, checksum_verified)`,
+  o `None` si el zip da 404. Reglas:
+  - **Nunca se escribe un zip sin verificar.** Se baja a memoria, se compara
+    el SHA-256 con el `.CHECKSUM` publicado y recien entonces se escribe con
+    un temporal en la misma carpeta y `os.replace` (no `os.rename`: en
+    Windows falla si el destino existe). Si difiere, `ChecksumMismatch` y no
+    queda archivo.
+  - Se verifica tambien que el nombre dentro del `.CHECKSUM`
+    (`"<sha256>  <nombre>"`) sea el del zip.
+  - **Unica excepcion: sin `.CHECKSUM` publicado se guarda marcado.** Si el
+    `.CHECKSUM` da 404, el zip se guarda y se devuelve con
+    `checksum_verified=False`, que `sync_symbol` registra en `ingest_log`.
+    **Solo un 404** habilita eso: un error de red o 5xx al pedir el
+    `.CHECKSUM` reintenta (en el fetcher) y despues falla; nunca degrada a no
+    verificado.
+  - Cache: el `.CHECKSUM` verificado se guarda al lado del zip. Zip y
+    `.CHECKSUM` en disco que coinciden: no va a la red. Zip en disco sin
+    `.CHECKSUM` al lado **no cuenta como verificado**: se vuelve a pedir el
+    `.CHECKSUM`, y solo con 404 se usa el zip con `checksum_verified=False`.
+    Zip en disco que no coincide con su `.CHECKSUM`: se borra y se baja de
+    nuevo.
 - `parse_klines`: detecta cabecera (primer campo no numerico), detecta unidad
   de timestamp por magnitud (`> 10**14` es microsegundos; spot desde
   2025-01-01, confirmado en la documentacion de Binance) y convierte a ms
   **solo si el valor es multiplo exacto de 1000**; si no, `DumpFormatError`.
-  Descarta `close_time` e `ignore`. Devuelve velas validadas.
+  Antes de descartar `close_time` verifica que `close_time - open_time` sea
+  el de una vela de 1m (`59_999` ms o `59_999_999` µs): un dump de 1h tiene
+  sus timestamps en la grilla de 1m y ni `validate_candle` ni el `CHECK` lo
+  ven. Descarta `close_time` e `ignore`. Devuelve velas validadas; un error
+  de valor sale como `DumpFormatError` con archivo, fila y columna.
+- `parse_agg_trades` devuelve precio y cantidad como enteros escalados
+  (unidades 1e-8), igual que el store; quien necesite `float` divide en su
+  borde. Acepta 7 columnas (futuros) u 8 (spot, con `is_best_match`).
 - `sync_symbol`: para cada ref del plan: si `ingest_log` ya tiene el archivo
   con ese hash, salta; si no, fetch, parse, `insert_candles`, y despues de
   todos los lotes registra en `ingest_log` **en su propia transaccion**. Una
@@ -1102,6 +1138,10 @@ que sirve bytes desde `tests/fixtures/binance/` o falla a proposito.
 | `test_crash_between_batches_and_log_recovers` (el log falla despues de los lotes; la corrida siguiente da `inserted == 0`, `skipped_identical == n` y escribe el log) | Una fila en `ingest_log` significa "archivo completo"; la atomicidad sale de la idempotencia | Un archivo marcado como ingerido sin sus velas, o un archivo re-ingerido que falla por conflicto consigo mismo |
 | `test_sync_never_calls_network_for_cached_valid_zip` | `raw_dir` como cache | Idem |
 | `test_fetcher_retries_only_on_network_errors` | Reintento acotado y solo donde corresponde | Reintentos infinitos ante un 403 |
+| `test_network_error_on_checksum_never_degrades` (error de red en el `.CHECKSUM`, 200 en el zip: falla y no deja archivo) | Solo un 404 del `.CHECKSUM` habilita `checksum_verified=False` | Un corte de red convierte un archivo verificable en uno sin verificar |
+| `test_cached_zip_without_checksum_asks_again`, `test_checksum_naming_another_file_is_rejected`, `test_corrupt_cached_zip_is_downloaded_again`, `test_missing_checksum_ingests_marked_unverified` | Reglas de cache y de verificacion de `fetch_dump` | Zip en disco tomado como verificado sin serlo |
+| `test_fetcher_requires_https_also_after_redirects` | https en la URL pedida y en la final | Una redireccion a http sirve el zip en claro |
+| `test_parse_rejects_other_interval` | `close_time - open_time` de 1m | Un dump de 1h cargado como 1m pasa la grilla |
 | `test_daily_then_monthly_same_month_is_consistent` | El mensual que reemplaza a los diarios es identico | Diferencias entre diarios y mensual escondidas |
 | **gaps** | | |
 | `test_find_gaps_partition` **H** (grilla aleatoria, subconjunto aleatorio removido: `presentes ∪ huecos == grilla`, huecos disjuntos, ordenados, `missing` correcto). Property porque el espacio de patrones de huecos (al inicio, al final, adyacentes, de una vela) es exactamente donde un test de ejemplo se olvida uno | F1.6 | Hueco al principio o al final del rango no reportado |
@@ -1355,6 +1395,13 @@ la suite tal como esta diseñada o casi, y esta mal.
     borra al fallar.** La segunda corrida lo encuentra en `raw_dir` y lo
     ingiere sin verificar. El test de checksum verifica que el archivo no
     quede; no verificar que la segunda corrida no lo use es el agujero.
+    Variantes del mismo error, cubiertas por test en el paso 6: tratar un
+    zip en disco sin `.CHECKSUM` al lado como verificado; degradar a
+    `checksum_verified=False` ante un error de red o 5xx al pedir el
+    `.CHECKSUM` (solo el 404 habilita eso); aceptar un `.CHECKSUM` que nombra
+    otro archivo. Y una que ningun test ve bien en Linux: escribir con
+    `os.rename` en vez de `os.replace`, que en Windows falla si el destino
+    existe (re-descarga de un zip corrupto).
 12. **Timestamps de FRED y Stooq como fechas locales.** `date_ms` es
     medianoche UTC del dia calendario que dice la fuente, sin conversion de
     zona. Un `pd.Timestamp("2024-03-15").tz_localize("America/Argentina/...")`
