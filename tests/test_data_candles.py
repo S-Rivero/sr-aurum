@@ -125,6 +125,27 @@ def test_float_border_is_correctly_rounded(tmp_path_factory, int_part, frac):
             assert abs(value - expected) <= math.ulp(expected), (col, text)
 
 
+@pytest.mark.parametrize(
+    "text,scaled",
+    [
+        ("-0.00000001", -1),
+        ("-0.5", -50_000_000),
+        ("-0.0001", -10_000),  # tasa de funding negativa tipica
+        ("-12.3456789", -1_234_567_890),
+        ("-0", 0),
+        ("-0.00000000", 0),
+    ],
+)
+def test_negative_values_keep_their_sign(text, scaled):
+    """
+    El signo es del numero entero, no de la parte entera: -0.5 no es 0.5.
+    Solo el cero exacto pierde el signo, y -0 == 0.
+    """
+    n = to_scaled(text, field="rate")
+    assert n == scaled
+    assert Decimal(n).scaleb(-8) == Decimal(text)
+
+
 def test_more_than_eight_decimals_is_rejected():
     with pytest.raises(CandleInvalid, match="mas de 8 decimales"):
         to_scaled("1.123456789", field="close")

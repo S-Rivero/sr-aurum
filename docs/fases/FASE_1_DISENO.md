@@ -459,16 +459,35 @@ class KnownGap:
     venue: str | None; symbol: str | None     # None = comodin
     start_ms: int; end_ms: int; reason: str
 
-def classify(gaps: list[Gap], known: list[KnownGap]) -> tuple[list[tuple[Gap, KnownGap]], list[Gap]]
-def gap_report(conn, universe: list[UniverseEntry], known: list[KnownGap]) -> str   # markdown
+def classify(gaps: list[Gap], known: list[KnownGap], *, venue: str, symbol: str
+             ) -> tuple[list[tuple[Gap, KnownGap]], list[Gap]]
+def gap_report(conn, universe: list[UniverseEntry], known: list[KnownGap], *, today: date) -> str   # markdown
 ```
 
 - `find_gaps` es pura sobre un array ordenado de timestamps. Un timestamp
-  fuera de grilla o duplicado lanza `ValueError`: no es un hueco, es
-  corrupcion.
+  fuera de grilla, duplicado, desordenado o fuera de `[start_ms, end_ms)`
+  lanza `ValueError`: no es un hueco, es corrupcion. Sin rango, revisa entre
+  el primer y el ultimo timestamp. Con rango, revisa los puntos de la grilla
+  (`k * step_ms`) dentro de `[start_ms, end_ms)`, aunque los bordes no caigan
+  en la grilla; un rango mas ancho que los datos produce huecos al principio
+  o al final.
 - `classify`: un hueco esta explicado si esta **contenido** en un
   `KnownGap` que aplique a su venue y simbolo. Solapamiento parcial no
-  explica.
+  explica. `Gap` no sabe de que serie es (es una funcion pura sobre
+  timestamps): la serie la dice quien clasifica, con `venue` y `symbol`.
+- `gap_report`, rango revisado por serie: desde la **primera vela
+  almacenada** (no desde `since`: los meses previos al listado, como en
+  PAXG, no son hueco) hasta `until`, o hasta la medianoche UTC de `today` si
+  no hay `until`. `today` es un parametro, no un reloj interno, igual que en
+  `sync_symbol`. La cola faltante (por ejemplo, el diario de ayer todavia no
+  publicado) es un hueco normal, sin tolerancia especial.
+- `gap_report` muestra por serie, como linea informativa, la primera vela
+  almacenada al lado del `since` declarado. No cuenta como hueco ni necesita
+  `known_gap`, pero tiene que verse: si los primeros meses reales se
+  perdieron, "desde la primera vela" los esconde.
+- `gap_report`, orden de secciones: series sin datos (ninguna vela
+  almacenada; por ejemplo `PAXGUSDC` si el par no existe), huecos sin
+  explicar, huecos explicados con su motivo, tabla de series.
 
 ### `data/resample.py`
 
@@ -579,6 +598,20 @@ def load_external(path) -> list[ExternalSeries]
 Rechazos: entrada duplicada, `since >= until`, `start >= end`, venue fuera
 del catalogo, menos de 15 series con `role: crossval` (F1.9 lo pide como
 minimo: el manifiesto lo asegura, no el codigo que lo consume).
+
+`KnownGapEntry`:
+
+- `start` y `end` tienen que ser UTC explicita (sufijo `Z` en el YAML). Se
+  rechaza una fecha sin zona o con offset distinto de cero. PyYAML lee
+  `2024-03-15 00:00:00` como `datetime` sin zona; interpretarla como hora
+  local de la maquina corre el rango tres horas (mismo error que el punto 12
+  de la seccion 10).
+- `end` es exclusivo, como en `Gap`. `reason` no puede estar vacio.
+- `to_known_gap() -> KnownGap` convierte a milisegundos. `manifest` importa
+  `gaps` para eso; `gaps` importa `UniverseEntry` solo para tipado.
+
+`known_gaps.yaml` tiene la forma `gaps: [...]`; un archivo con solo
+comentarios es una lista vacia.
 
 ### `data/paxg.py` (F1.11, F1.12)
 
@@ -1115,10 +1148,10 @@ Un paso, un commit, suite verde al final de cada uno. Tamaño: **S** menos de
 | 1 | `chore: ancla data/ en .gitignore y catalogo de timeframes` | D11, `data/timeframes.py`, `pipeline/warmup.py` importa el catalogo. Test: `test_warmup` sigue verde y un test nuevo de que `git check-ignore` no ignora el paquete (corre `git` en subprocess si esta disponible, se salta si no). | S |
 | 2 | `data: esquema de market.db y external.db` | `schema.py`, DDL, `open_*_db`, tests de migracion y de cada `CHECK` (microsegundos, timeframe, OHLC, spot en funding). | M |
 | 3 | `data: alta y consulta de velas con enteros exactos` | `candles.py`, property test de roundtrip, lotes, conflicto, rangos semiabiertos, `iter_candles`. | M |
-| 4 | `data: deteccion y clasificacion de huecos` | `gaps.py`, `manifest.py` (solo `KnownGapEntry` y `load_known_gaps`), property test de particion, reporte. | M |
+| 4 | `data: deteccion y clasificacion de huecos` | `gaps.py`, `manifest.py` (`KnownGapEntry`, `load_known_gaps` y el modelo `UniverseEntry`, que necesita `gap_report`), `config/data/known_gaps.yaml` vacio con comentarios, property test de particion, reporte. | M |
 | 5 | `data: resampleo desde 1m y FrameCache` | `resample.py`, fixtures `tests/fixtures/binance/` (1m de 2 dias + 1h + 4h + 1d), test F1.5 exacto, property de prefijo, cola abierta, cache. | L |
 | 6 | `data: descarga desde Data Vision con checksum` | `download.py` sin `sync_*`: `DumpRef`, `plan_dumps`, `fetch_dump`, `parse_klines`, `parse_agg_trades`, fetcher con reintentos. Fixtures: zips minimos generados en el test (con y sin cabecera, ms y µs, checksum bueno y malo). | L |
-| 7 | `data: sincronizacion de series con log de ingesta` | `sync_symbol`, `sync_universe`, `UniverseEntry`, `load_universe`, `config/data/universe.yaml`, tests de idempotencia y 404. | M |
+| 7 | `data: sincronizacion de series con log de ingesta` | `sync_symbol`, `sync_universe`, `load_universe` (el modelo `UniverseEntry` ya existe desde el paso 4), `config/data/universe.yaml`, tests de idempotencia, 404 y `test_crash_between_batches_and_log_recovers`. | M |
 | 8 | `data: historico de funding con timestamps reales` | `funding.py`, fixtures JSON de tres paginas y de `fundingInfo`, tests de paginacion, intervalos derivados, campos faltantes. | M |
 | 9 | `data: series externas (oro largo y set de validacion cruzada)` | `external.py`, `ExternalSeries`, `config/data/external.yaml`, fixtures de 30 filas de Stooq y FRED. | M |
 | 10 | `data: CLI` | `cli.py`, `__main__.py`, smoke tests con fetcher falso. | S |

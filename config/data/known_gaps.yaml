@@ -1,0 +1,19 @@
+# Huecos conocidos en las velas 1m, con su motivo. Config versionada.
+#
+# El reporte de huecos (`python -m sr_aurum.data gaps`) separa lo explicado de
+# lo no explicado; el criterio de aceptacion de la Fase 1 es que la segunda
+# lista este vacia o cada entrada tenga un ticket.
+#
+# Reglas:
+# - Fechas en UTC explicita, con sufijo Z. Sin zona, la carga falla.
+# - `end` es exclusivo: la primera vela presente despues del hueco.
+# - Un hueco esta explicado solo si esta CONTENIDO en una entrada.
+# - venue o symbol en null son comodin (por ejemplo, un mantenimiento de
+#   Binance que afecta a todo spot).
+#
+# Ejemplo (fechas ilustrativas, no es un evento real):
+#   - {venue: spot, symbol: null, start: 2023-03-24T12:40:00Z,
+#      end: 2023-03-24T14:10:00Z, reason: "mantenimiento de Binance spot"}
+#
+# Se llena en el paso 17 con lo que encuentre la corrida real.
+gaps: []
