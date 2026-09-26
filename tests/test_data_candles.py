@@ -1,0 +1,343 @@
+"""
+Store de velas 1m: enteros exactos, lotes transaccionales, conflictos y bordes.
+"""
+
+from __future__ import annotations
+
+import math
+import sqlite3
+from dataclasses import replace
+from decimal import Decimal
+
+import numpy as np
+import pandas as pd
+import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
+
+from sr_aurum.data.candles import (
+    SCALE,
+    Candle,
+    CandleConflict,
+    CandleInvalid,
+    count_candles,
+    delete_series,
+    insert_candles,
+    iter_candles,
+    read_candles,
+    series_bounds,
+    to_scaled,
+    validate_candle,
+)
+from sr_aurum.data.schema import open_market_db
+
+_T0 = 1_710_460_800_000  # 2024-03-15 00:00 UTC
+_MIN = 60_000
+
+
+def _candle(i: int = 0, **over) -> Candle:
+    base = {
+        "ts_ms": _T0 + i * _MIN,
+        "open": 100 * SCALE + i,
+        "high": 110 * SCALE + i,
+        "low": 90 * SCALE + i,
+        "close": 105 * SCALE + i,
+        "volume": 10 * SCALE,
+        "quote_volume": 1000 * SCALE,
+        "trades": 3,
+        "taker_buy_volume": 4 * SCALE,
+        "taker_buy_quote_volume": 400 * SCALE,
+    }
+    base.update(over)
+    return Candle(**base)
+
+
+def _series(n: int) -> list[Candle]:
+    return [_candle(i) for i in range(n)]
+
+
+@pytest.fixture
+def conn(tmp_path):
+    c = open_market_db(tmp_path / "market.db")
+    yield c
+    c.close()
+
+
+def _count(conn) -> int:
+    return count_candles(conn, "spot", "BTCUSDT", 0, 2**62)
+
+
+# ---------------------------------------------------------------------------
+# Escalado exacto (D6)
+# ---------------------------------------------------------------------------
+
+
+def _decimal_text(sign: bool, int_part: int, frac: str) -> str:
+    text = str(int_part) + (f".{frac}" if frac else "")
+    return f"-{text}" if sign else text
+
+
+_frac = st.text(alphabet="0123456789", min_size=0, max_size=8)
+
+
+@given(sign=st.booleans(), int_part=st.integers(0, 10**12), frac=_frac)
+def test_scaled_roundtrip_is_exact(sign, int_part, frac):
+    """
+    (a) Camino exacto: `Decimal(to_scaled(text)) / SCALE` reproduce el texto
+    digito a digito. Es el camino de `iter_candles`, el que usa la Fase 4.
+    """
+    text = _decimal_text(sign, int_part, frac)
+    n = to_scaled(text, field="x")
+    back = Decimal(n).scaleb(-8)
+    expected = Decimal(text)
+    if expected == 0:
+        expected = abs(expected)  # "-0": un entero no tiene cero con signo
+    assert back == expected
+    assert f"{back:.8f}" == f"{expected:.8f}"
+
+
+@settings(max_examples=150, deadline=None)
+@given(int_part=st.integers(0, 9 * 10**10), frac=_frac)
+def test_float_border_is_correctly_rounded(tmp_path_factory, int_part, frac):
+    """
+    (b) Borde a pandas: el float de `read_candles` es `float(Decimal(text))`,
+    el float correctamente redondeado, mientras el entero escalado sea <= 2^53.
+    Por encima, int64 -> float64 redondea antes de dividir: cota de 1 ulp.
+    (El rango esta acotado por int64: 9e10 con 8 decimales ~ 9e18.)
+    """
+    text = _decimal_text(False, int_part, frac)
+    n = to_scaled(text, field="x")
+    if n == 0:
+        n, text = 1, "0.00000001"
+    conn = open_market_db(tmp_path_factory.mktemp("f") / "m.db")
+    try:
+        c = _candle(open=n, high=n, low=n, close=n, volume=n, quote_volume=n, taker_buy_volume=0)
+        insert_candles(conn, "spot", "BTCUSDT", [c])
+        got = read_candles(conn, "spot", "BTCUSDT", _T0, _T0 + _MIN)
+    finally:
+        conn.close()
+    expected = float(Decimal(text))
+    for col in ("open", "high", "low", "close", "volume", "quote_volume"):
+        value = got[col].iloc[0]
+        if n <= 2**53:
+            assert value == expected, (col, text)
+        else:
+            assert abs(value - expected) <= math.ulp(expected), (col, text)
+
+
+def test_more_than_eight_decimals_is_rejected():
+    with pytest.raises(CandleInvalid, match="mas de 8 decimales"):
+        to_scaled("1.123456789", field="close")
+    # ceros de mas no son decimales significativos
+    assert to_scaled("1.1234567800", field="close") == 112_345_678
+
+
+def test_rounding_is_opt_in_and_half_even():
+    assert to_scaled("0.000000005", field="quote_volume", allow_rounding=True) == 0
+    assert to_scaled("0.000000015", field="quote_volume", allow_rounding=True) == 2
+    assert to_scaled("0.000000025", field="quote_volume", allow_rounding=True) == 2
+
+
+@pytest.mark.parametrize("text", ["", "abc", "1,5", "NaN", "Infinity", "-inf"])
+def test_non_numeric_text_is_rejected(text):
+    with pytest.raises(CandleInvalid, match="close"):
+        to_scaled(text, field="close")
+
+
+# ---------------------------------------------------------------------------
+# validate_candle
+# ---------------------------------------------------------------------------
+
+
+def test_valid_candle_passes():
+    validate_candle(_candle())
+
+
+def test_microsecond_timestamp_is_rejected_by_validate_and_by_check(conn):
+    """El cambio a microsegundos de spot 2025 mal parseado falla en Python y en SQL."""
+    bad = _candle(ts_ms=_T0 * 1000)
+    with pytest.raises(CandleInvalid, match="microsegundos"):
+        validate_candle(bad)
+    with pytest.raises(sqlite3.IntegrityError, match="CHECK"):
+        conn.execute(
+            "INSERT INTO candles VALUES ('spot', 'BTCUSDT', '1m', ?, 1, 1, 1, 1, 0, 0, 0, 0, 0)", (bad.ts_ms,)
+        )
+
+
+def test_off_grid_timestamp_is_rejected():
+    with pytest.raises(CandleInvalid, match="grilla"):
+        validate_candle(_candle(ts_ms=_T0 + 1))
+
+
+@pytest.mark.parametrize(
+    "over",
+    [{"high": 100 * SCALE}, {"low": 101 * SCALE}, {"low": 0, "open": 1, "close": 1}],
+    ids=["high<close", "low>open", "low<=0"],
+)
+def test_ohlc_incoherent_is_rejected(over):
+    with pytest.raises(CandleInvalid, match="OHLC"):
+        validate_candle(_candle(**over))
+
+
+@pytest.mark.parametrize(
+    "over",
+    [{"volume": -1, "taker_buy_volume": -2}, {"trades": -1}, {"taker_buy_volume": 11 * SCALE}],
+)
+def test_negative_or_inconsistent_volume_is_rejected(over):
+    with pytest.raises(CandleInvalid):
+        validate_candle(_candle(**over))
+
+
+def test_float_field_is_rejected():
+    """Un float colado en una vela es exactamente lo que D6 prohibe."""
+    with pytest.raises(CandleInvalid, match="no es int"):
+        validate_candle(_candle(close=105.0))
+
+
+# ---------------------------------------------------------------------------
+# insert_candles
+# ---------------------------------------------------------------------------
+
+
+def test_insert_and_count(conn):
+    rep = insert_candles(conn, "spot", "BTCUSDT", _series(10), batch_size=3)
+    assert (rep.inserted, rep.skipped_identical) == (10, 0)
+    assert _count(conn) == 10
+
+
+def test_insert_is_batched_in_one_transaction_per_batch(conn):
+    """
+    F1.2: una vela invalida en la posicion k de un lote deja cero filas de ese
+    lote; los lotes previos si quedan.
+    """
+    candles = _series(7)
+    candles[4] = replace(candles[4], high=1)  # lote 2 (indices 3..5), posicion 1
+    with pytest.raises(CandleInvalid):
+        insert_candles(conn, "spot", "BTCUSDT", candles, batch_size=3)
+    assert _count(conn) == 3
+    assert not conn.in_transaction
+
+
+def test_conflict_rolls_back_the_whole_batch(conn):
+    """
+    La falla dentro del executemany: las filas nuevas previas al conflicto en
+    el mismo lote tampoco quedan.
+    """
+    insert_candles(conn, "spot", "BTCUSDT", [_candle(5)])
+    candles = _series(7)
+    candles[5] = replace(candles[5], close=candles[5].close + 1)
+    with pytest.raises(CandleConflict):
+        insert_candles(conn, "spot", "BTCUSDT", candles, batch_size=3)
+    stored = [c.ts_ms for c in iter_candles(conn, "spot", "BTCUSDT", 0, 2**62)]
+    assert stored == [_T0 + i * _MIN for i in (0, 1, 2, 5)]
+    assert not conn.in_transaction
+
+
+def test_reinsert_identical_is_skipped(conn):
+    candles = _series(10)
+    insert_candles(conn, "spot", "BTCUSDT", candles, batch_size=4)
+    rep = insert_candles(conn, "spot", "BTCUSDT", candles, batch_size=4)
+    assert (rep.inserted, rep.skipped_identical) == (0, 10)
+    assert _count(conn) == 10
+
+
+def test_reingest_after_crash_is_idempotent(conn):
+    """
+    La atomicidad archivo/log sale de aca: si el proceso cae despues de los
+    lotes y antes del log, la proxima corrida re-ingiere todo el archivo y no
+    escribe nada nuevo. (El test con ingest_log va con sync_symbol, paso 7.)
+    """
+    candles = _series(10)
+    insert_candles(conn, "spot", "BTCUSDT", candles[:6], batch_size=3)  # cae a mitad de archivo
+    rep = insert_candles(conn, "spot", "BTCUSDT", candles, batch_size=3)
+    assert (rep.inserted, rep.skipped_identical) == (4, 6)
+    rep = insert_candles(conn, "spot", "BTCUSDT", candles, batch_size=3)  # cae despues de todos los lotes
+    assert (rep.inserted, rep.skipped_identical) == (0, 10)
+
+
+def test_reinsert_different_raises_conflict(conn):
+    """Nunca REPLACE: un archivo corrupto no pisa datos buenos."""
+    insert_candles(conn, "spot", "BTCUSDT", [_candle(0)])
+    with pytest.raises(CandleConflict, match=f"ts_ms={_T0}"):
+        insert_candles(conn, "spot", "BTCUSDT", [_candle(0, volume=11 * SCALE)])
+    assert next(iter_candles(conn, "spot", "BTCUSDT", _T0, _T0 + _MIN)) == _candle(0)
+
+
+def test_duplicate_key_inside_batch_with_different_content_conflicts(conn):
+    with pytest.raises(CandleConflict):
+        insert_candles(conn, "spot", "BTCUSDT", [_candle(0), _candle(0, trades=4)])
+    assert _count(conn) == 0
+
+
+def test_series_are_independent(conn):
+    insert_candles(conn, "spot", "BTCUSDT", [_candle(0)])
+    rep = insert_candles(conn, "usdm_perp", "BTCUSDT", [_candle(0, close=100 * SCALE)])
+    assert rep.inserted == 1
+
+
+def test_insert_refuses_an_open_transaction(conn):
+    conn.execute("BEGIN")
+    with pytest.raises(RuntimeError, match="transaccion"):
+        insert_candles(conn, "spot", "BTCUSDT", [_candle(0)])
+    conn.rollback()
+
+
+# ---------------------------------------------------------------------------
+# Lectura
+# ---------------------------------------------------------------------------
+
+
+def test_read_range_is_half_open(conn):
+    insert_candles(conn, "spot", "BTCUSDT", _series(10))
+    a = read_candles(conn, "spot", "BTCUSDT", _T0, _T0 + 5 * _MIN)
+    b = read_candles(conn, "spot", "BTCUSDT", _T0 + 5 * _MIN, _T0 + 10 * _MIN)
+    assert len(a) == len(b) == 5
+    assert len(pd.concat([a, b]).index.unique()) == 10
+    assert count_candles(conn, "spot", "BTCUSDT", _T0, _T0 + 5 * _MIN) == 5
+    assert len(list(iter_candles(conn, "spot", "BTCUSDT", _T0, _T0 + 5 * _MIN))) == 5
+
+
+def test_read_returns_float_utc_open_labeled_index(conn):
+    insert_candles(conn, "spot", "BTCUSDT", _series(3))
+    df = read_candles(conn, "spot", "BTCUSDT", _T0, _T0 + 3 * _MIN)
+    assert isinstance(df.index, pd.DatetimeIndex)
+    assert str(df.index.tz) == "UTC"
+    assert df.index[0] == pd.Timestamp("2024-03-15 00:00", tz="UTC")  # apertura, no cierre
+    assert list(df.columns) == [
+        "open",
+        "high",
+        "low",
+        "close",
+        "volume",
+        "quote_volume",
+        "trades",
+        "taker_buy_volume",
+        "taker_buy_quote_volume",
+    ]
+    assert df["trades"].dtype == np.int64
+    assert all(df[c].dtype == np.float64 for c in df.columns if c != "trades")
+    assert df["close"].iloc[1] == 105.00000001
+    assert df["trades"].iloc[0] == 3
+
+
+def test_read_empty_range_has_columns(conn):
+    df = read_candles(conn, "spot", "BTCUSDT", _T0, _T0 + _MIN)
+    assert df.empty
+    assert "close" in df.columns
+    assert str(df.index.tz) == "UTC"
+
+
+def test_iter_candles_returns_ints(conn):
+    candles = _series(3)
+    insert_candles(conn, "spot", "BTCUSDT", candles)
+    got = list(iter_candles(conn, "spot", "BTCUSDT", _T0, _T0 + 3 * _MIN))
+    assert got == candles
+    assert all(type(getattr(c, f)) is int for c in got for f in ("open", "close", "volume"))
+
+
+def test_series_bounds_and_delete(conn):
+    assert series_bounds(conn, "spot", "BTCUSDT") is None
+    insert_candles(conn, "spot", "BTCUSDT", _series(4))
+    assert series_bounds(conn, "spot", "BTCUSDT") == (_T0, _T0 + 3 * _MIN)
+    assert delete_series(conn, "spot", "BTCUSDT") == 4
+    assert series_bounds(conn, "spot", "BTCUSDT") is None

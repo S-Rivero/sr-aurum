@@ -350,10 +350,20 @@ def delete_series(conn, venue: str, symbol: str) -> int
   rollback de ese lote entero y se relanza. Si `changes()` es menor que el
   tamaño del lote, corre una consulta de comparacion sobre el rango del lote
   y lanza `CandleConflict` con la primera clave que difiere. Nunca `REPLACE`.
-- `read_candles` devuelve `float64` (division por `SCALE`), `DatetimeIndex`
-  UTC etiquetado por apertura, columnas `open, high, low, close, volume,
-  quote_volume, trades, taker_buy_volume, taker_buy_quote_volume`. Es **el
-  unico** lugar del paquete donde un precio se vuelve `float`.
+  `insert_candles` maneja sus propias transacciones: si la conexion ya tiene
+  una abierta, falla. No ofrece un punto de enganche para escribir otra cosa
+  en la transaccion del ultimo lote (ver `sync_symbol`: la atomicidad
+  archivo/log sale de la idempotencia, no de compartir transaccion).
+- `read_candles` devuelve `DatetimeIndex` UTC etiquetado por apertura,
+  columnas `open, high, low, close, volume, quote_volume, trades,
+  taker_buy_volume, taker_buy_quote_volume`. Precios y volumenes en `float64`
+  (division por `SCALE`); `trades` es un conteo sin escalar y va en `int64`,
+  sin dividir, para que las sumas del resampleo sigan exactas. Es **el
+  unico** lugar del paquete donde un precio se vuelve `float`. Ese `float` es
+  el correctamente redondeado (`float(Decimal(text))`) mientras el entero
+  escalado sea `<= 2**53` (~9e15); por encima, la conversion int64 -> float64
+  redondea antes de dividir y la cota es 1 ulp. Exactitud completa solo por
+  `iter_candles`.
 - `iter_candles` devuelve enteros. Es el camino para quien necesite
   `Decimal` (Fase 4).
 - Rangos: `start_ms` inclusivo, `end_ms` exclusivo, siempre.
@@ -417,8 +427,13 @@ def sync_universe(conn, universe: list[UniverseEntry], *, raw_dir: Path,
   **solo si el valor es multiplo exacto de 1000**; si no, `DumpFormatError`.
   Descarta `close_time` e `ignore`. Devuelve velas validadas.
 - `sync_symbol`: para cada ref del plan: si `ingest_log` ya tiene el archivo
-  con ese hash, salta; si no, fetch, parse, `insert_candles`, y registra en
-  `ingest_log` en la misma transaccion que el ultimo lote. Un 404 mensual
+  con ese hash, salta; si no, fetch, parse, `insert_candles`, y despues de
+  todos los lotes registra en `ingest_log` **en su propia transaccion**. Una
+  fila en `ingest_log` significa "archivo completo". La atomicidad
+  archivo/log sale de la idempotencia de `insert_candles`: si el proceso cae
+  entre los lotes y el log, el archivo no figura como ingerido, la proxima
+  corrida lo re-ingiere con todo `skipped_identical` y escribe el log. Un
+  archivo sin filas tambien se registra (`rows = 0`). Un 404 mensual
   posterior al primer archivo existente se reintenta con los 28 a 31 diarios
   de ese mes; si tampoco existen, el mes queda en `missing_404` y aparece
   como hueco en el reporte.
@@ -874,7 +889,10 @@ cubre diez años; por eso el S&P sale de Stooq).
 7. `candles.insert_candles(conn, venue, symbol, velas, batch_size=50_000)`:
    por lote, `BEGIN`, `executemany(INSERT ... ON CONFLICT DO NOTHING)`,
    `changes()`, comparacion si hubo conflictos, `COMMIT`.
-8. En la misma transaccion del ultimo lote, `INSERT INTO ingest_log`.
+8. Despues de todos los lotes, en su propia transaccion, `INSERT INTO
+   ingest_log`: la fila significa "archivo completo". Si el proceso cae
+   entre 7 y 8, la proxima corrida re-ingiere el archivo (todo
+   `skipped_identical`, `inserted = 0`) y escribe el log.
 9. `sync_symbol` devuelve `SyncReport`; `cli` imprime una linea por serie.
 10. Al final, `cli` corre `gaps.gap_report` sobre el universo y lo imprime
     (o lo escribe con `--out`), asi ningun `sync` termina sin decir que
@@ -987,13 +1005,15 @@ que sirve bytes desde `tests/fixtures/binance/` o falla a proposito.
 | Test | Propiedad que protege | Falla real que atrapa |
 |---|---|---|
 | **candles** | | |
-| `test_scaled_roundtrip_is_exact` **H** (strings decimales con 0 a 8 decimales, exponentes hasta 1e12) | `to_scaled` y la division en `read_candles` reproducen el texto original digito a digito (D6) | Perdida de precision por pasar por `float` en el parseo |
+| `test_scaled_roundtrip_is_exact` **H** (strings decimales con signo, 0 a 8 decimales, parte entera hasta 1e12) | Camino exacto: `Decimal(to_scaled(text)) / SCALE` reproduce el texto digito a digito (D6). Es el camino de `iter_candles` | Perdida de precision por pasar por `float` en el parseo |
+| `test_float_border_is_correctly_rounded` **H** (mismos strings, parte entera acotada por int64 a 9e10, a traves de `insert_candles` y `read_candles`) | Borde a pandas: el `float` de `read_candles` es `float(Decimal(text))` si el entero escalado es `<= 2**53`; por encima, a 1 ulp. Un `float64` no puede reproducir 21 digitos: la propiedad digito a digito es solo del camino exacto | Division hecha en otro orden o conversion intermedia que agrega un segundo redondeo |
 | `test_more_than_eight_decimals_is_rejected` | Un dato que no entra en `1e-8` no se trunca en silencio | Cambio de precision en Binance que un redondeo escondería |
 | `test_microsecond_timestamp_is_rejected_by_validate_and_by_check` | Un `ts_ms` fuera de rango falla en Python y en SQL, los dos | El cambio a microsegundos de spot 2025 (documentado) mal parseado |
 | `test_off_grid_timestamp_is_rejected` | `ts_ms % 60000 == 0` | Un dump de otro intervalo cargado como 1m |
 | `test_only_base_timeframe_is_storable` | El `CHECK` de F1.4 | Alguien guarda 1h "para acelerar" |
 | `test_insert_is_batched_in_one_transaction_per_batch` (fila invalida en la posicion k de un lote: cero filas de ese lote quedan, los lotes previos si) | F1.2 | Insercion fila a fila o sin transaccion, que fue lo que infló la base de Aurum |
 | `test_reinsert_identical_is_skipped` | Idempotencia: `skipped_identical == n`, `inserted == 0` | Un `sync` repetido duplica o falla |
+| `test_reingest_after_crash_is_idempotent` (caida a mitad de archivo y despues de todos los lotes) | La idempotencia que sostiene la atomicidad archivo/log | Re-ingesta tras una caida que falla o duplica |
 | `test_reinsert_different_raises_conflict` | Nunca `REPLACE`; misma clave con distinto contenido es error | Un archivo corrupto pisa datos buenos |
 | `test_read_range_is_half_open` | `[start, end)` en toda lectura | Off-by-one que duplica la ultima vela al concatenar rangos |
 | `test_read_returns_float_utc_open_labeled_index` | El borde a pandas es uno y esta bien etiquetado | Indice naive o etiquetado por cierre, que corre todas las senales una vela |
@@ -1009,6 +1029,7 @@ que sirve bytes desde `tests/fixtures/binance/` o falla a proposito.
 | `test_404_before_listing_is_tolerated_and_after_is_reported` | Un 404 antes del primer archivo es normal; despues es hueco | Serie que arranca meses despues de `since` no aborta; un mes perdido no pasa desapercibido |
 | `test_monthly_404_falls_back_to_daily` | Meses que Data Vision solo tiene en diarios | Un mes entero faltante por una convencion de publicacion |
 | `test_sync_is_idempotent_via_ingest_log` (fetcher que cuenta llamadas: la segunda corrida hace cero) | Cache de ingesta | Re-descarga completa en cada corrida |
+| `test_crash_between_batches_and_log_recovers` (el log falla despues de los lotes; la corrida siguiente da `inserted == 0`, `skipped_identical == n` y escribe el log) | Una fila en `ingest_log` significa "archivo completo"; la atomicidad sale de la idempotencia | Un archivo marcado como ingerido sin sus velas, o un archivo re-ingerido que falla por conflicto consigo mismo |
 | `test_sync_never_calls_network_for_cached_valid_zip` | `raw_dir` como cache | Idem |
 | `test_fetcher_retries_only_on_network_errors` | Reintento acotado y solo donde corresponde | Reintentos infinitos ante un 403 |
 | `test_daily_then_monthly_same_month_is_consistent` | El mensual que reemplaza a los diarios es identico | Diferencias entre diarios y mensual escondidas |
@@ -1199,12 +1220,14 @@ la suite tal como esta diseñada o casi, y esta mal.
    recien en el pull request. Verificar con `git status` que los archivos
    aparecen.
 2. **`Decimal(float)` en el parseo.** `Decimal("0.1")` y `Decimal(0.1)` no
-   son lo mismo. El property test lo atrapa si el implementador parsea desde
-   texto; si convierte a `float` antes del test (por ejemplo con
-   `pd.read_csv` sin `dtype=str`), el test tambien lo atrapa. Pero si lee con
-   `pd.read_csv(..., float_precision="round_trip")` y despues formatea con
-   `f"{x:.8f}"`, pasa el roundtrip y pierde exactitud en valores con mas de
-   15 digitos significativos (BTC en quote volume). Leer como `str`, siempre.
+   son lo mismo. El property test del camino exacto (`to_scaled` ->
+   `Decimal(n) / SCALE`, sin float) lo atrapa si el implementador parsea
+   desde texto; pero ese test llama a `to_scaled` con el texto directamente,
+   asi que un parser que lee con `pd.read_csv(..., float_precision="round_trip")`
+   y despues formatea con `f"{x:.8f}"` antes de `to_scaled` no lo ve, y pierde
+   exactitud en valores con mas de 15 digitos significativos (BTC en quote
+   volume). El test del borde float tampoco: ese solo exige que el float de
+   `read_candles` sea el correctamente redondeado. Leer como `str`, siempre.
 3. **`min_periods` despues de la siembra SMA.** Si la siembra se implementa
    poniendo la SMA en el indice `period-1` y NaN antes, `ewm(min_periods=period)`
    corre el primer valor un indice de mas. El test de referencia lo ve
