@@ -40,7 +40,8 @@ TIMEFRAMES: Final[dict[str, Timeframe]] = {
         Timeframe("6h", 6 * 60 * _MINUTE_MS, "6h", True),
         Timeframe("8h", 8 * 60 * _MINUTE_MS, "8h", True),
         Timeframe("12h", 12 * 60 * _MINUTE_MS, "12h", True),
-        Timeframe("1d", 24 * 60 * _MINUTE_MS, "1D", True),
+        # "24h" y no "1D": para pandas "D" es dia calendario y no respeta origin="epoch".
+        Timeframe("1d", 24 * 60 * _MINUTE_MS, "24h", True),
         Timeframe("3d", 3 * 24 * 60 * _MINUTE_MS, "3D", False),
         Timeframe("1w", 7 * 24 * 60 * _MINUTE_MS, "W-MON", False),
         Timeframe("1M", None, "MS", False),

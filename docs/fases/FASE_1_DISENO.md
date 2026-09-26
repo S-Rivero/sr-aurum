@@ -287,7 +287,7 @@ Reexporta lo publico: `open_market_db`, `open_external_db`, `Candle`,
 class Timeframe:
     name: str            # "1m", "1h", "1M"
     ms: int | None       # duracion fija; None para "1M"
-    pandas_freq: str     # "1min", "1h", "1D", "W-MON", "MS", ...
+    pandas_freq: str     # "1min", "1h", "24h", "W-MON", "MS", ... (1d es "24h": ver seccion 10, punto 6)
     resample_ok: bool    # False para 3d, 1w, 1M hasta que F1.5 los cubra
 
 TIMEFRAMES: dict[str, Timeframe]   # insertado en orden de granularidad
@@ -501,13 +501,24 @@ def resample(df_base: pd.DataFrame, tf: str, *, drop_open_tail: bool = True) -> 
   UTC etiquetado por apertura y paso `1m`). Salida: mismas columnas mas
   `n_base` (cuantas velas base formaron el bucket). Agregacion:
   `open=first, high=max, low=min, close=last, volume/quote_volume/trades/
-  taker_*=sum`, con `closed="left", label="left", origin="epoch"`.
+  taker_*=sum`, con `closed="left", label="left", origin="epoch"`. Una
+  columna sin agregacion conocida (por ejemplo, un indicador) es error. La
+  agregacion no cambia el dtype: con enteros escalados las sumas son exactas
+  (asi compara el test F1.5); con el frame `float` de `read_candles` son
+  sumas `float`, suficientes para indicadores.
 - Buckets sin ninguna vela base **no existen** en la salida (no filas NaN).
 - `drop_open_tail=True`: si la ultima vela base no es el ultimo minuto de su
   bucket, ese bucket se descarta. Es la vela superior "en formacion"
   respecto de los datos disponibles; entregarla es el error de Aurum en otra
   forma. Si el ultimo minuto falta por un hueco real, el bucket se pierde:
-  conservador a proposito.
+  conservador a proposito. La alineacion MTF no depende de esto: alinea por
+  hora de cierre (ver `rule_classes.py` en "Codigo existente que se toca").
+- **Bucket inicial parcial, siempre descartado:** si la primera vela base no
+  es el primer minuto de su bucket, a ese bucket le falta el principio (su
+  apertura no es la de Binance) y se descarta. Decidido por el timestamp de
+  la primera vela base, no por `n_base`. Backtest y live cargan ventanas
+  distintas; entregarlo haria que alimenten a los indicadores con una
+  primera vela distinta.
 - `tf == "1m"` devuelve una copia superficial con `n_base = 1`.
 
 ```python
@@ -522,6 +533,15 @@ class FrameCache:
 def load_frames(conn, venue: str, symbol: str, timeframes: Iterable[str],
                 start_ms: int, end_ms: int, *, on_gap: Literal["raise", "allow"] = "raise") -> FrameCache
 ```
+
+- `FrameCache.base_range` es `[primera, ultima + 1m)` de las velas base
+  cargadas. `load_frames` resamplea los timeframes pedidos al construir el
+  cache: un timeframe invalido falla ahi, no en el hot path.
+- **Para la Fase 4:** como el bucket inicial parcial se descarta, el
+  cargador del `TradingLoop` tiene que alinear `start_ms` hacia abajo al
+  inicio de un bucket del timeframe mas grueso de la estrategia, o pedir un
+  bucket de mas. Si no, pierde la primera vela superior y el warmup queda
+  una vela corto.
 
 ### `data/funding.py`
 
@@ -1074,7 +1094,10 @@ que sirve bytes desde `tests/fixtures/binance/` o falla a proposito.
 | `test_classify_requires_containment` | Solapamiento parcial no explica | Un hueco de tres dias "explicado" por un mantenimiento de dos horas |
 | `test_gap_report_lists_unexplained_first` | El reporte sirve para el criterio de aceptacion | Reporte que esconde lo importante al final |
 | **resample** | | |
-| `test_resample_matches_binance_1h_4h_1d` (fixture: 1m real de BTCUSDT de 2 dias sin huecos, y los dumps 1h, 4h y 1d del mismo tramo; igualdad **exacta** en enteros de todas las columnas) | **F1.5** | `closed`/`label` invertidos, ancla de origen mal, sumas de volumen en float |
+| `test_resample_matches_binance_1h_4h_1d` (fixture: 1m real de BTCUSDT spot del 2024-03-14 01:00 al 2024-03-16 01:00, 2880 velas sin huecos, y los dumps 1h, 4h y 1d del mismo tramo, recortados por `tests/fixtures/binance/make_resample_fixture.py` con checksum verificado; igualdad **exacta** en enteros de todas las columnas; afirma las etiquetas: 4h pierde el bucket 00:00 del 14 y `1d` compara solo el 15) | **F1.5** y descarte del bucket inicial parcial | `closed`/`label` invertidos, sumas de volumen en float, bucket parcial entregado |
+| `test_partial_head_bucket_is_dropped` / `test_edges_are_decided_by_timestamp_not_n_base` | Los dos bordes se deciden por timestamp | Bucket inicial sin su apertura real; cola con muchas velas tomada como cerrada |
+| `test_evaluate_tree_on_truncated_frames_matches_full` **H** (t aleatorio; `dev_smoke` y una variante con base 15m; evaluar sobre `FrameCache(base[:t+1])` es igual en todo el prefijo a evaluar sobre la historia completa). Se verifico que falla con la alineacion por `shift(1)` | Invariante 6: backtest y live ven lo mismo en la alineacion MTF | La vela superior en formacion descartada que dejaba a live una vela mas atras |
+| `test_alignment_ignores_the_forming_bucket`, `test_alignment_equals_previous_semantics_without_gaps`, `test_alignment_with_missing_bucket_uses_the_last_closed_one` (en `test_rules_tree.py`) | `_align_to_base` por hora de cierre | Volver a `shift(1)` por fila |
 | `test_resample_is_prefix_invariant` **H** (t aleatorio: `resample(base[:t])` es prefijo de `resample(base)`; property porque el look-ahead del resampleo depende de donde cae t dentro del bucket) | Invariante 1 de `CLAUDE.md` aplicada al resampleo | Un `label="right"` o un bucket abierto entregado como cerrado |
 | `test_open_tail_bucket_is_dropped` | Restriccion dura 1 | La vela de 4h "en formacion" evaluada como cerrada |
 | `test_partial_bucket_after_gap_has_n_base_lt_expected` | El hueco se ve | Un 1h formado por 12 minutos que parece normal |
@@ -1181,6 +1204,7 @@ Gates: `design-reviewer` despues del paso 10 sobre la estructura del paquete
 
 | Riesgo | Como se detecta | Que se hace |
 |---|---|---|
+| **El cargador de la Fase 4 pierde la primera vela superior** porque el resampleo descarta el bucket inicial parcial. | Warmup una vela corto; `test_warmup_is_sufficient` lo ve solo si el warmup esta justo. | El cargador alinea `start_ms` hacia abajo al inicio de un bucket del timeframe mas grueso, o pide un bucket de mas. Anotado en la seccion 3 (`load_frames`) para el diseño de la Fase 4. |
 | **Los dumps de spot desde 2025-01 vienen en microsegundos** (confirmado en la documentacion). | `parse_klines` por magnitud; `validate_candle` por rango; `CHECK` de `ts_ms`. Tres capas. | Convertir solo si es multiplo exacto de 1000; si no, rechazar el archivo. |
 | Archivos con y sin cabecera mezclados en la misma serie. | Test 6 y deteccion por primer campo. | Nada mas: es el caso normal. |
 | Un mes que Data Vision publica tarde o nunca como mensual. | `missing_404` y reporte de huecos. | Fallback a diarios; si no, `known_gaps.yaml` con motivo. |
@@ -1286,16 +1310,22 @@ la suite tal como esta diseñada o casi, y esta mal.
    las mascaras sobre copias (`dm_plus_raw`, `dm_minus_raw`) antes de
    anular. Si se reusa el patron actual con el orden invertido, cambia el
    resultado y se parece a "arreglado".
-6. **`resample` con `origin` por defecto.** pandas ancla `origin="start_day"`
-   por defecto: para `4h` sobre un frame que arranca a las 02:00, los buckets
-   caen en 02:00, 06:00, y coinciden con Binance solo por casualidad segun
-   donde empiece el rango. Usar `origin="epoch"`. El test F1.5 lo atrapa
-   **si el fixture no arranca en una hora multiplo de 4**; hacer que el
-   fixture arranque a las 01:00 a proposito.
-7. **`drop_open_tail` decidido por `n_base`.** Un bucket con `n_base == 60`
-   pero cuya ultima vela no es el minuto 59 no existe; un bucket con
-   `n_base == 47` por un hueco y ultima vela en el minuto 59 esta cerrado.
-   La condicion es sobre el timestamp de la ultima vela, no sobre la cuenta.
+6. **`resample` y el `origin`.** Se usa `origin="epoch"`. Pero ningun test
+   puede distinguirlo del `origin="start_day"` por defecto de pandas: todos
+   los timeframes con `resample_ok` (de `1m` a `1d`) dividen el dia, asi que
+   anclar a la medianoche del primer dia o a la epoca da los mismos buckets.
+   Arrancar el fixture a las 01:00 **no** prueba el origin (el diseño
+   original decia que si; era falso). Lo que el fixture de las 01:00 si
+   prueba es el descarte del bucket inicial parcial: el 4h de las 00:00 del
+   14 y el 1d del 14 no aparecen, y `1d` compara solo el 15. El origin
+   importa recien para `3d`, `1w` y `1M`, que hoy se rechazan. Relacionado:
+   la frecuencia de pandas de `1d` es `"24h"`, no `"1D"`: para pandas `D` es
+   dia calendario y no respeta `origin` (lo avisa con un `RuntimeWarning`).
+7. **Bordes decididos por `n_base`.** La condicion es sobre el timestamp de
+   la vela base del borde, no sobre la cuenta. Un bucket de 4h con
+   `n_base == 200` cuya ultima vela no es el minuto 239 esta en formacion;
+   uno con `n_base == 47` por un hueco y ultima vela en el minuto 239 esta
+   cerrado. Lo mismo en la cabeza con el primer minuto.
 8. **Copia superficial que no es copia.** `df.copy(deep=False)` es distinto
    de `df`; con copy-on-write de pandas 3, `df2 = df; df2["x"] = ...` agrega
    la columna a los dos. El test de independencia lo atrapa; anotarlo igual
@@ -1348,7 +1378,7 @@ reves. Ninguno cambia el diseño; cambian un numero o una rama de fallback.
 |---|---|---|
 | Los dumps de spot llevan cabecera desde cierta fecha y los anteriores no | Primer `sync` real; `parse_klines` ya soporta los dos | Nada |
 | `.CHECKSUM` existe para todos los archivos, incluidos los de 2017 | Primer `sync`; `checksum_verified` en `ingest_log` | Se ingiere con `checksum_verified = 0` y el reporte lo lista |
-| Formato del `.CHECKSUM`: `"<sha256>  <nombre>"` | Primer `fetch_dump` | Ajustar el parser del checksum, no la verificacion |
+| Formato del `.CHECKSUM`: `"<sha256>  <nombre>"` | **Verificado** en el paso 5 con los 12 dumps diarios de spot BTCUSDT de marzo de 2024; esos archivos de 2024 no traen cabecera | Ajustar el parser del checksum, no la verificacion |
 | Binance emite velas de volumen cero en minutos sin trades, o las omite | Reporte de huecos de PAXGUSDT temprano | Ver riesgo correspondiente |
 | `PAXGUSDC` existe en spot y desde cuando | 404 en todos los meses o no | F1.11 se cierra como "no comparable" |
 | Fecha de listado de `PAXGUSDT` | Primer archivo mensual que no da 404 | Ajustar `since` en `universe.yaml` |
