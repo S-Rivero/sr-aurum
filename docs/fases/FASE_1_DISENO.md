@@ -662,6 +662,7 @@ Subcomandos y que llaman:
 |---|---|---|
 | `.gitignore` | `data/` pasa a `/data/` | D11. Sin esto el paquete no entra a git. |
 | `src/sr_aurum/pipeline/warmup.py` | `_TF_GRANULARITY_ORDER` se reemplaza por `from sr_aurum.data.timeframes import TIMEFRAME_ORDER`. API publica (`get_base_tf`, `calculate_candles`) intacta. | D12. |
+| `src/sr_aurum/rules/rule_classes.py` | `_align_to_base(series, base_index, timeframe)` alinea por hora de cierre: la vela superior `L` se usa en la base `t` si `L + dur <= t`, con la duracion de `data.timeframes`. Error explicito para `1M`. Reemplaza `shift(1)` por fila. Sobre frames sin huecos da lo mismo; con buckets superiores faltantes cambia, y es la correccion (`shift(1)` tomaba la fila previa existente, una vela de mas atras). | Invariante 6 (seccion 8, punto 4): con `drop_open_tail`, `shift(1)` hacia que live viera una vela superior mas atrasado que el backtest. |
 | `src/sr_aurum/rules/_helpers.py` | `_apply_ewm` siembra con la SMA de los primeros `period` valores (estandar y Wilder). `_calculate_true_range` devuelve NaN en la primera vela (sin cierre previo), como TA-Lib. | F1.10, deuda 1. |
 | `src/sr_aurum/rules/_adx.py` | Empate exacto de DM anula los dos. Se elimina la dependencia del orden de las dos asignaciones. | F1.10, deuda 2. |
 | `src/sr_aurum/rules/_bb.py` | `rolling().std(ddof=0)`. | Discrepancia nueva (D1). |
@@ -1217,6 +1218,17 @@ Gates: `design-reviewer` despues del paso 10 sobre la estructura del paquete
    insuficiente hace que el mismo codigo de decision de resultados distintos
    segun cuanta historia se cargo. `test_warmup_is_sufficient` es la
    respuesta; hasta este diseño no existia nada que lo verificara.
+   **Segunda via, encontrada al implementar el paso 5: la alineacion MTF.**
+   `_align_to_base` (Fase 0) evitaba el look-ahead con `shift(1)` por fila,
+   lo que supone que la vela superior en formacion esta en el frame. El
+   resampleo la descarta (`drop_open_tail`), y en live la vela evaluada
+   siempre cae en un bucket en formacion: live veia una vela superior mas
+   atrasado que el backtest, siempre. Se corrigio alineando por hora de
+   cierre (la vela `L` se usa en la base `t` si `L + dur <= t`), que no
+   depende de que el bucket en formacion este. Guard:
+   `test_evaluate_tree_on_truncated_frames_matches_full` (evaluar en `t`
+   sobre frames resampleados de `base[:t+1]` es igual que sobre los frames
+   completos).
 5. **Invariante 10, nada de `.db` en git.** El CI ya lo verifica. El riesgo
    nuevo es al reves: `.gitignore` ignorando el paquete de codigo (D11). Se
    arregla en el paso 1 y el test lo cubre donde `git` esta disponible.

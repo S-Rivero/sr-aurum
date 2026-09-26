@@ -40,6 +40,8 @@ from typing import Any
 
 import pandas as pd
 
+from sr_aurum.data.timeframes import TIMEFRAMES
+
 # Registro de Singletons: una instancia por tipo de regla. Los plugins se
 # registran solos al importarse (ver __init__.py).
 RULES_SINGLETONS: dict[str, Rule] = {}
@@ -57,18 +59,34 @@ class RuleCategory(Enum):
     VOLUME = "volume"
 
 
-def _align_to_base(series: pd.Series, base_index: pd.Index) -> pd.Series:
+def _align_to_base(series: pd.Series, base_index: pd.Index, timeframe: str) -> pd.Series:
     """
     Proyecta una Series booleana de un TF superior sobre el indice base.
 
-    Semantica multi-timeframe (decision de diseno): usa la ultima vela CERRADA
-    del TF superior — shift(1) + reindex(ffill). El shift evita lookahead: una
-    vela de 4h etiquetada por su open (00:00) recien cierra a las 04:00, asi
-    que las velas base anteriores a ese cierre solo ven la vela de 4h previa.
+    Semantica multi-timeframe (decision de diseno): la vela superior etiquetada
+    `L` (por su open) cierra en `L + dur`, y recien se usa en las velas base
+    con etiqueta `t >= L + dur`. Una vela de 4h de las 00:00 se ve desde la
+    vela base de las 04:00.
 
-    Cubierto por tests/test_rules_tree.py::test_mtf_alignment_no_lookahead.
+    Se alinea por hora de cierre, no por fila (`shift(1)`): el resultado no
+    depende de que la vela superior en formacion este o no en el frame. El
+    resampleo la descarta (solo entrega velas cerradas); con `shift(1)`, live
+    (donde la vela evaluada siempre cae en un bucket en formacion) veia una
+    vela superior mas atrasado que el backtest.
+
+    Cubierto por tests/test_rules_tree.py::test_mtf_alignment_no_lookahead y
+    ::test_alignment_ignores_the_forming_bucket.
     """
-    aligned = series.shift(1).reindex(base_index, method="ffill")
+    tf = TIMEFRAMES.get(timeframe)
+    if tf is None:
+        raise KeyError(f"Timeframe desconocido para alinear: {timeframe!r}.")
+    if tf.ms is None:
+        raise ValueError(
+            f"Alineacion MTF no soportada para {timeframe!r}: la duracion es variable "
+            "y la hora de cierre no es etiqueta + constante."
+        )
+    available_at = series.index + pd.Timedelta(milliseconds=tf.ms)
+    aligned = pd.Series(series.to_numpy(), index=available_at).reindex(base_index, method="ffill")
     return aligned.fillna(False).astype(bool)
 
 
@@ -216,7 +234,7 @@ class ExplicitRule(Rule, ABC):
         series = self.is_approved(dfs, detail)
         if detail["timeframe"] == base_tf:
             return series.fillna(False).astype(bool)
-        return _align_to_base(series, dfs[base_tf].index)
+        return _align_to_base(series, dfs[base_tf].index, detail["timeframe"])
 
     def is_approved(self, dfs: dict[str, pd.DataFrame], rule_config: dict) -> pd.Series:
         """Evalua la regla en su propio timeframe, sin alineacion MTF."""
