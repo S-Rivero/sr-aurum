@@ -6,25 +6,10 @@ from __future__ import annotations
 
 from typing import Any
 
+from sr_aurum.data.timeframes import TIMEFRAME_ORDER
+
 # Ranking de granularidad (menor indice -> mas granular).
-_TF_GRANULARITY_ORDER = [
-    "1m",
-    "3m",
-    "5m",
-    "15m",
-    "30m",
-    "1h",
-    "2h",
-    "4h",
-    "6h",
-    "8h",
-    "12h",
-    "1d",
-    "3d",
-    "1w",
-    "1M",
-]
-_TF_RANK = {tf: i for i, tf in enumerate(_TF_GRANULARITY_ORDER)}
+_TF_RANK = {tf: i for i, tf in enumerate(TIMEFRAME_ORDER)}
 
 
 def get_base_tf(timeframes: list[str]) -> str:
@@ -38,7 +23,7 @@ def get_base_tf(timeframes: list[str]) -> str:
         raise ValueError("La lista de timeframes no puede estar vacia.")
     unknown = [tf for tf in timeframes if tf not in _TF_RANK]
     if unknown:
-        raise ValueError(f"Timeframes desconocidos: {unknown}. Validos: {_TF_GRANULARITY_ORDER}.")
+        raise ValueError(f"Timeframes desconocidos: {unknown}. Validos: {TIMEFRAME_ORDER}.")
     return min(timeframes, key=_TF_RANK.__getitem__)
 
 

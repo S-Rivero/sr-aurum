@@ -14,7 +14,8 @@ secrets/
 *.db-shm
 *.sqlite
 *.sqlite3
-data/
+# Anclado a la raiz: sin la barra inicial ignora tambien src/sr_aurum/data/.
+/data/
 
 # === Entornos ===
 .venv/
