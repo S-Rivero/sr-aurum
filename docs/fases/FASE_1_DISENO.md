@@ -732,7 +732,8 @@ CREATE TABLE external_daily (
     low      INTEGER,
     close    INTEGER NOT NULL,      -- puede ser negativo: WTI, 20-abr-2020
     CHECK ((open IS NULL AND high IS NULL AND low IS NULL)
-        OR (high >= low AND high >= open AND high >= close AND low <= open AND low <= close)),
+        OR (open IS NOT NULL AND high IS NOT NULL AND low IS NOT NULL
+            AND high >= low AND high >= open AND high >= close AND low <= open AND low <= close)),
     PRIMARY KEY (source, symbol, date_ms)
 ) WITHOUT ROWID;
 
@@ -747,6 +748,12 @@ CREATE TABLE external_meta (
     PRIMARY KEY (source, symbol)
 );
 ```
+
+**El `CHECK` de OHLC lleva `IS NOT NULL` explicitos en la segunda rama.** En
+SQLite un `CHECK` que evalua a `NULL` cuenta como aprobado: sin ellos, una
+fila con `open` nulo y `high`/`low` presentes pasa, porque `high >= open` da
+`NULL`. Lo encontro `test_partial_ohlc_is_rejected` al implementar el paso 2.
+En `candles` no aplica: todas las columnas son `NOT NULL`.
 
 `kind` existe porque el research de la Fase 6 no puede tratar un
 rendimiento (`DGS10`) o un nivel (`VIXCLS`) como un precio sin decirlo:
