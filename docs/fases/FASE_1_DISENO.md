@@ -278,7 +278,10 @@ la misma que asume `_align_to_base`).
 
 Reexporta lo publico: `open_market_db`, `open_external_db`, `Candle`,
 `insert_candles`, `read_candles`, `iter_candles`, `find_gaps`, `Gap`,
-`GapError`, `resample`, `FrameCache`, `load_frames`, `TIMEFRAMES`.
+`GapError`, `FrameCache`, `load_frames`, `TIMEFRAMES`. **No** reexporta la
+funcion `resample`: tendria el mismo nombre que el submodulo
+`sr_aurum.data.resample` y lo taparia (`import sr_aurum.data.resample as m`
+devolveria la funcion). Se importa desde el modulo.
 
 ### `data/timeframes.py`
 
@@ -287,7 +290,7 @@ Reexporta lo publico: `open_market_db`, `open_external_db`, `Candle`,
 class Timeframe:
     name: str            # "1m", "1h", "1M"
     ms: int | None       # duracion fija; None para "1M"
-    pandas_freq: str     # "1min", "1h", "24h", "W-MON", "MS", ... (1d es "24h": ver seccion 10, punto 6)
+    pandas_freq: str     # "1min", "1h", "24h", "72h", "W-MON", "MS" (ver abajo)
     resample_ok: bool    # False para 3d, 1w, 1M hasta que F1.5 los cubra
 
 TIMEFRAMES: dict[str, Timeframe]   # insertado en orden de granularidad
@@ -296,6 +299,19 @@ BASE_TF: Final = "1m"
 
 def timeframe_ms(name: str) -> int   # KeyError con lista de validos; ValueError para 1M
 ```
+
+Frecuencias de pandas: los timeframes de duracion fija se expresan en
+unidades fijas (`"24h"` para `1d`, `"72h"` para `3d`), nunca en `D`: para
+pandas `D` es dia calendario y no respeta `origin="epoch"` (lo avisa con un
+`RuntimeWarning`; `test_resample_emits_no_warning` falla si vuelve). Los tres
+de calendario siguen con `resample_ok=False`:
+
+- `3d`: `"72h"`.
+- `1w`: **no** se mapea a `"168h"` con `origin="epoch"`: el 1970-01-01 fue
+  jueves y Binance ancla las semanas los lunes. Si alguna vez se habilita, es
+  `"168h"` con origin en un lunes (1970-01-05 UTC). Hoy queda `"W-MON"` como
+  marcador, sin uso.
+- `1M`: sin equivalente de duracion fija.
 
 ### `data/schema.py`
 

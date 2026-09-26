@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import copy
 import csv
-import importlib
+import warnings
 from pathlib import Path
 
 import numpy as np
@@ -22,6 +22,7 @@ import yaml
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
+import sr_aurum.data.resample as resample_mod
 from sr_aurum.config.loader import resolve
 from sr_aurum.config.schema import StrategySpec
 from sr_aurum.data.candles import SCALE, Candle, insert_candles, to_scaled
@@ -32,11 +33,6 @@ from sr_aurum.pipeline.indicators import populate_indicators
 from sr_aurum.rules.rule_classes import evaluate_tree
 
 from .conftest import BINANCE_FIXTURES
-
-# Por modulo y no por atributo: sr_aurum.data reexporta la funcion `resample`,
-# que tapa al submodulo del mismo nombre (`import sr_aurum.data.resample as m`
-# devuelve la funcion).
-resample_mod = importlib.import_module("sr_aurum.data.resample")
 
 _MIN = 60_000
 _T0 = pd.Timestamp("2024-03-15 00:00", tz="UTC")
@@ -192,6 +188,18 @@ def test_aggregation_is_exact_on_integers():
     assert row["high"] == base["high"].max() and row["low"] == base["low"].min()
     for c in ("volume", "quote_volume", "trades", "taker_buy_volume", "taker_buy_quote_volume"):
         assert row[c] == base[c].sum()
+
+
+@pytest.mark.parametrize("tf", ["1h", "4h", "1d"])
+def test_resample_emits_no_warning(tf):
+    """
+    pandas avisa (RuntimeWarning) cuando `origin` no aplica, como con "1D"
+    (dia calendario). Si alguien vuelve a "1D", este test falla.
+    """
+    base = _synthetic(3 * 1440)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        resample(base, tf)
 
 
 def test_base_timeframe_is_a_copy_with_n_base():

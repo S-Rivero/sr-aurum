@@ -2,7 +2,7 @@
 
 from sr_aurum.data.candles import Candle, insert_candles, iter_candles, read_candles
 from sr_aurum.data.gaps import Gap, GapError, find_gaps
-from sr_aurum.data.resample import FrameCache, load_frames, resample
+from sr_aurum.data.resample import FrameCache, load_frames
 from sr_aurum.data.schema import open_external_db, open_market_db
 from sr_aurum.data.timeframes import TIMEFRAMES
 
@@ -19,5 +19,4 @@ __all__ = [
     "open_external_db",
     "open_market_db",
     "read_candles",
-    "resample",
 ]
