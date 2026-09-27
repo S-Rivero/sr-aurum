@@ -8,9 +8,10 @@ clave mal escrita falla en la carga, no se ignora.
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
-from typing import Literal
+from typing import Final, Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, field_validator, model_validator
@@ -134,4 +135,60 @@ def load_known_gaps(path: str | Path) -> list[KnownGapEntry]:
         if key in seen:
             raise ValueError(f"{path}: hueco conocido duplicado {key}")
         seen.add(key)
+    return entries
+
+
+MIN_CROSSVAL: Final = 15  # F1.9: el manifiesto lo asegura, no el codigo que lo consume
+DEFAULT_MAX_GAP_DAYS: Final = 10
+
+
+class ExternalSeries(_Strict):
+    """
+    Una serie diaria externa. `daily_since` es desde cuando la serie es diaria
+    (lo anterior se descarta y se cuenta); `max_gap_days`, el salto maximo en
+    dias corridos dentro de la parte diaria.
+    """
+
+    source: Literal["stooq", "fred", "csv"]
+    symbol: str
+    name: str
+    kind: Literal["price", "yield", "level"]
+    role: Literal["gold_validation", "crossval", "control"]
+    daily_since: date | None = None
+    max_gap_days: int = DEFAULT_MAX_GAP_DAYS
+    note: str = ""
+
+    @field_validator("symbol")
+    @classmethod
+    def _symbol(cls, v: str) -> str:
+        # Se usa en una URL (FRED) y en un nombre de archivo (Stooq): nada de
+        # separadores de ruta ni "..".
+        if not re.fullmatch(r"[A-Za-z0-9^._-]{1,32}", v) or ".." in v:
+            raise ValueError(f"simbolo externo invalido: {v!r}")
+        return v
+
+    @field_validator("max_gap_days")
+    @classmethod
+    def _gap(cls, v: int) -> int:
+        if v <= 0:
+            raise ValueError(f"max_gap_days debe ser positivo: {v}")
+        return v
+
+
+class _ExternalFile(_Strict):
+    series: list[ExternalSeries]
+
+
+def load_external(path: str | Path) -> list[ExternalSeries]:
+    """Carga `external.yaml`. Sin duplicados y con al menos 15 series `crossval` (F1.9)."""
+    entries = _ExternalFile.model_validate(_read_yaml(path)).series
+    seen: set[tuple[str, str]] = set()
+    for e in entries:
+        key = (e.source, e.symbol)
+        if key in seen:
+            raise ValueError(f"{path}: serie externa duplicada {key}")
+        seen.add(key)
+    n_crossval = sum(e.role == "crossval" for e in entries)
+    if n_crossval < MIN_CROSSVAL:
+        raise ValueError(f"{path}: {n_crossval} series crossval, F1.9 pide al menos {MIN_CROSSVAL}")
     return entries

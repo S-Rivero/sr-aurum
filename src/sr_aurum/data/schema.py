@@ -121,6 +121,10 @@ CREATE TABLE external_meta (
     role           TEXT NOT NULL CHECK (role IN ('gold_validation', 'crossval', 'control')),
     file_sha256    TEXT,
     fetched_at_ms  INTEGER NOT NULL,
+    -- Desde cuando la serie es diaria (ISO) y cuantas filas previas de otra
+    -- frecuencia se descartaron (oro de Stooq: 717, trimestrales y mensuales).
+    daily_since    TEXT,
+    rows_discarded INTEGER NOT NULL CHECK (rows_discarded >= 0),
     PRIMARY KEY (source, symbol)
 );
 """

@@ -364,8 +364,8 @@ def test_external_meta_domains(external, col, val):
     row[col] = val
     with pytest.raises(sqlite3.IntegrityError, match="CHECK"):
         external.execute(
-            "INSERT INTO external_meta (source, symbol, name, kind, role, fetched_at_ms)"
-            " VALUES (?, ?, ?, ?, ?, 0)",
+            "INSERT INTO external_meta (source, symbol, name, kind, role, fetched_at_ms, rows_discarded)"
+            " VALUES (?, ?, ?, ?, ?, 0, 0)",
             list(row.values()),
         )
 

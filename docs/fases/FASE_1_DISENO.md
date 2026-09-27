@@ -104,6 +104,36 @@ archivo NO se versiona (licencia y tamaño; ademas `data/` esta en
 `.gitignore`). Solo se versiona un fixture de 30 filas para el test del
 parser.
 
+**Verificado en el paso 9 con el archivo real** (resuelve el [VERIFICAR] de
+la opcion elegida). `xauusd_d.csv` tiene 15.341 filas con cabecera
+`Date,Open,High,Low,Close`, **sin `Volume`**, y tres tramos:
+
+| Tramo | Frecuencia | Filas |
+|---|---|---|
+| 1793-03-01 a 1967-12-01 | trimestral | 700 |
+| 1967-12-01 a 1969-05-30 | mensual | 17 |
+| 1969-06-02 a 2026-09-25 | diaria habil | 14.624 |
+
+En el tramo diario el salto mas largo es de 6 dias (Navidad de 2003), no hay
+filas en fin de semana, el OHLC es coherente y hay a lo sumo 3 decimales. La
+serie arranca mucho antes de 2000: no hace falta complementarla con `GC=F`
+(queda como control opcional).
+
+Decisiones:
+
+- **Una serie, una frecuencia.** Se guarda solo lo diario, desde
+  `daily_since: 1969-06-02` (declarado en `external.yaml`). Las **717 filas
+  previas se descartan** y se cuentan: `external_meta.rows_discarded = 717`,
+  y el reporte de `sync_external` lo dice. Alternativa descartada: guardarlas
+  aparte con su frecuencia. Necesitaba mas esquema para dos frecuencias
+  distintas que nadie consume; la Fase 6 trabaja con retornos diarios, y el
+  CSV crudo sigue en `data/external/raw` como origen.
+- **Sin volumen.** `external_daily` no tiene columna de volumen; si un
+  archivo trae `Volume`, se ignora. No existe un 0 inventado.
+- **Regimen de Bretton Woods.** Hasta el 15-08-1971 el oro tuvo precio
+  oficial fijo: el tramo 1969-06-02 a 1971-08-15 es otro regimen. **No se
+  corta ahora**; que ventana usar lo decide el research en la Fase 6.
+
 ### D3. Una base o varias, y como se particiona
 
 | Opcion | Por que no / por que si |
@@ -696,21 +726,66 @@ class DailyBar:
     open: int | None; high: int | None; low: int | None
     close: int                         # unidades 1e-8; puede ser negativo (WTI abril 2020)
 
-def parse_stooq_csv(text: str) -> list[DailyBar]     # Date,Open,High,Low,Close,Volume
-def parse_fred_csv(text: str) -> list[DailyBar]      # observation_date,<ID>; "." = sin dato -> fila ausente
+@dataclass(frozen=True, slots=True)
+class DailySelection:
+    bars: list[DailyBar]
+    rows_discarded: int                # filas previas a daily_since
+
+class ExternalFrequencyError(ValueError): ...   # salto mayor a max_gap_days en la parte diaria
+class ExternalConflict(RuntimeError): ...       # mismo dia, otro valor (revision de FRED)
+
+def parse_stooq_csv(text: str, *, name: str = "stooq") -> list[DailyBar]   # Date,Open,High,Low,Close[,Volume]
+def parse_fred_csv(text: str, *, series_id: str) -> list[DailyBar]         # observation_date,<ID>; "." o "" = sin dato
+def select_daily(bars, *, series: str, daily_since: date | None, max_gap_days: int = 10) -> DailySelection
 def fred_url(series_id: str) -> str                  # fredgraph.csv?id=...
-def fetch_fred(series_id: str, *, http: Fetcher) -> list[DailyBar]
-def insert_daily(conn, source: str, symbol: str, bars: Sequence[DailyBar], *, meta: ExternalSeries,
-                 file_sha256: str | None, fetched_at_ms: int) -> InsertReport
+def fetch_fred(series_id: str, *, http: Fetcher) -> tuple[list[DailyBar], str]   # (barras, sha256 de la respuesta)
+def insert_daily(conn, bars: Sequence[DailyBar], *, meta: ExternalSeries, file_sha256: str | None,
+                 fetched_at_ms: int, rows_discarded: int) -> InsertReport
 def read_daily(conn, source: str, symbol: str, start_ms: int, end_ms: int) -> pd.DataFrame
-def sync_external(conn, manifest: list[ExternalSeries], *, raw_dir: Path, http: Fetcher, now_ms: int) -> list[str]
+def local_path(meta: ExternalSeries, raw_dir: Path) -> Path   # raw_dir/<source>/<symbol en minusculas>_d.csv
+
+@dataclass(frozen=True, slots=True)
+class ExternalFailure:
+    source: str; symbol: str; error_type: str; message: str
+
+@dataclass(frozen=True, slots=True)
+class ExternalSyncResult:
+    reports: list[ExternalReport]      # insertadas, identicas, descartadas, primera y ultima fecha
+    pending: list[str]                 # archivos manuales que faltan en raw_dir [SANTI]
+    failures: list[ExternalFailure]
+
+def sync_external(conn, manifest: list[ExternalSeries], *, raw_dir: Path, http: Fetcher,
+                  now_ms: int) -> ExternalSyncResult
 ```
 
-- Fuentes en Fase 1: `stooq` (archivo local en `raw_dir/stooq/<symbol>_d.csv`,
-  descargado a mano), `fred` (red), `csv` (cualquier archivo con columnas
-  `date,open,high,low,close` para el cruce de control de oro). Un `source`
-  desconocido en el manifiesto falla en la validacion del manifiesto, no
-  aca.
+- Fuentes en Fase 1: `stooq` (archivo local en
+  `raw_dir/stooq/<symbol en minusculas>_d.csv`, el nombre con que baja
+  Stooq, descargado a mano), `fred` (red), `csv` (cualquier archivo con
+  columnas `date,open,high,low,close`, en `raw_dir/csv/`, para el cruce de
+  control de oro; lo lee el mismo parser, que acepta la cabecera en
+  mayusculas o minusculas). Un `source` desconocido en el manifiesto falla
+  en la validacion del manifiesto, no aca. Para `external`, `raw_dir` es
+  `data/external/raw` (D2), no el `data/raw` de las velas.
+- **Una serie, una frecuencia.** Los parsers devuelven todas las filas;
+  `select_daily` descarta (y cuenta) lo anterior a `daily_since` y, desde
+  ahi, cualquier salto de mas de `max_gap_days` dias corridos (10 por
+  defecto, configurable por serie) es `ExternalFrequencyError` nombrando la
+  serie y las dos fechas. Sin `daily_since`, la serie entera tiene que ser
+  diaria: una serie de FRED que resulte mensual falla ruidoso en vez de
+  entrar. `rows_discarded` y `daily_since` quedan en `external_meta`.
+- Stooq: `Volume` se acepta y se ignora (no hay columna donde guardarlo). Una
+  fila vacia es un dia sin dato y no existe en la salida. Cierre sin
+  apertura, maximo ni minimo: los tres en `NULL`; solo algunos: error.
+- `insert_daily`: barras y metadatos en una transaccion; `ON CONFLICT DO
+  NOTHING`; un dia ya guardado con otro valor lanza `ExternalConflict` con la
+  serie, la fecha, el valor guardado y el nuevo, y hace rollback (tambien de
+  la meta). El reemplazo explicito queda para cuando aparezca una revision
+  real (seccion 8).
+- `read_daily` devuelve enteros escalados (`open/high/low` Int64 nullable,
+  `close` int64) y `df.attrs["kind"]` con el `kind` de la serie.
+- `sync_external` aisla por serie exactamente `DumpFormatError`,
+  `ExternalFrequencyError`, `ExternalConflict` y `FetchError`, como
+  `sync_universe`; cualquier otra excepcion corta la corrida.
 
 ### `data/manifest.py`
 
@@ -743,6 +818,12 @@ minimo: el manifiesto lo asegura, no el codigo que lo consume).
 
 `known_gaps.yaml` tiene la forma `gaps: [...]`; un archivo con solo
 comentarios es una lista vacia.
+
+`ExternalSeries` (paso 9) suma `daily_since: date | None = None`,
+`max_gap_days: int = 10` (positivo) y `note: str = ""`. El `symbol` se usa en
+un nombre de archivo (Stooq) y en una URL (FRED): tiene que matchear
+`[A-Za-z0-9^._-]{1,32}` y no contener `..`. `external.yaml` tiene la forma
+`series: [...]`.
 
 ### `data/paxg.py` (F1.11, F1.12)
 
@@ -925,6 +1006,8 @@ CREATE TABLE external_meta (
     role           TEXT NOT NULL CHECK (role IN ('gold_validation', 'crossval', 'control')),
     file_sha256    TEXT,
     fetched_at_ms  INTEGER NOT NULL,
+    daily_since    TEXT,              -- ISO; desde cuando la serie es diaria (paso 9)
+    rows_discarded INTEGER NOT NULL CHECK (rows_discarded >= 0),   -- filas previas descartadas (paso 9)
     PRIMARY KEY (source, symbol)
 );
 ```
@@ -1158,12 +1241,19 @@ valores por indicador, escritos en `docs/research/REFERENCIA_INDICADORES.md`.
 ### 5.5 Ingerir una serie externa (F1.8, F1.9)
 
 1. `cli.main(["external", ...])`, `manifest.load_external`.
-2. Para `source: stooq` o `csv`: lee `raw_dir/<source>/<symbol>_d.csv`; si
-   no existe, lo reporta como pendiente **[SANTI]** y sigue con las demas.
-   Para `fred`: `fetch_fred(series_id, http)`.
-3. `parse_*` produce `DailyBar`; los dias sin dato (`.` en FRED, fila vacia
-   en Stooq) **no existen** en la salida (D5 aplica tambien aca: no NaN).
-4. `insert_daily` en lote, `external_meta` con hash y fecha.
+2. Para `source: stooq` o `csv`: lee `raw_dir/<source>/<symbol en minusculas>_d.csv`
+   (con `raw_dir = data/external/raw`); si no existe, lo reporta en
+   `pending` **[SANTI]** y sigue con las demas. Para `fred`:
+   `fetch_fred(series_id, http)`.
+3. `parse_*` produce `DailyBar`; los dias sin dato (`.` o vacio en FRED,
+   fila vacia en Stooq) **no existen** en la salida (D5 aplica tambien aca:
+   no NaN).
+4. `select_daily` descarta y cuenta lo anterior a `daily_since` y verifica
+   que no haya saltos de mas de `max_gap_days` dias.
+5. `insert_daily` en una transaccion, con `external_meta` (hash, fecha,
+   `daily_since`, `rows_discarded`).
+6. `sync_external` devuelve `ExternalSyncResult` (reportes, pendientes y
+   fallas por serie); el CLI devuelve 1 si hay fallas.
 
 Camino de error: un CSV de Stooq con columnas en otro idioma o con separador
 `;`: `DumpFormatError` nombrando la cabecera encontrada; nada se inserta.
@@ -1346,7 +1436,9 @@ Gates: `design-reviewer` despues del paso 10 sobre la estructura del paquete
 | La siembra SMA cambia el timing de todas las señales del smoke test. | Ningun test fija numeros del backtest semilla. | Esperado. Se anota en el commit. No hay estrategia validada que se invalide (no se hizo research). |
 | El warmup del PSAR medido es grande (miles de velas en tendencias largas de 1d). | La medicion lo muestra. | Se toma el maximo observado mas margen y se documenta que un flip anterior al inicio de la carga no se puede reproducir: el guard de suficiencia pasa a exigir exactitud solo despues del primer flip dentro del warmup. |
 | Stooq cambia el formato del CSV o Santi baja otro. | `parse_stooq_csv` falla por cabecera. | Nombrar la cabecera esperada en el error. |
-| FRED revisa valores historicos (pasa con series economicas). | `insert_daily` detecta conflicto en re-sync. | Un conflicto en `external_daily` **si** se puede resolver reemplazando, pero explicitamente (`--replace-external`) y con el hash viejo y nuevo en `external_meta`. Nunca en `candles`. |
+| FRED revisa valores historicos (pasa con series economicas). | `insert_daily` lanza `ExternalConflict` en el re-sync, con la serie, la fecha, el valor guardado y el nuevo; nada se escribe de esa serie. | **Pendiente, a diseñar cuando aparezca una revision real** (decidido en el paso 9; en la primera corrida no hay contra que chocar). La idea: un reemplazo **explicito** (`--replace-external`), por serie, que deje el hash viejo y el nuevo auditables, lo que pide una columna mas en `external_meta` o una tabla de historial. Nunca automatico, y nunca en `candles`. |
+| Un tramo de otra frecuencia (trimestral, mensual) entra como si fuera diario. | `select_daily`: sin `daily_since`, cualquier salto de mas de `max_gap_days` es error. | Declarar `daily_since` en `external.yaml`; lo anterior se descarta y queda contado en `external_meta.rows_discarded`. |
+| El tramo 1969-06-02 a 1971-08-15 del oro es otro regimen (Bretton Woods, precio oficial fijo). | Visible en la serie: volatilidad casi nula. | No se corta en el store; la ventana la decide el research en la Fase 6 (D2). |
 | PAXG 24/7 contra oro 24/5: el premio del fin de semana se mide contra un oro que no cotiza. | `premium_vs_gold` solo usa dias comunes; `weekend_profile` compara ventanas, no puntos. | Ya esta en el diseño; el informe lo dice. |
 | DST en la ventana de fin de semana del oro (cierre 21:00 o 22:00 UTC segun la epoca). | Test de ventana fija UTC. | Ventana fija generosa (vie 21:00 a dom 22:00 UTC); el informe la declara. |
 | Disco: 2,5 GB de base mas 1,3 GB de zips mas WAL. | `sync` reporta el tamaño al final. | Nada; esta dentro de lo esperado para el VPS y la maquina de research. |
@@ -1526,9 +1618,10 @@ reves. Ninguno cambia el diseño; cambian un numero o una rama de fallback.
 | `fundingInfo` devuelve solo simbolos con ajustes, no todos | `fetch_funding_info` | Para los que no aparecen, el intervalo se lee de `intervals` (ultimo tramo). **No se inventa una fila** en `funding_info` (decidido en el paso 8; el diseño original proponia guardarla con una nota) |
 | Dumps `fundingRate` en Data Vision y sus columnas | No se usan (D7) | Nada |
 | Data Vision no publica `bookTicker` de spot | Listado del bucket | Si lo publica, F1.11 puede usar spread real; se agrega como segunda fuente sin cambiar `effective_spread` |
-| Inicio de la serie `XAUUSD` de Stooq | El CSV que baja Santi | Si arranca despues de 2000, se suma `GC=F` como `csv` de control y se declara en el informe |
+| Inicio de la serie `XAUUSD` de Stooq | **Verificado** en el paso 9: diaria desde 1969-06-02; antes, 700 puntos trimestrales (desde 1793) y 17 mensuales, que se descartan (D2). Sin columna `Volume` | Nada: arranca mucho antes de 2000. `GC=F` queda como control opcional |
+| Inicio diario de las otras series de Stooq (`^SPX`, `^DAX`, `^FTM`, `XAGUSD`, `HG.F`, `PL.F`) | Primer `external` real: sin `daily_since`, un tramo no diario falla con las dos fechas | Declarar `daily_since` en `external.yaml` para esa serie |
 | Cabecera de los CSV de FRED (`DATE` o `observation_date`) | `parse_fred_csv` acepta las dos | Nada |
-| Cada serie FRED propuesta es diaria | Cantidad de filas por año en `external_meta` | Reemplazar por la alternativa de Stooq y anotar |
+| Cada serie FRED propuesta es diaria | `select_daily` en el primer `external` real (paso 9): una serie mensual falla con `ExternalFrequencyError` nombrando las dos fechas, no entra en silencio | Reemplazar por la alternativa de Stooq y anotar |
 | Ancla de Binance para `3d`, `1w`, `1M` | Cuando se necesite, con su dump | Habilitar `resample_ok` con fixture |
 
 ---

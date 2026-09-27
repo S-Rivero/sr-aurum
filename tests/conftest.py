@@ -20,6 +20,8 @@ import pytest
 FIXTURES = Path(__file__).parent / "fixtures" / "indicators"
 # Recortes de dumps reales de Binance (ver make_resample_fixture.py).
 BINANCE_FIXTURES = Path(__file__).parent / "fixtures" / "binance"
+# Recortes de series externas reales (ver make_stooq_fixture.py).
+EXTERNAL_FIXTURES = Path(__file__).parent / "fixtures" / "external"
 
 # Specs canonicas por kind de indicador (las que usa el generador de fixtures).
 INDICATOR_SPECS: dict[str, dict] = {

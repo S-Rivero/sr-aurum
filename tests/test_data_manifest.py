@@ -10,7 +10,14 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from sr_aurum.data.manifest import KnownGapEntry, UniverseEntry, load_known_gaps, load_universe
+from sr_aurum.data.manifest import (
+    ExternalSeries,
+    KnownGapEntry,
+    UniverseEntry,
+    load_external,
+    load_known_gaps,
+    load_universe,
+)
 
 _CONFIG = Path(__file__).resolve().parent.parent / "config" / "data"
 
@@ -188,3 +195,60 @@ def test_shipped_yamls_load():
     load_known_gaps(_CONFIG / "known_gaps.yaml")
     universe = load_universe(_CONFIG / "universe.yaml")
     assert ("spot", "PAXGUSDT") in {(e.venue, e.symbol) for e in universe}
+    external = {(e.source, e.symbol): e for e in load_external(_CONFIG / "external.yaml")}
+    gold = external[("stooq", "XAUUSD")]
+    assert (gold.role, gold.daily_since) == ("gold_validation", date(1969, 6, 2))
+
+
+# ---------------------------------------------------------------------------
+# ExternalSeries
+# ---------------------------------------------------------------------------
+
+
+def _external_file(tmp_path, n_crossval: int, *extra: str) -> Path:
+    lines = ["series:"]
+    lines += [
+        f"  - {{source: fred, symbol: S{i}, name: s, kind: price, role: crossval}}" for i in range(n_crossval)
+    ]
+    lines += list(extra)
+    p = tmp_path / "external.yaml"
+    p.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return p
+
+
+def test_external_requires_at_least_15_crossval(tmp_path):
+    """F1.9: el manifiesto lo asegura, no el codigo que lo consume."""
+    assert len(load_external(_external_file(tmp_path, 15))) == 15
+    with pytest.raises(ValueError, match="14 series crossval"):
+        load_external(_external_file(tmp_path, 14))
+
+
+def test_external_rejects_duplicates(tmp_path):
+    p = _external_file(tmp_path, 15, "  - {source: fred, symbol: S0, name: otra, kind: price, role: control}")
+    with pytest.raises(ValueError, match="duplicada"):
+        load_external(p)
+
+
+def test_unknown_source_rejected_by_manifest():
+    with pytest.raises(ValidationError):
+        ExternalSeries(source="stoq", symbol="XAUUSD", name="x", kind="price", role="crossval")
+
+
+@pytest.mark.parametrize("symbol", ["../etc", "a/b", "a\\b", "", "X" * 33, "a..b"])
+def test_external_symbol_cannot_escape_the_raw_dir(symbol):
+    """El simbolo se usa en un nombre de archivo y en una URL."""
+    with pytest.raises(ValidationError, match="simbolo externo"):
+        ExternalSeries(source="stooq", symbol=symbol, name="x", kind="price", role="crossval")
+
+
+@pytest.mark.parametrize("symbol", ["^SPX", "HG.F", "XAUUSD", "DGS10", "GC_F"])
+def test_external_symbol_accepts_real_tickers(symbol):
+    ExternalSeries(source="stooq", symbol=symbol, name="x", kind="price", role="crossval")
+
+
+def test_external_max_gap_days_is_positive_and_defaults_to_10():
+    assert (
+        ExternalSeries(source="fred", symbol="X1", name="x", kind="price", role="crossval").max_gap_days == 10
+    )
+    with pytest.raises(ValidationError, match="positivo"):
+        ExternalSeries(source="fred", symbol="X1", name="x", kind="price", role="crossval", max_gap_days=0)
