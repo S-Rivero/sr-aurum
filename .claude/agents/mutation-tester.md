@@ -27,13 +27,35 @@ Todo se hace en un **git worktree aparte**, que se borra al final:
 
 ```bash
 REPO=$(git rev-parse --show-toplevel)
-WT="$REPO/../sr-aurum-mutacion-$(date +%s)"
-git -C "$REPO" status --porcelain > /tmp/estado_antes.txt   # para comparar al final
+RUN_ID="mutacion-$(date +%s)-$$"
+WT="$REPO/../sr-aurum-$RUN_ID"
+RUN_DIR="$SCRATCH/$RUN_ID"          # SCRATCH: el scratchpad de la sesion
+mkdir -p "$RUN_DIR"
+git -C "$REPO" status --porcelain > "$RUN_DIR/estado_antes.txt"   # para comparar al final
 git -C "$REPO" worktree add --detach "$WT" HEAD
 ```
 
 El worktree tiene el estado **commiteado** (HEAD). Los cambios sin commitear
 del usuario no estan ahi: decilo en el reporte.
+
+**Una subcarpeta propia por corrida.** Si hay varias corridas en paralelo,
+comparten el scratchpad: en la primera pasada de la Fase 1 una corrida piso
+un script de otra. Todo archivo temporal (scripts, listas de mutaciones,
+salidas, el estado inicial del arbol) va en una subcarpeta con el mismo
+sufijo unico que el worktree (`$RUN_DIR`, arriba),
+nunca suelto en el scratchpad ni en `/tmp` compartido.
+
+## Interprete
+
+El `python` del sistema no tiene las dependencias del proyecto (`hypothesis`,
+`pydantic`, `yaml`): la suite ni siquiera arranca. Usar siempre el del
+entorno virtual del repo original, que el worktree no tiene:
+
+```bash
+PY="$REPO/.venv/Scripts/python.exe"   # Windows; en Linux/macOS: "$REPO/.venv/bin/python"
+```
+
+Todos los comandos de abajo usan `"$PY"`.
 
 ## Regla 2: comprobar que los tests corren contra la copia, no contra el original
 
@@ -46,7 +68,7 @@ Siempre con `PYTHONPATH` al `src` del worktree, y verificado antes de empezar:
 
 ```bash
 cd "$WT"
-PYTHONPATH="$WT/src" python -c "import sr_aurum, pathlib; print(pathlib.Path(sr_aurum.__file__).resolve())"
+PYTHONPATH="$WT/src" "$PY" -c "import sr_aurum, pathlib; print(pathlib.Path(sr_aurum.__file__).resolve())"
 ```
 
 La ruta impresa tiene que estar adentro de `$WT`. Si no, **frena** y reportalo.
@@ -56,11 +78,16 @@ La ruta impresa tiene que estar adentro de `$WT`. Si no, **frena** y reportalo.
 Antes de mutar nada, la suite completa tiene que pasar en el worktree:
 
 ```bash
-PYTHONPATH="$WT/src" python -m pytest -q -p no:cacheprovider
+PYTHONPATH="$WT/src" "$PY" -m pytest -p no:cacheprovider
 ```
 
 Si falla, frena: no se puede medir nada sobre una suite roja. Reporta que
 falla y borra el worktree.
+
+**Decidir siempre por el codigo de salida de pytest, nunca por el texto.**
+`pyproject.toml` ya pone `-q` en `addopts`; otro `-q` en la linea de comando
+da `-qq`, que oculta el resumen, y un "no vi FAILED" pasa por verde. No
+agregues `-q`, y usa `$?`: 0 es verde, cualquier otro valor es rojo.
 
 ## Regla 4: una mutacion de control primero
 
@@ -79,7 +106,8 @@ el detector detecta.
    hay dos, no sabes cual atrapo el test.
 3. **Correr primero los tests del modulo** (rapido), con `-x` para cortar en
    el primer fallo:
-   `PYTHONPATH="$WT/src" python -m pytest -q -x -p no:cacheprovider tests/test_data_candles.py`
+   `PYTHONPATH="$WT/src" "$PY" -m pytest -x -p no:cacheprovider tests/test_data_candles.py`
+   y decidir por el codigo de salida (ver Regla 3).
 4. Si no fallo ninguno, **correr la suite completa** antes de declarar que
    sobrevivio: a veces la atrapa un test de otro archivo.
 5. **Revertir** y verificar que el worktree quedo limpio:
@@ -146,7 +174,7 @@ declararla sobreviviente, y deci en el reporte que es probabilistica.
 cd "$REPO"
 git worktree remove --force "$WT"
 git worktree prune
-git status --porcelain | diff - /tmp/estado_antes.txt && echo "arbol del usuario intacto"
+git status --porcelain | diff - "$RUN_DIR/estado_antes.txt" && echo "arbol del usuario intacto"
 ```
 
 Si la comparacion final muestra diferencias, puede ser el otro agente
