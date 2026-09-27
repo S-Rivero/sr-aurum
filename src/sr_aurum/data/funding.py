@@ -1,0 +1,346 @@
+"""
+Historico de funding de los perpetuos, con los timestamps reales (F1.7).
+
+Origen: la API publica de futuros USD-M, sin firma (D7):
+- `GET /fapi/v1/fundingRate`: eventos pasados, paginados de a 1000.
+- `GET /fapi/v1/fundingInfo`: intervalo, cap y floor vigentes, SOLO para los
+  simbolos con ajustes. Un simbolo ausente no es error.
+
+El intervalo historico no se asume ni se guarda como constante: se deriva de
+la diferencia entre `fundingTime` consecutivos (`intervals`). El primer evento
+de una serie no tiene intervalo previo.
+
+Regla adelantada de F2.7: un campo obligatorio faltante o no parseable falla.
+Nunca un `.get(..., 0)` sobre `fundingRate`: un cero contable inventado es
+peor que un error.
+"""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+import urllib.parse
+from collections.abc import Sequence
+from dataclasses import astuple, dataclass
+from typing import Any, Final
+
+import numpy as np
+import pandas as pd
+
+from sr_aurum.data.candles import CandleInvalid, InsertReport, to_scaled
+from sr_aurum.data.download import Fetcher
+
+FAPI_BASE: Final = "https://fapi.binance.com"
+PAGE_LIMIT: Final = 1000
+FUNDING_VENUE: Final = "usdm_perp"  # spot no paga funding (el esquema lo fuerza)
+_HOUR_MS: Final = 3_600_000
+_ALLOWED_INTERVALS: Final = (1, 2, 4, 8)  # mismo dominio que el CHECK de funding_info
+
+
+@dataclass(frozen=True, slots=True)
+class FundingEvent:
+    funding_time_ms: int
+    rate: int  # unidades 1e-8 (0.0001 -> 10_000), con signo
+    mark_price: int | None  # unidades 1e-8; None si la API no lo trae
+
+
+@dataclass(frozen=True, slots=True)
+class FundingInfo:
+    symbol: str
+    interval_hours: int
+    rate_cap: int | None  # unidades 1e-8
+    rate_floor: int | None
+
+
+class FundingResponseError(ValueError):
+    """Campo faltante, tipo raro, simbolo ajeno o timestamps no crecientes. Nada se inserta."""
+
+
+class FundingConflict(RuntimeError):
+    """Mismo evento (simbolo, fundingTime) con distinto contenido. Nunca se pisa."""
+
+
+# ---------------------------------------------------------------------------
+# Parseo
+# ---------------------------------------------------------------------------
+
+
+class _JsonNumber(str):
+    """Un numero decimal JSON, conservado como su texto: nunca pasa por float."""
+
+
+def _load_json(payload: bytes | None, what: str) -> Any:
+    if payload is None:
+        raise FundingResponseError(f"{what}: 404")
+    try:
+        return json.loads(payload, parse_float=_JsonNumber)
+    except (ValueError, UnicodeDecodeError) as e:
+        raise FundingResponseError(f"{what}: JSON invalido: {e}") from None
+
+
+def _scaled_text(value: Any, *, field: str, where: str) -> int:
+    # Binance manda los decimales como texto. Un numero JSON (o cualquier otro
+    # tipo) es un cambio de formato de la API: falla, no se acepta en silencio.
+    if not isinstance(value, str) or isinstance(value, _JsonNumber) or not value.strip():
+        raise FundingResponseError(f"{where}: {field} vacio o de tipo {type(value).__name__}: {value!r}")
+    try:
+        return to_scaled(value, field=field)
+    except CandleInvalid as e:
+        raise FundingResponseError(f"{where}: {e}") from None
+
+
+def _int_field(obj: dict, field: str, *, where: str) -> int:
+    value = obj.get(field)
+    if type(value) is not int:
+        raise FundingResponseError(f"{where}: {field} ausente o no entero: {value!r}")
+    return value
+
+
+def parse_funding_page(payload: bytes | None, *, symbol: str) -> list[FundingEvent]:
+    """
+    Una pagina de `/fapi/v1/fundingRate`.
+
+    `symbol`, `fundingTime` y `fundingRate` son obligatorios; un `symbol`
+    distinto del pedido es error. `markPrice` puede faltar o venir como ""
+    en datos viejos: solo en ese campo eso es NULL. Timestamps estrictamente
+    crecientes dentro de la pagina.
+    """
+    data = _load_json(payload, f"fundingRate {symbol}")
+    if not isinstance(data, list):
+        raise FundingResponseError(f"fundingRate {symbol}: se espera una lista, no {type(data).__name__}")
+    events: list[FundingEvent] = []
+    for i, obj in enumerate(data):
+        where = f"fundingRate {symbol} item {i}"
+        if not isinstance(obj, dict):
+            raise FundingResponseError(f"{where}: no es un objeto")
+        if obj.get("symbol") != symbol:
+            raise FundingResponseError(f"{where}: symbol {obj.get('symbol')!r}, se pidio {symbol!r}")
+        t = _int_field(obj, "fundingTime", where=where)
+        if "fundingRate" not in obj:
+            raise FundingResponseError(f"{where}: falta fundingRate")
+        rate = _scaled_text(obj["fundingRate"], field="fundingRate", where=where)
+        mark_raw = obj.get("markPrice")
+        mark = (
+            None
+            if mark_raw is None or mark_raw == ""
+            else _scaled_text(mark_raw, field="markPrice", where=where)
+        )
+        if events and t <= events[-1].funding_time_ms:
+            raise FundingResponseError(f"{where}: fundingTime {t} no creciente")
+        events.append(FundingEvent(t, rate, mark))
+    return events
+
+
+def parse_funding_info(payload: bytes | None) -> list[FundingInfo]:
+    """`/fapi/v1/fundingInfo`: solo trae los simbolos con ajustes."""
+    data = _load_json(payload, "fundingInfo")
+    if not isinstance(data, list):
+        raise FundingResponseError(f"fundingInfo: se espera una lista, no {type(data).__name__}")
+    out: list[FundingInfo] = []
+    for i, obj in enumerate(data):
+        where = f"fundingInfo item {i}"
+        if not isinstance(obj, dict) or not isinstance(obj.get("symbol"), str):
+            raise FundingResponseError(f"{where}: sin symbol")
+        hours = _int_field(obj, "fundingIntervalHours", where=where)
+        if hours not in _ALLOWED_INTERVALS:
+            raise FundingResponseError(f"{where}: intervalo {hours}h fuera de {_ALLOWED_INTERVALS}")
+        cap = obj.get("adjustedFundingRateCap")
+        floor = obj.get("adjustedFundingRateFloor")
+        out.append(
+            FundingInfo(
+                symbol=obj["symbol"],
+                interval_hours=hours,
+                rate_cap=None
+                if cap is None
+                else _scaled_text(cap, field="adjustedFundingRateCap", where=where),
+                rate_floor=None
+                if floor is None
+                else _scaled_text(floor, field="adjustedFundingRateFloor", where=where),
+            )
+        )
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Red
+# ---------------------------------------------------------------------------
+
+
+def funding_rate_url(symbol: str, start_ms: int, end_ms: int) -> str:
+    query = urllib.parse.urlencode(
+        {"symbol": symbol, "startTime": start_ms, "endTime": end_ms, "limit": PAGE_LIMIT}
+    )
+    return f"{FAPI_BASE}/fapi/v1/fundingRate?{query}"
+
+
+def fetch_funding_history(symbol: str, start_ms: int, end_ms: int, *, http: Fetcher) -> list[FundingEvent]:
+    """
+    Eventos de `[start_ms, end_ms]` (la API trata `endTime` como inclusivo).
+
+    Pagina avanzando `startTime` al ultimo `fundingTime + 1`, nunca al mismo
+    valor: repetirlo pediria de nuevo el ultimo evento. Se detiene con una
+    pagina de menos de 1000 o al pasar `end_ms`. Timestamps no crecientes
+    entre paginas: `FundingResponseError`.
+    """
+    events: list[FundingEvent] = []
+    start = start_ms
+    while start <= end_ms:
+        page = parse_funding_page(http(funding_rate_url(symbol, start, end_ms)), symbol=symbol)
+        if page and events and page[0].funding_time_ms <= events[-1].funding_time_ms:
+            raise FundingResponseError(
+                f"fundingRate {symbol}: pagina que empieza en {page[0].funding_time_ms}, "
+                f"no posterior al ultimo evento {events[-1].funding_time_ms}"
+            )
+        events.extend(page)
+        if len(page) < PAGE_LIMIT:
+            break
+        start = page[-1].funding_time_ms + 1
+    return events
+
+
+def fetch_funding_info(*, http: Fetcher) -> list[FundingInfo]:
+    return parse_funding_info(http(f"{FAPI_BASE}/fapi/v1/fundingInfo"))
+
+
+# ---------------------------------------------------------------------------
+# Store
+# ---------------------------------------------------------------------------
+
+_INSERT_SQL: Final = (
+    "INSERT INTO funding (venue, symbol, funding_time_ms, rate, mark_price) VALUES (?, ?, ?, ?, ?)"
+    " ON CONFLICT DO NOTHING"
+)
+_SELECT_SQL: Final = (
+    "SELECT funding_time_ms, rate, mark_price FROM funding"
+    " WHERE venue = ? AND symbol = ? AND funding_time_ms >= ? AND funding_time_ms < ?"
+    " ORDER BY funding_time_ms"
+)
+
+
+def insert_funding(
+    conn: sqlite3.Connection, venue: str, symbol: str, events: Sequence[FundingEvent]
+) -> InsertReport:
+    """
+    Alta de eventos en una transaccion, mismo patron que las velas: ON
+    CONFLICT DO NOTHING, y un evento repetido con distinto contenido lanza
+    `FundingConflict` (rollback). Nunca REPLACE.
+    """
+    if conn.in_transaction:
+        raise RuntimeError("insert_funding maneja su propia transaccion; hay una abierta")
+    if not events:
+        return InsertReport(inserted=0, skipped_identical=0)
+    before = conn.total_changes
+    try:
+        conn.execute("BEGIN")
+        conn.executemany(_INSERT_SQL, [(venue, symbol, *astuple(e)) for e in events])
+        n_new = conn.total_changes - before
+        if n_new < len(events):
+            lo = min(e.funding_time_ms for e in events)
+            hi = max(e.funding_time_ms for e in events) + 1
+            stored = {r[0]: tuple(r) for r in conn.execute(_SELECT_SQL, (venue, symbol, lo, hi))}
+            for e in events:
+                if stored.get(e.funding_time_ms) != astuple(e):
+                    raise FundingConflict(
+                        f"{venue} {symbol} fundingTime={e.funding_time_ms}: "
+                        f"almacenado={stored.get(e.funding_time_ms)} nuevo={astuple(e)}"
+                    )
+        conn.commit()
+    except BaseException:
+        conn.rollback()
+        raise
+    return InsertReport(inserted=n_new, skipped_identical=len(events) - n_new)
+
+
+def insert_funding_info(
+    conn: sqlite3.Connection, venue: str, infos: Sequence[FundingInfo], fetched_at_ms: int
+) -> int:
+    """Una fila por simbolo con ajustes, fechada. Los ausentes no se inventan."""
+    with conn:
+        conn.executemany(
+            "INSERT INTO funding_info (venue, symbol, fetched_at_ms, interval_hours, rate_cap, rate_floor)"
+            " VALUES (?, ?, ?, ?, ?, ?)",
+            [(venue, i.symbol, fetched_at_ms, i.interval_hours, i.rate_cap, i.rate_floor) for i in infos],
+        )
+    return len(infos)
+
+
+def read_funding(
+    conn: sqlite3.Connection, venue: str, symbol: str, start_ms: int, end_ms: int
+) -> pd.DataFrame:
+    """
+    Eventos de `[start_ms, end_ms)`. Indice UTC por `fundingTime` real.
+
+    `rate` y `mark_price` quedan en enteros escalados (1e-8): el funding es
+    dinero, y la Fase 4 lo aplica con Decimal. `mark_price` es Int64 nullable.
+    """
+    rows = conn.execute(_SELECT_SQL, (venue, symbol, start_ms, end_ms)).fetchall()
+    times = [r[0] for r in rows]
+    return pd.DataFrame(
+        {
+            "rate": pd.array([r[1] for r in rows], dtype="int64"),
+            "mark_price": pd.array([r[2] for r in rows], dtype="Int64"),
+        },
+        index=pd.DatetimeIndex(pd.to_datetime(times, unit="ms", utc=True), name="funding_time"),
+    )
+
+
+def intervals(conn: sqlite3.Connection, venue: str, symbol: str) -> pd.DataFrame:
+    """
+    Por evento: horas desde el evento anterior. El primer evento de la serie
+    no tiene anterior y queda en NaN: no se asumen 8 horas.
+    """
+    times = np.array(
+        [
+            r[0]
+            for r in conn.execute(
+                "SELECT funding_time_ms FROM funding WHERE venue = ? AND symbol = ? ORDER BY funding_time_ms",
+                (venue, symbol),
+            )
+        ],  # fmt: skip
+        dtype=np.int64,
+    )
+    hours = np.full(len(times), np.nan)
+    if len(times) > 1:
+        hours[1:] = np.diff(times) / _HOUR_MS
+    return pd.DataFrame(
+        {"funding_time_ms": times, "hours": hours},
+        index=pd.DatetimeIndex(pd.to_datetime(times, unit="ms", utc=True), name="funding_time"),
+    )
+
+
+def interval_changes(conn: sqlite3.Connection, venue: str, symbol: str) -> pd.DataFrame:
+    """
+    Tramos de intervalo constante: (desde, hasta, horas). `desde` es el evento
+    que abre el primer intervalo del tramo y `hasta` el ultimo evento del
+    tramo. Las horas se redondean a la hora entera: los `fundingTime` reales
+    traen milisegundos de mas.
+    """
+    iv = intervals(conn, venue, symbol)
+    rows: list[tuple[int, int, int]] = []
+    times = iv["funding_time_ms"].to_numpy()
+    hours = iv["hours"].to_numpy()
+    for i in range(1, len(times)):
+        h = int(round(hours[i]))
+        if rows and rows[-1][2] == h:
+            rows[-1] = (rows[-1][0], int(times[i]), h)
+        else:
+            rows.append((int(times[i - 1]), int(times[i]), h))
+    return pd.DataFrame(rows, columns=["from_ms", "to_ms", "hours"])
+
+
+def _last_funding_ms(conn: sqlite3.Connection, venue: str, symbol: str) -> int | None:
+    return conn.execute(
+        "SELECT max(funding_time_ms) FROM funding WHERE venue = ? AND symbol = ?", (venue, symbol)
+    ).fetchone()[0]
+
+
+def sync_funding(
+    conn: sqlite3.Connection, symbol: str, *, since_ms: int, http: Fetcher, now_ms: int
+) -> InsertReport:
+    """Trae lo que falta desde el ultimo evento almacenado (+1) o desde `since_ms`, hasta `now_ms`."""
+    last = _last_funding_ms(conn, FUNDING_VENUE, symbol)
+    start = since_ms if last is None else last + 1
+    if start > now_ms:
+        return InsertReport(inserted=0, skipped_identical=0)
+    events = fetch_funding_history(symbol, start, now_ms, http=http)
+    return insert_funding(conn, FUNDING_VENUE, symbol, events)

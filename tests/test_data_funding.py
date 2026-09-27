@@ -1,0 +1,312 @@
+"""
+Funding: parseo estricto, paginacion, intervalos derivados, store.
+
+Sin red: la API se simula con un servidor falso que respeta startTime,
+endTime y limit como la de Binance (startTime inclusivo). Las respuestas
+tienen la forma documentada de /fapi/v1/fundingRate y /fapi/v1/fundingInfo;
+los valores son sinteticos.
+"""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+import urllib.parse
+
+import numpy as np
+import pytest
+from hypothesis import given
+from hypothesis import strategies as st
+
+from sr_aurum.data.candles import SCALE
+from sr_aurum.data.funding import (
+    FUNDING_VENUE,
+    PAGE_LIMIT,
+    FundingConflict,
+    FundingEvent,
+    FundingInfo,
+    FundingResponseError,
+    fetch_funding_history,
+    fetch_funding_info,
+    insert_funding,
+    insert_funding_info,
+    interval_changes,
+    intervals,
+    parse_funding_page,
+    read_funding,
+    sync_funding,
+)
+from sr_aurum.data.schema import open_market_db
+
+_H = 3_600_000
+_T0 = 1_568_102_400_000  # 2019-09-10 08:00 UTC
+
+
+def _item(
+    t: int, rate: str = "0.00010000", mark: str | None = "10000.00000000", symbol: str = "BTCUSDT"
+) -> dict:
+    obj = {"symbol": symbol, "fundingTime": t, "fundingRate": rate}
+    if mark is not None:
+        obj["markPrice"] = mark
+    return obj
+
+
+def _payload(items: list[dict]) -> bytes:
+    return json.dumps(items).encode()
+
+
+class FakeFapi:
+    """Sirve /fapi/v1/fundingRate desde una lista de eventos, con startTime inclusivo."""
+
+    def __init__(self, times: list[int], symbol: str = "BTCUSDT") -> None:
+        self.times = sorted(times)
+        self.symbol = symbol
+        self.calls: list[dict] = []
+
+    def __call__(self, url: str) -> bytes:
+        q = {
+            k: int(v[0]) if k != "symbol" else v[0]
+            for k, v in urllib.parse.parse_qs(urllib.parse.urlsplit(url).query).items()
+        }
+        self.calls.append(q)
+        page = [t for t in self.times if q["startTime"] <= t <= q["endTime"]][: q["limit"]]
+        return _payload([_item(t, symbol=self.symbol) for t in page])
+
+
+@pytest.fixture
+def conn(tmp_path):
+    c = open_market_db(tmp_path / "market.db")
+    yield c
+    c.close()
+
+
+# ---------------------------------------------------------------------------
+# parse_funding_page
+# ---------------------------------------------------------------------------
+
+
+def test_parse_page_scales_exactly():
+    events = parse_funding_page(_payload([_item(_T0, "-0.00037500", "34702.20000000")]), symbol="BTCUSDT")
+    assert events == [FundingEvent(_T0, -37_500, 3_470_220_000_000)]
+
+
+@pytest.mark.parametrize(
+    "mutate,match",
+    [
+        (lambda o: o.pop("fundingRate"), "falta fundingRate"),
+        (lambda o: o.update(fundingRate=""), "fundingRate vacio"),
+        (lambda o: o.update(fundingRate="abc"), "no es un numero"),
+        (lambda o: o.update(fundingRate=None), "fundingRate vacio"),
+        (lambda o: o.pop("fundingTime"), "fundingTime ausente"),
+        (lambda o: o.update(fundingTime="1568102400000"), "fundingTime ausente o no entero"),
+    ],
+    ids=["rate-ausente", "rate-vacio", "rate-no-numerico", "rate-null", "time-ausente", "time-texto"],
+)
+def test_parse_page_missing_field_fails_loud(mutate, match):
+    """F2.7 adelantada: nunca un cero contable por .get(..., 0)."""
+    obj = _item(_T0)
+    mutate(obj)
+    with pytest.raises(FundingResponseError, match=match):
+        parse_funding_page(_payload([obj]), symbol="BTCUSDT")
+
+
+def test_json_number_rate_is_rejected_not_floated():
+    """Un fundingRate numerico (no texto) no pasa por float: se rechaza por tipo."""
+    raw = b'[{"symbol": "BTCUSDT", "fundingTime": 1568102400000, "fundingRate": 0.0001}]'
+    with pytest.raises(FundingResponseError, match="fundingRate vacio o de tipo"):
+        parse_funding_page(raw, symbol="BTCUSDT")
+
+
+@pytest.mark.parametrize("mark", [None, ""], ids=["ausente", "vacio"])
+def test_mark_price_absent_or_empty_is_null(mark):
+    """Solo en markPrice: datos viejos lo traen vacio o no lo traen."""
+    (e,) = parse_funding_page(_payload([_item(_T0, mark=mark)]), symbol="BTCUSDT")
+    assert e.mark_price is None
+    assert e.rate == 10_000
+
+
+def test_bad_mark_price_is_still_an_error():
+    with pytest.raises(FundingResponseError, match="markPrice"):
+        parse_funding_page(_payload([_item(_T0, mark="x")]), symbol="BTCUSDT")
+
+
+def test_foreign_symbol_is_rejected():
+    with pytest.raises(FundingResponseError, match="se pidio 'BTCUSDT'"):
+        parse_funding_page(_payload([_item(_T0, symbol="ETHUSDT")]), symbol="BTCUSDT")
+
+
+def test_non_monotonic_timestamps_rejected():
+    with pytest.raises(FundingResponseError, match="no creciente"):
+        parse_funding_page(_payload([_item(_T0 + 8 * _H), _item(_T0)]), symbol="BTCUSDT")
+    with pytest.raises(FundingResponseError, match="no creciente"):
+        parse_funding_page(_payload([_item(_T0), _item(_T0)]), symbol="BTCUSDT")
+
+
+def test_404_and_garbage_are_errors():
+    with pytest.raises(FundingResponseError, match="404"):
+        parse_funding_page(None, symbol="BTCUSDT")
+    with pytest.raises(FundingResponseError, match="JSON"):
+        parse_funding_page(b"<html>", symbol="BTCUSDT")
+    with pytest.raises(FundingResponseError, match="lista"):
+        parse_funding_page(b'{"code": -1121, "msg": "Invalid symbol."}', symbol="BTCUSDT")
+
+
+@given(units=st.integers(-(10**7), 10**7))
+def test_rate_sign_and_scale_roundtrip(units):
+    """Tasas con signo y 8 decimales: texto -> entero exacto, ida y vuelta."""
+    sign = "-" if units < 0 else ""
+    text = f"{sign}{abs(units) // SCALE}.{abs(units) % SCALE:08d}"
+    (e,) = parse_funding_page(_payload([_item(_T0, rate=text)]), symbol="BTCUSDT")
+    assert e.rate == units
+
+
+# ---------------------------------------------------------------------------
+# Paginacion
+# ---------------------------------------------------------------------------
+
+
+def test_pagination_advances_and_stops():
+    """
+    Tres paginas: 1000, 1000 y 17. startTime avanza al ultimo fundingTime + 1:
+    con el mismo valor, la API (startTime inclusivo) devolveria de nuevo el
+    ultimo evento al principio de la pagina siguiente.
+    """
+    times = [_T0 + i * 8 * _H for i in range(2 * PAGE_LIMIT + 17)]
+    api = FakeFapi(times)
+    events = fetch_funding_history("BTCUSDT", _T0, times[-1] + _H, http=api)
+    assert [e.funding_time_ms for e in events] == times
+    assert [c["startTime"] for c in api.calls] == [_T0, times[999] + 1, times[1999] + 1]
+
+
+def test_reusing_the_last_timestamp_would_repeat_an_event():
+    """La contracara: con startTime = ultimo fundingTime, la pagina siguiente lo repite y se rechaza."""
+    times = [_T0 + i * 8 * _H for i in range(PAGE_LIMIT + 5)]
+    api = FakeFapi(times)
+    q = urllib.parse.urlencode(
+        {"symbol": "BTCUSDT", "startTime": times[999], "endTime": times[-1], "limit": 1000}
+    )
+    repeated = parse_funding_page(api(f"https://fapi.binance.com/fapi/v1/fundingRate?{q}"), symbol="BTCUSDT")
+    assert repeated[0].funding_time_ms == times[999]
+
+
+def test_page_overlapping_previous_one_is_rejected():
+    first = [_item(_T0 + i * 8 * _H) for i in range(PAGE_LIMIT)]
+    second = [_item(_T0 + 999 * 8 * _H)]  # repite el ultimo
+
+    pages = iter([_payload(first), _payload(second)])
+    with pytest.raises(FundingResponseError, match="no posterior"):
+        fetch_funding_history("BTCUSDT", _T0, _T0 + 10_000 * _H, http=lambda url: next(pages))
+
+
+def test_empty_history_is_one_call():
+    api = FakeFapi([])
+    assert fetch_funding_history("BTCUSDT", _T0, _T0 + _H, http=api) == []
+    assert len(api.calls) == 1
+
+
+# ---------------------------------------------------------------------------
+# Intervalos derivados
+# ---------------------------------------------------------------------------
+
+
+def _store(conn, times: list[int]) -> None:
+    insert_funding(conn, FUNDING_VENUE, "BTCUSDT", [FundingEvent(t, 10_000, None) for t in times])
+
+
+def test_intervals_are_derived_not_assumed(conn):
+    """F1.7: tramos de 8h, 4h y 1h salen de la serie, con los milisegundos reales."""
+    times = [_T0 + i * 8 * _H for i in range(4)]
+    times += [times[-1] + i * 4 * _H + 3 for i in range(1, 4)]  # milisegundos de mas
+    times += [times[-1] + i * _H for i in range(1, 3)]
+    _store(conn, times)
+    iv = intervals(conn, FUNDING_VENUE, "BTCUSDT")
+    assert np.isnan(iv["hours"].iloc[0])  # el primero no tiene anterior: no se asume 8
+    changes = interval_changes(conn, FUNDING_VENUE, "BTCUSDT")
+    assert changes["hours"].tolist() == [8, 4, 1]
+    assert changes["from_ms"].tolist() == [times[0], times[3], times[6]]
+    assert changes["to_ms"].tolist() == [times[3], times[6], times[8]]
+
+
+def test_single_event_has_no_interval(conn):
+    _store(conn, [_T0])
+    assert np.isnan(intervals(conn, FUNDING_VENUE, "BTCUSDT")["hours"].iloc[0])
+    assert interval_changes(conn, FUNDING_VENUE, "BTCUSDT").empty
+
+
+# ---------------------------------------------------------------------------
+# Store
+# ---------------------------------------------------------------------------
+
+
+def test_spot_funding_is_rejected_by_schema(conn):
+    with pytest.raises(sqlite3.IntegrityError, match="CHECK"):
+        insert_funding(conn, "spot", "BTCUSDT", [FundingEvent(_T0, 1, None)])
+    assert not conn.in_transaction
+
+
+def test_reinsert_is_idempotent_and_conflict_raises(conn):
+    events = [FundingEvent(_T0 + i * 8 * _H, 10_000, None) for i in range(3)]
+    assert insert_funding(conn, FUNDING_VENUE, "BTCUSDT", events).inserted == 3
+    rep = insert_funding(conn, FUNDING_VENUE, "BTCUSDT", events)
+    assert (rep.inserted, rep.skipped_identical) == (0, 3)
+    with pytest.raises(FundingConflict, match=f"fundingTime={_T0}"):
+        insert_funding(conn, FUNDING_VENUE, "BTCUSDT", [FundingEvent(_T0, 10_000, 5)])
+
+
+def test_read_funding_keeps_integers_and_real_timestamps(conn):
+    insert_funding(
+        conn,
+        FUNDING_VENUE,
+        "BTCUSDT",
+        [FundingEvent(_T0 + 7, -37_500, None), FundingEvent(_T0 + 8 * _H, 1, 2)],
+    )
+    df = read_funding(conn, FUNDING_VENUE, "BTCUSDT", _T0, _T0 + 9 * _H)
+    assert df["rate"].tolist() == [-37_500, 1]
+    assert df["mark_price"].isna().tolist() == [True, False]
+    assert str(df.index.tz) == "UTC"
+    assert int(df.index[0].value // 1_000_000) == _T0 + 7
+
+
+def test_sync_funding_resumes_after_last_event(conn):
+    times = [_T0 + i * 8 * _H for i in range(10)]
+    api = FakeFapi(times)
+    rep = sync_funding(conn, "BTCUSDT", since_ms=_T0, http=api, now_ms=times[5])
+    assert rep.inserted == 6
+    rep = sync_funding(conn, "BTCUSDT", since_ms=_T0, http=api, now_ms=times[-1])
+    assert (rep.inserted, rep.skipped_identical) == (4, 0)
+    assert api.calls[-1]["startTime"] == times[5] + 1
+
+
+# ---------------------------------------------------------------------------
+# fundingInfo
+# ---------------------------------------------------------------------------
+
+_INFO = [
+    {
+        "symbol": "BLZUSDT",
+        "adjustedFundingRateCap": "0.02500000",
+        "adjustedFundingRateFloor": "-0.02500000",
+        "fundingIntervalHours": 4,
+        "disclaimer": False,
+    },
+    {"symbol": "DOGEUSDT", "fundingIntervalHours": 8, "disclaimer": False},
+]
+
+
+def test_funding_info_only_lists_adjusted_symbols(conn):
+    """Un simbolo ausente (BTCUSDT) no es error y no se inventa su fila."""
+    infos = fetch_funding_info(http=lambda url: _payload(_INFO))
+    assert infos == [
+        FundingInfo("BLZUSDT", 4, 2_500_000, -2_500_000),
+        FundingInfo("DOGEUSDT", 8, None, None),
+    ]
+    assert insert_funding_info(conn, FUNDING_VENUE, infos, fetched_at_ms=_T0) == 2
+    stored = {r[0] for r in conn.execute("SELECT symbol FROM funding_info")}
+    assert stored == {"BLZUSDT", "DOGEUSDT"}
+
+
+@pytest.mark.parametrize("hours", [3, "8", None])
+def test_funding_info_bad_interval_is_rejected(hours):
+    bad = [{"symbol": "X1234", "fundingIntervalHours": hours}]
+    with pytest.raises(FundingResponseError, match="fundingIntervalHours|intervalo"):
+        fetch_funding_info(http=lambda url: _payload(bad))

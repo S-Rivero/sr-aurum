@@ -641,9 +641,12 @@ class FundingEvent:
 class FundingInfo:
     symbol: str; interval_hours: int; rate_cap: int | None; rate_floor: int | None
 
-class FundingResponseError(ValueError): ...   # campo faltante, tipo raro, no monotono
+class FundingResponseError(ValueError): ...   # campo faltante, tipo raro, simbolo ajeno, no monotono
+class FundingConflict(RuntimeError): ...      # mismo evento, distinto contenido
 
-def parse_funding_page(payload: bytes) -> list[FundingEvent]
+def parse_funding_page(payload: bytes | None, *, symbol: str) -> list[FundingEvent]
+def parse_funding_info(payload: bytes | None) -> list[FundingInfo]
+def funding_rate_url(symbol: str, start_ms: int, end_ms: int) -> str
 def fetch_funding_history(symbol: str, start_ms: int, end_ms: int, *, http: Fetcher) -> list[FundingEvent]
 def fetch_funding_info(*, http: Fetcher) -> list[FundingInfo]
 def insert_funding(conn, venue: str, symbol: str, events: Sequence[FundingEvent]) -> InsertReport
@@ -655,11 +658,34 @@ def sync_funding(conn, symbol: str, *, since_ms: int, http: Fetcher, now_ms: int
 ```
 
 - `fetch_funding_history` pagina con `limit=1000` avanzando `startTime` al
-  ultimo `fundingTime + 1`. Se detiene cuando una pagina trae menos de 1000
-  o supera `end_ms`. Timestamps no crecientes dentro de una pagina o entre
-  paginas: `FundingResponseError`.
+  ultimo `fundingTime + 1`, **nunca al mismo valor**: la API trata
+  `startTime` como inclusivo y repetirlo devolveria de nuevo el ultimo
+  evento. Se detiene cuando una pagina trae menos de 1000 o supera `end_ms`.
+  Timestamps no crecientes dentro de una pagina o entre paginas:
+  `FundingResponseError`.
 - Regla F2.7 adelantada: un campo faltante o no parseable falla; nunca un
   `.get(..., 0)` sobre `fundingRate`.
+- `parse_funding_page` recibe el `symbol` pedido: una respuesta con otro
+  `symbol` es error. `symbol`, `fundingTime` (entero) y `fundingRate` son
+  obligatorios: vacio, ausente, `null` o no numerico lanza
+  `FundingResponseError`. `markPrice` puede faltar o venir como `""` en datos
+  viejos: **solo en ese campo** eso se guarda como `NULL`; un `markPrice`
+  presente y no numerico sigue siendo error. Los decimales tienen que venir
+  como texto JSON (asi los manda Binance): un numero JSON se rechaza como
+  tipo raro, en vez de aceptarlo en silencio, y nunca pasa por `float`.
+- `fundingInfo` solo devuelve los simbolos con ajustes. Un simbolo ausente
+  no es error y **no se inventa una fila** en `funding_info`: su intervalo
+  se lee de `intervals`. Un `fundingIntervalHours` fuera de {1, 2, 4, 8} o no
+  entero es error.
+- `insert_funding`: una transaccion, `ON CONFLICT DO NOTHING`, y
+  `FundingConflict` si un evento repetido difiere (rollback). Nunca REPLACE.
+- `read_funding` devuelve `rate` (int64) y `mark_price` (Int64 nullable) en
+  enteros escalados, con indice UTC por el `fundingTime` real: el funding es
+  dinero y la Fase 4 lo aplica con `Decimal`.
+- `intervals`: el primer evento de una serie no tiene intervalo previo y
+  queda en `NaN`; no se asumen 8 horas. `interval_changes` agrupa tramos de
+  intervalo constante, redondeando a la hora entera (los `fundingTime` reales
+  traen milisegundos de mas).
 
 ### `data/external.py`
 
@@ -1089,17 +1115,23 @@ Caminos de error:
 1. `cli.main(["funding", ...])`, `funding.sync_funding(conn, "BTCUSDT", since_ms=..., http=...)`.
 2. `series_bounds`-equivalente sobre `funding`: ultimo `funding_time_ms`
    almacenado; `start = ultimo + 1` o `since_ms`.
-3. `funding.fetch_funding_history` pagina: `parse_funding_page` valida cada
-   objeto (campos `symbol`, `fundingTime`, `fundingRate` obligatorios;
-   `markPrice` opcional), convierte con `to_scaled`.
-4. `funding.insert_funding` (mismo patron de lote y conflicto que velas).
-5. `funding.fetch_funding_info` y `insert_funding_info` con `now_ms`.
+3. `funding.fetch_funding_history` pagina con `startTime = ultimo fundingTime + 1`:
+   `parse_funding_page(payload, symbol=...)` valida cada objeto (`symbol`
+   igual al pedido, `fundingTime` entero y `fundingRate` obligatorios;
+   `markPrice` ausente o `""` es `NULL`), convierte con `to_scaled`.
+4. `funding.insert_funding` (mismo patron de conflicto que velas, una
+   transaccion).
+5. `funding.fetch_funding_info` y `insert_funding_info` con `now_ms`: una
+   fila por simbolo que la API lista. Los ausentes no tienen fila.
 6. `cli` imprime `funding.interval_changes` para el simbolo: los tramos de
-   8h, 4h y 1h que la propia serie muestra.
+   8h, 4h y 1h que la propia serie muestra. El primer evento no abre tramo:
+   no tiene intervalo previo.
 
-Camino de error: la API devuelve un `fundingRate` vacio o un `fundingTime`
-menor que el anterior: `FundingResponseError`, nada se inserta de esa pagina.
-Un `symbol` distinto al pedido en la respuesta: el mismo error.
+Camino de error: la API devuelve un `fundingRate` vacio, ausente, `null`, no
+numerico o como numero JSON, o un `fundingTime` no creciente (dentro de la
+pagina o respecto de la anterior): `FundingResponseError`, nada se inserta
+de esa corrida. Un `symbol` distinto al pedido en la respuesta: el mismo
+error. Un evento ya almacenado con otro contenido: `FundingConflict`.
 
 ### 5.4 Verificar un indicador contra la referencia (F1.10)
 
@@ -1491,7 +1523,7 @@ reves. Ninguno cambia el diseño; cambian un numero o una rama de fallback.
 | Fecha de listado de `PAXGUSDT` | Primer archivo mensual que no da 404 | Ajustar `since` en `universe.yaml` |
 | `quote_volume` en los dumps tiene mas de 8 decimales | `to_scaled` con `allow_rounding=False` en la primera corrida | Habilitar el redondeo documentado de D6 solo para los dos campos quote |
 | `fundingTime` devuelto por la API cae en milisegundos exactos o con resto | `funding.intervals` | Nada: se guarda lo que viene |
-| `fundingInfo` devuelve solo simbolos con ajustes, no todos | `fetch_funding_info` | Para los que no aparecen, `interval_hours` se toma de `intervals` (ultimo tramo) y se guarda con `fetched_at_ms` y una nota |
+| `fundingInfo` devuelve solo simbolos con ajustes, no todos | `fetch_funding_info` | Para los que no aparecen, el intervalo se lee de `intervals` (ultimo tramo). **No se inventa una fila** en `funding_info` (decidido en el paso 8; el diseño original proponia guardarla con una nota) |
 | Dumps `fundingRate` en Data Vision y sus columnas | No se usan (D7) | Nada |
 | Data Vision no publica `bookTicker` de spot | Listado del bucket | Si lo publica, F1.11 puede usar spread real; se agrega como segunda fuente sin cambiar `effective_spread` |
 | Inicio de la serie `XAUUSD` de Stooq | El CSV que baja Santi | Si arranca despues de 2000, se suma `GC=F` como `csv` de control y se declara en el informe |
