@@ -167,6 +167,17 @@ def test_universe_symbol_domain_matches_the_schema(symbol):
         UniverseEntry(venue="spot", symbol=symbol, since=date(2024, 1, 1))
 
 
+@pytest.mark.parametrize("length,valid", [(4, False), (5, True), (20, True), (21, False)])
+def test_universe_symbol_length_edges(length, valid):
+    """Los bordes del BETWEEN 5 AND 20 del CHECK de candles."""
+    symbol = "A" * length
+    if valid:
+        UniverseEntry(venue="spot", symbol=symbol, since=date(2024, 1, 1))
+    else:
+        with pytest.raises(ValidationError, match="simbolo"):
+            UniverseEntry(venue="spot", symbol=symbol, since=date(2024, 1, 1))
+
+
 # ---------------------------------------------------------------------------
 # YAML versionados
 # ---------------------------------------------------------------------------

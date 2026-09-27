@@ -198,6 +198,14 @@ def test_page_overlapping_previous_one_is_rejected():
         fetch_funding_history("BTCUSDT", _T0, _T0 + 10_000 * _H, http=lambda url: next(pages))
 
 
+def test_single_instant_range_returns_its_event():
+    """end_ms es inclusivo en la API: [t, t] con un evento en t lo devuelve, en una llamada."""
+    api = FakeFapi([_T0, _T0 + 8 * _H])
+    events = fetch_funding_history("BTCUSDT", _T0, _T0, http=api)
+    assert [e.funding_time_ms for e in events] == [_T0]
+    assert len(api.calls) == 1
+
+
 def test_empty_history_is_one_call():
     api = FakeFapi([])
     assert fetch_funding_history("BTCUSDT", _T0, _T0 + _H, http=api) == []
@@ -280,6 +288,12 @@ def test_read_funding_keeps_integers_and_real_timestamps(conn):
     assert df["mark_price"].isna().tolist() == [True, False]
     assert str(df.index.tz) == "UTC"
     assert int(df.index[0].value // 1_000_000) == _T0 + 7
+
+
+def test_sync_funding_includes_an_event_exactly_at_now(conn):
+    api = FakeFapi([_T0])
+    rep = sync_funding(conn, "BTCUSDT", since_ms=_T0, http=api, now_ms=_T0)
+    assert rep.inserted == 1
 
 
 def test_sync_funding_resumes_after_last_event(conn):

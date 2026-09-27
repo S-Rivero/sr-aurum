@@ -206,6 +206,16 @@ def test_gap_report_lists_unexplained_first(conn):
     assert "mantenimiento X" in report[i_exp:i_series]
 
 
+def test_series_row_counts_explained_and_unexplained_gaps(conn):
+    """La fila de la serie cuenta todos los huecos: 10 explicadas + 3 sin explicar = 13."""
+    minutes = [m for m in _FULL_DAY if not (100 <= m < 110 or 500 <= m < 503)]
+    _store(conn, "spot", "BTCUSDT", minutes)
+    known = [_kg(_T0 + 100 * _STEP, _T0 + 110 * _STEP)]
+    report = gap_report(conn, [_entry("BTCUSDT", _D)], known, today=_NEXT)
+    row = next(line for line in report.splitlines() if line.startswith("| spot | BTCUSDT | 2024-03-15 |"))
+    assert row.rstrip().endswith("| 2 | 13 |")
+
+
 def test_series_without_data_is_listed_on_top(conn):
     report = gap_report(conn, [_entry("PAXGUSDC", date(2019, 1, 1))], [], today=_NEXT)
     section = report[report.index("## Series sin datos (1)") : report.index("## Huecos sin explicar")]

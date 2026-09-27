@@ -127,6 +127,29 @@ def test_read_only_does_not_migrate_and_rejects_outdated(tmp_path):
     c.close()
 
 
+def test_outdated_schema_closes_the_connection(tmp_path):
+    """
+    Despues de SchemaOutdated la conexion queda cerrada. Mientras excinfo sigue
+    vivo, el traceback retiene el frame de _open y su conexion: si nadie la
+    cerro, sigue abierta (en Windows, el .db queda bloqueado). Por eso el
+    unlink y el chequeo van con excinfo todavia referenciado.
+    """
+    path = tmp_path / "old.db"
+    connect(path).close()
+    with pytest.raises(SchemaOutdated) as excinfo:
+        open_market_db(path, read_only=True)
+    frames = [e for e in excinfo.traceback if e.frame.code.name == "_open"]
+    assert frames, "el traceback no pasa por _open"
+    conn = frames[-1].locals["conn"]
+    with pytest.raises(sqlite3.ProgrammingError, match="closed"):
+        conn.execute("SELECT 1")
+    for suffix in ("", "-wal", "-shm"):
+        p = path.with_name(path.name + suffix)
+        if p.exists():
+            p.unlink()  # PermissionError en Windows si la conexion siguiera abierta
+    assert excinfo.value is not None  # excinfo vivo hasta aca
+
+
 def test_read_only_opens_current_schema(tmp_path):
     open_market_db(tmp_path / "m.db").close()
     c = open_market_db(tmp_path / "m.db", read_only=True)
@@ -161,6 +184,25 @@ def test_microsecond_timestamp_is_rejected_by_check(market):
 def test_pre_binance_timestamp_is_rejected(market):
     with pytest.raises(sqlite3.IntegrityError, match="CHECK"):
         _insert_candle(market, ts_ms=60_000 * 1000)
+
+
+@pytest.mark.parametrize(
+    "ts,valid",
+    [
+        (1_500_000_000_000, True),
+        (1_500_000_000_000 - 60_000, False),
+        (4_102_444_800_000 - 60_000, True),
+        (4_102_444_800_000, False),
+    ],
+    ids=["min", "min-1m", "max-1m", "max"],
+)
+def test_timestamp_range_edges_in_check(market, ts, valid):
+    """El CHECK solo, por SQL directo: [2017-07-14, 2100-01-01)."""
+    if valid:
+        _insert_candle(market, ts_ms=ts)
+    else:
+        with pytest.raises(sqlite3.IntegrityError, match="CHECK"):
+            _insert_candle(market, ts_ms=ts)
 
 
 def test_off_grid_timestamp_is_rejected_by_check(market):
@@ -220,6 +262,12 @@ def test_primary_key_rejects_duplicate(market):
 # ---------------------------------------------------------------------------
 # CHECKs de funding e ingest_log
 # ---------------------------------------------------------------------------
+
+
+def test_funding_rate_is_not_null(market):
+    """Sin NOT NULL la fila entra y el error aparece recien al leer, como TypeError."""
+    with pytest.raises(sqlite3.IntegrityError, match="NOT NULL"):
+        market.execute("INSERT INTO funding VALUES ('usdm_perp', 'BTCUSDT', ?, NULL, NULL)", (_TS,))
 
 
 def test_spot_funding_is_rejected_by_schema(market):
@@ -283,6 +331,11 @@ def test_negative_close_is_allowed_by_schema(external):
     _insert_daily(
         external, source="fred", symbol="DCOILWTICO", open=None, high=None, low=None, close=-3763000000
     )
+
+
+def test_external_close_is_not_null(external):
+    with pytest.raises(sqlite3.IntegrityError, match="NOT NULL"):
+        _insert_daily(external, source="fred", open=None, high=None, low=None, close=None)
 
 
 def test_close_only_row_is_allowed(external):

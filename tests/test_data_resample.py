@@ -236,6 +236,16 @@ def test_off_grid_base_is_rejected(tf):
         resample(base, tf)
 
 
+def test_duplicate_minute_is_rejected():
+    """Un minuto repetido sumaria su volumen dos veces. La PK del store lo impide; la API publica no."""
+    base = _synthetic(10)
+    dup = pd.concat([base.iloc[:5], base.iloc[4:]])
+    with pytest.raises(ValueError, match="duplicados"):
+        resample(dup, "5m")
+    with pytest.raises(ValueError, match="duplicados"):
+        FrameCache(dup)
+
+
 def test_off_grid_base_is_rejected_by_frame_cache():
     with pytest.raises(ValueError, match="grilla"):
         FrameCache(_synthetic(20, start=_T0 + pd.Timedelta("30s")))

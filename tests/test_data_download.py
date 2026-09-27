@@ -331,6 +331,33 @@ def test_parse_rejects_wrong_column_count_and_ohlc(tmp_path):
         parse_klines(_write_zip(tmp_path, [incoherent]))
 
 
+def _row_with(open_t: int, *, taker: str = "10.36788000") -> str:
+    return (
+        f"{open_t},73072.40000000,73072.41000000,73032.76000000,73039.79000000,42.31188000,{open_t + 59_999},"
+        f"3090917.75517840,2458,{taker},757302.47345850,0"
+    )
+
+
+@pytest.mark.parametrize(
+    "row",
+    [
+        _row_with(_T0 + 1_000),  # fuera de la grilla de 1m (M6)
+        _row_with(_T0 + 30_000),
+        _row_with(4_102_444_800_000),  # 2100-01-01, fuera de rango (M7)
+        _row_with(_T0, taker="42.31188001"),  # taker > volume por 1e-8 (M11)
+    ],
+    ids=["grid+1s", "grid+30s", "max", "taker>volume"],
+)
+def test_invalid_row_is_a_dump_format_error_not_an_integrity_error(tmp_path, row):
+    """
+    Si la validacion en Python se relaja, el CHECK del store lo ataja como
+    sqlite3.IntegrityError, que no es error de serie: sync_universe abortaria
+    el universo entero en vez de anotar la falla de esta serie.
+    """
+    with pytest.raises(DumpFormatError):
+        parse_klines(_write_zip(tmp_path, [row]))
+
+
 def test_parse_rejects_zip_with_several_files(tmp_path):
     p = tmp_path / "x.zip"
     with zipfile.ZipFile(p, "w") as zf:
@@ -542,6 +569,16 @@ def test_sync_ingests_plan_and_logs_each_file(market, tmp_path):
         ("PAXGUSDT-1m-2024-03-02.zip", 3, 1),
     ]
     assert rep.first_ts_ms == 1_704_067_200_000  # 2024-01-01 00:00
+
+
+def test_ingest_log_records_row_count_and_edges(market, tmp_path):
+    """Auditoria: cuantas velas trajo el archivo y cuales son la primera y la ultima."""
+    routes: dict = {}
+    _serve(routes, _d("2024-03-01"), minutes=5)
+    _sync(market, tmp_path / "raw", FakeHttp(routes), since=date(2024, 3, 1), today=date(2024, 3, 2))
+    row = market.execute("SELECT rows, first_ts_ms, last_ts_ms FROM ingest_log").fetchone()
+    t = 1_709_251_200_000  # 2024-03-01 00:00
+    assert tuple(row) == (5, t, t + 4 * 60_000)
 
 
 def test_sync_is_idempotent_via_ingest_log(market, tmp_path):

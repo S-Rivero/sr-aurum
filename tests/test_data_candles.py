@@ -215,6 +215,46 @@ def test_float_field_is_rejected():
         validate_candle(_candle(close=105.0))
 
 
+def test_bool_field_is_rejected():
+    """bool es subclase de int: True se guardaria como 1e-8 (o como 1 trade)."""
+    with pytest.raises(CandleInvalid, match="no es int"):
+        validate_candle(_candle(trades=True))
+
+
+@pytest.mark.parametrize("offset", [1_000, 30_000])
+def test_timestamp_off_the_minute_grid_is_rejected(offset):
+    """
+    Si la validacion en Python se relaja, el CHECK lo ataja como IntegrityError,
+    que no es error de serie y aborta sync_universe entero.
+    """
+    with pytest.raises(CandleInvalid, match="grilla"):
+        validate_candle(_candle(ts_ms=_T0 + offset))
+
+
+# Limites del CHECK de ts_ms: [2017-07-14, 2100-01-01).
+_TS_MIN = 1_500_000_000_000
+_TS_MAX = 4_102_444_800_000
+
+
+@pytest.mark.parametrize(
+    "ts,valid",
+    [(_TS_MIN, True), (_TS_MIN - _MIN, False), (_TS_MAX - _MIN, True), (_TS_MAX, False)],
+    ids=["min", "min-1m", "max-1m", "max"],
+)
+def test_timestamp_range_edges(ts, valid):
+    if valid:
+        validate_candle(_candle(ts_ms=ts))
+    else:
+        with pytest.raises(CandleInvalid, match="fuera de rango"):
+            validate_candle(_candle(ts_ms=ts))
+
+
+def test_taker_volume_edge():
+    validate_candle(_candle(volume=10 * SCALE, taker_buy_volume=10 * SCALE))
+    with pytest.raises(CandleInvalid, match="taker_buy_volume"):
+        validate_candle(_candle(volume=10 * SCALE, taker_buy_volume=10 * SCALE + 1))
+
+
 # ---------------------------------------------------------------------------
 # insert_candles
 # ---------------------------------------------------------------------------
