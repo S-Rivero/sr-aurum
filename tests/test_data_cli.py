@@ -5,7 +5,9 @@ la salida. Cada subcomando abre (y migra) su base en tmp_path.
 
 from __future__ import annotations
 
+import hashlib
 import io
+import sqlite3
 import subprocess
 import sys
 import urllib.parse
@@ -260,3 +262,158 @@ def test_module_entry_point_runs():
     res = subprocess.run([sys.executable, "-m", "sr_aurum.data", "--help"], capture_output=True, text=True)
     assert res.returncode == 0
     assert "sync" in res.stdout and "external" in res.stdout
+
+
+# ---------------------------------------------------------------------------
+# Sobrevivientes del mutation testing (REPORTE_MUTACION_FASE1_v0.4.md)
+# ---------------------------------------------------------------------------
+
+
+def _perps_universe(tmp_path, *lines: str):
+    universe = tmp_path / "universe.yaml"
+    body = [
+        "series:",
+        "  - {venue: usdm_perp, symbol: BTCUSDT, since: 2019-09-10}",
+        "  - {venue: usdm_perp, symbol: ETHUSDT, since: 2019-09-10}",
+        *lines,
+    ]
+    universe.write_text("\n".join(body) + "\n", encoding="utf-8")
+    return universe
+
+
+def _funding_http(bad_symbol: str | None = None):
+    """fundingRate por simbolo y fundingInfo vacio. `bad_symbol` responde con otro simbolo."""
+    apis = {s: FakeFapi([_T0], symbol=s) for s in ("BTCUSDT", "ETHUSDT")}
+    calls: list[str] = []
+
+    def http(url):
+        calls.append(url)
+        if url.endswith("/fapi/v1/fundingInfo"):
+            return _payload([])
+        symbol = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)["symbol"][0]
+        api = apis[symbol]
+        if symbol == bad_symbol:
+            api.symbol = "XRPUSDT"
+        return api(url)
+
+    http.calls = calls
+    return http
+
+
+_FUNDING_CLOCK = lambda: datetime(2019, 9, 12, tzinfo=UTC)  # noqa: E731
+
+
+def test_cli_funding_exit_code_on_symbol_failure(tmp_path):
+    """Un cron de funding con un perpetuo roto no puede terminar bien (CLI-M2)."""
+    out = io.StringIO()
+    args = ["funding", "--universe", str(_perps_universe(tmp_path)), "--db", str(tmp_path / "m.db")]
+    code = main(args, http=_funding_http(bad_symbol="BTCUSDT"), clock=_FUNDING_CLOCK, out=out)
+    text = out.getvalue()
+    assert code == 1
+    assert "FALLAS (1)" in text and "usdm_perp BTCUSDT: FundingResponseError" in text
+    assert "ETHUSDT: 1 eventos nuevos" in text
+
+
+def test_cli_funding_symbols_are_trimmed(tmp_path):
+    """--symbols ' BTCUSDT , ETHUSDT,' sincroniza exactamente esos dos (CLI-M5)."""
+    http = _funding_http()
+    args = ["funding", "--universe", str(_perps_universe(tmp_path)), "--db", str(tmp_path / "m.db")]
+    code = main(
+        [*args, "--symbols", " BTCUSDT , ETHUSDT,"], http=http, clock=_FUNDING_CLOCK, out=io.StringIO()
+    )
+    assert code == 0
+    synced = {
+        urllib.parse.parse_qs(urllib.parse.urlsplit(u).query)["symbol"][0]
+        for u in http.calls
+        if "symbol=" in u
+    }
+    assert synced == {"BTCUSDT", "ETHUSDT"}
+
+
+def test_cli_funding_filters_on_perpetuals_not_spot(tmp_path):
+    """Un perpetuo valido pasa y sincroniza solo ese; un simbolo solo spot es exit 2 (CLI-M7)."""
+    universe = _perps_universe(tmp_path, "  - {venue: spot, symbol: PAXGUSDT, since: 2019-09-10}")
+    http = _funding_http()
+    base = ["funding", "--universe", str(universe), "--db", str(tmp_path / "m.db")]
+    assert main([*base, "--symbols", "ETHUSDT"], http=http, clock=_FUNDING_CLOCK, out=io.StringIO()) == 0
+    synced = {
+        urllib.parse.parse_qs(urllib.parse.urlsplit(u).query)["symbol"][0]
+        for u in http.calls
+        if "symbol=" in u
+    }
+    assert synced == {"ETHUSDT"}
+    with pytest.raises(SystemExit) as exc:
+        main([*base, "--symbols", "PAXGUSDT"], http=http, clock=_FUNDING_CLOCK, out=io.StringIO())
+    assert exc.value.code == 2
+
+
+def test_cli_external_records_fetched_at_in_milliseconds(tmp_path):
+    """fetched_at_ms es el reloj inyectado en ms, no en segundos (CLI-M8)."""
+    manifest = _external_manifest(tmp_path)
+    db = tmp_path / "external.db"
+    args = ["external", "--manifest", str(manifest), "--db", str(db), "--raw", str(_external_raw(tmp_path))]
+    main(args, http=_fred_http, clock=_CLOCK, out=io.StringIO())
+    conn = open_external_db(db, read_only=True)
+    stored = {r[0] for r in conn.execute("SELECT fetched_at_ms FROM external_meta")}
+    conn.close()
+    assert stored == {int(_CLOCK().timestamp() * 1000)} == {1_709_287_200_000}
+
+
+def test_cli_gaps_never_creates_or_modifies_a_database(files, tmp_path):
+    """
+    gaps abre en solo lectura: un --db mal escrito falla en vez de crear y
+    migrar una base vacia, y una base existente no cambia (CLI-M9).
+    """
+    missing = tmp_path / "typo.db"
+    args = ["gaps", "--universe", str(files["universe"]), "--known", str(files["known"])]
+    with pytest.raises(sqlite3.OperationalError):
+        main([*args, "--db", str(missing)], clock=_CLOCK, out=io.StringIO())
+    assert not missing.exists()
+    main(_sync_args(files), http=FakeHttp(_two_months()), clock=_CLOCK, out=io.StringIO())
+    before = hashlib.sha256(files["db"].read_bytes()).hexdigest()
+    main([*args, "--db", str(files["db"])], clock=_CLOCK, out=io.StringIO())
+    assert hashlib.sha256(files["db"].read_bytes()).hexdigest() == before
+
+
+def test_default_databases():
+    """Cada subcomando apunta a su base: velas y funding en market.db, externas en external.db (CLI-M10)."""
+    parser = build_parser()
+    assert parser.parse_args(["sync"]).db == "data/market.db"
+    assert parser.parse_args(["funding"]).db == "data/market.db"
+    assert parser.parse_args(["gaps"]).db == "data/market.db"
+    assert parser.parse_args(["external"]).db == "data/external.db"
+
+
+def _run_module(args: list[str], cwd) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        [sys.executable, "-m", "sr_aurum.data", *args], cwd=cwd, capture_output=True, text=True
+    )
+
+
+def test_module_exit_codes_reach_the_shell(tmp_path):
+    """
+    `python -m sr_aurum.data`, como lo llama el cron, devuelve el codigo de
+    main al shell (CLI-M12). Sin red: external con un CSV local mal formado
+    (falla de serie, 1) y las demas series pendientes de descarga manual.
+    """
+    raw = tmp_path / "raw"
+    (raw / "stooq").mkdir(parents=True)
+    (raw / "stooq" / "xauusd_d.csv").write_text("Fecha,Cierre\n2024-03-15,1\n", encoding="utf-8")
+    lines = ["series:", "  - {source: stooq, symbol: XAUUSD, name: oro, kind: price, role: gold_validation}"]
+    lines += [
+        f"  - {{source: stooq, symbol: X{i:02d}, name: x, kind: price, role: crossval}}" for i in range(15)
+    ]
+    manifest = tmp_path / "external.yaml"
+    manifest.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    base = ["external", "--manifest", str(manifest), "--db", str(tmp_path / "e.db"), "--raw", str(raw)]
+
+    failed = _run_module(base, tmp_path)
+    assert failed.returncode == 1, failed.stderr
+    assert "stooq XAUUSD: DumpFormatError" in failed.stdout
+
+    (raw / "stooq" / "xauusd_d.csv").write_text(
+        "Date,Open,High,Low,Close\n2024-03-15,1,1,1,1\n", encoding="utf-8"
+    )
+    ok = _run_module(base, tmp_path)
+    assert ok.returncode == 0, ok.stderr
+    assert _run_module(["external", "--no-existe"], tmp_path).returncode == 2

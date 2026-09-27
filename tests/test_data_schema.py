@@ -358,6 +358,46 @@ def test_external_unknown_source_is_rejected_by_check(external, source):
         _insert_daily(external, source=source)
 
 
+_META_COLS = "source, symbol, name, kind, role, fetched_at_ms"
+
+
+def test_external_meta_rows_discarded_is_required(external):
+    """
+    Sin NOT NULL (o con DEFAULT 0), un escritor que omita la columna deja un
+    conteo inventado o desconocido (CLI-S2, CLI-S3).
+    """
+    with pytest.raises(sqlite3.IntegrityError, match="NOT NULL"):
+        external.execute(
+            f"INSERT INTO external_meta ({_META_COLS}) VALUES ('fred', 'A', 'a', 'price', 'crossval', 0)"
+        )
+    with pytest.raises(sqlite3.IntegrityError, match="NOT NULL"):
+        external.execute(
+            f"INSERT INTO external_meta ({_META_COLS}, rows_discarded)"
+            " VALUES ('fred', 'B', 'b', 'price', 'crossval', 0, NULL)"
+        )
+
+
+def test_external_meta_rows_discarded_is_non_negative_and_daily_since_is_optional(external):
+    external.execute(
+        f"INSERT INTO external_meta ({_META_COLS}, daily_since, rows_discarded)"
+        " VALUES ('stooq', 'XAUUSD', 'oro', 'price', 'gold_validation', 0, '1969-06-02', 717)"
+    )
+    external.execute(
+        f"INSERT INTO external_meta ({_META_COLS}, rows_discarded)"
+        " VALUES ('fred', 'C', 'c', 'price', 'crossval', 0, 0)"
+    )
+    rows = {
+        r[0]: (r[1], r[2])
+        for r in external.execute("SELECT symbol, daily_since, rows_discarded FROM external_meta")
+    }
+    assert rows == {"XAUUSD": ("1969-06-02", 717), "C": (None, 0)}
+    with pytest.raises(sqlite3.IntegrityError, match="CHECK"):
+        external.execute(
+            f"INSERT INTO external_meta ({_META_COLS}, rows_discarded)"
+            " VALUES ('fred', 'D', 'd', 'price', 'crossval', 0, -1)"
+        )
+
+
 @pytest.mark.parametrize("col,val", [("kind", "ratio"), ("role", "trading")])
 def test_external_meta_domains(external, col, val):
     row = {"source": "fred", "symbol": "DGS10", "name": "10y", "kind": "yield", "role": "crossval"}

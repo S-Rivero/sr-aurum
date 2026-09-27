@@ -252,3 +252,32 @@ def test_external_max_gap_days_is_positive_and_defaults_to_10():
     )
     with pytest.raises(ValidationError, match="positivo"):
         ExternalSeries(source="fred", symbol="X1", name="x", kind="price", role="crossval", max_gap_days=0)
+
+
+def test_external_rejects_unknown_keys_in_a_series_and_at_the_root(tmp_path):
+    """Una clave mal escrita (max_gap_dias) no se ignora dejando el default (CLI-X1, CLI-X2)."""
+    p = _external_file(
+        tmp_path, 15, "  - {source: fred, symbol: Z1, name: z, kind: price, role: control, max_gap_dias: 30}"
+    )
+    with pytest.raises(ValidationError, match="max_gap_dias"):
+        load_external(p)
+    p = _external_file(tmp_path, 15)
+    p.write_text(p.read_text(encoding="utf-8") + "extra: 1\n", encoding="utf-8")
+    with pytest.raises(ValidationError, match="extra"):
+        load_external(p)
+
+
+@pytest.mark.parametrize("field,value", [("kind", "ratio"), ("role", "trading")])
+def test_external_kind_and_role_are_validated_on_load(field, value):
+    """Fallan en la carga, no en el CHECK de SQLite en medio del sync (CLI-X3, CLI-X4)."""
+    kw = dict(source="fred", symbol="X1", name="x", kind="price", role="crossval")
+    kw[field] = value
+    with pytest.raises(ValidationError, match=field):
+        ExternalSeries(**kw)
+
+
+def test_external_minimum_counts_only_crossval(tmp_path):
+    """14 crossval mas otras series no llegan al minimo de 15 crossval (CLI-X10)."""
+    others = [f"  - {{source: fred, symbol: C{i}, name: c, kind: price, role: control}}" for i in range(3)]
+    with pytest.raises(ValueError, match="14 series crossval"):
+        load_external(_external_file(tmp_path, 14, *others))

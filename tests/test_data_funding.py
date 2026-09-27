@@ -20,6 +20,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from sr_aurum.data.candles import SCALE
+from sr_aurum.data.download import FetchError
 from sr_aurum.data.funding import (
     FUNDING_VENUE,
     PAGE_LIMIT,
@@ -418,3 +419,61 @@ def test_universe_sync_unexpected_error_propagates(conn):
 
     with pytest.raises(TypeError, match="bug simulado"):
         sync_funding_universe(conn, [_perp("BTCUSDT")], http=broken, now_ms=_T0)
+
+
+def test_universe_sync_error_in_funding_info_propagates(conn):
+    """
+    fundingRate responde bien y fundingInfo lanza un error inesperado: se
+    propaga con su traceback, no queda anotado como falla (CLI-F2).
+    """
+    api = MultiFapi({"BTCUSDT": [_T0]})
+
+    def http(url):
+        if url.endswith("/fapi/v1/fundingInfo"):
+            raise TypeError("bug en fundingInfo")
+        return api(url)
+
+    with pytest.raises(TypeError, match="bug en fundingInfo"):
+        sync_funding_universe(conn, [_perp("BTCUSDT")], http=http, now_ms=_T0)
+
+
+@pytest.mark.parametrize("error_type", ["FetchError", "FundingConflict", "FundingResponseError"])
+def test_universe_sync_isolates_each_symbol_error_class(conn, error_type):
+    """Cada clase de error de simbolo se aisla y el siguiente perpetuo se sincroniza (CLI-F3, CLI-F4)."""
+    api = MultiFapi({"BTCUSDT": [_T0], "ETHUSDT": [_T0]})
+    http = api
+    if error_type == "FetchError":
+
+        def http(url):
+            if "symbol=BTCUSDT" in url:
+                raise FetchError("503 despues de los reintentos")
+            return api(url)
+
+    elif error_type == "FundingConflict":
+        # Guardado con otra tasa; la API ignora startTime y lo devuelve de nuevo.
+        insert_funding(conn, FUNDING_VENUE, "BTCUSDT", [FundingEvent(_T0, 99, None)])
+
+        def http(url):
+            if "symbol=BTCUSDT" in url:
+                return _payload([_item(_T0)])
+            return api(url)
+
+    else:
+        api.apis["BTCUSDT"].symbol = "XRPUSDT"
+    result = sync_funding_universe(conn, [_perp("BTCUSDT"), _perp("ETHUSDT")], http=http, now_ms=_T0 + 8 * _H)
+    assert [r.symbol for r in result.reports] == ["ETHUSDT"]
+    (f,) = result.failures
+    assert (f.symbol, f.error_type) == ("BTCUSDT", error_type)
+
+
+def test_universe_sync_does_not_store_info_of_failed_symbols(conn):
+    """fundingInfo se guarda solo de los simbolos sincronizados (CLI-F10)."""
+    info = [
+        {"symbol": "BTCUSDT", "fundingIntervalHours": 8},
+        {"symbol": "ETHUSDT", "fundingIntervalHours": 4},
+    ]
+    api = MultiFapi({"BTCUSDT": [_T0], "ETHUSDT": [_T0]}, info)
+    api.apis["BTCUSDT"].symbol = "XRPUSDT"  # BTCUSDT falla
+    result = sync_funding_universe(conn, [_perp("BTCUSDT"), _perp("ETHUSDT")], http=api, now_ms=_T0)
+    assert result.infos_stored == 1
+    assert {r[0] for r in conn.execute("SELECT symbol FROM funding_info")} == {"ETHUSDT"}
