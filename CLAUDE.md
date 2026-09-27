@@ -256,7 +256,7 @@ especificacion y se escribe primero.
 
 ## 9. Los gates
 
-Cuatro subagentes en `.claude/agents/`. **No se invocan solos: hay que pedirlos
+Cinco subagentes en `.claude/agents/`. **No se invocan solos: hay que pedirlos
 por nombre**, y como arrancan con contexto limpio hay que decirles que mirar.
 La forma util es "corré el ledger-auditor sobre el diff de esta rama contra
 main", no "revisá".
@@ -267,8 +267,9 @@ main", no "revisá".
 | `ledger-auditor` | Antes de mergear cualquier cosa que toque dinero. |
 | `security-reviewer` | Antes de mergear diffs de red, config o secretos. |
 | `strategy-validator` | Antes de aceptar cualquier resultado de backtest. |
+| `mutation-tester` | Despues de un paso de construccion o antes de un merge. Rompe el codigo a proposito en una copia aislada y reporta que errores no ve ningun test. |
 
-Los cuatro tienen una clausula de rediseño: si concluyen que el diseño mismo
+Los cinco tienen una clausula de rediseño: si concluyen que el diseño mismo
 esta mal, lo reportan primero con encabezado **REDISEÑO** en vez de aprobar una
 implementacion prolija de algo equivocado. Si eso pasa, se vuelve al diseño; no
 se parchea.
