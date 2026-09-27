@@ -253,6 +253,21 @@ def test_reinsert_is_idempotent_and_conflict_raises(conn):
         insert_funding(conn, FUNDING_VENUE, "BTCUSDT", [FundingEvent(_T0, 10_000, 5)])
 
 
+def test_read_funding_is_half_open(conn):
+    """
+    Dos lecturas contiguas no pueden cobrar dos veces el funding del borde:
+    cada evento cae en exactamente una de las dos ventanas.
+    """
+    times = [_T0, _T0 + 8 * _H, _T0 + 16 * _H]
+    insert_funding(conn, FUNDING_VENUE, "BTCUSDT", [FundingEvent(t, 10_000, None) for t in times])
+    first = read_funding(conn, FUNDING_VENUE, "BTCUSDT", _T0, _T0 + 8 * _H)
+    second = read_funding(conn, FUNDING_VENUE, "BTCUSDT", _T0 + 8 * _H, _T0 + 24 * _H)
+    assert [int(t.value // 1_000_000) for t in first.index] == [_T0]
+    seen = [int(t.value // 1_000_000) for t in first.index.append(second.index)]
+    assert sorted(seen) == times
+    assert int(first["rate"].sum() + second["rate"].sum()) == 30_000
+
+
 def test_read_funding_keeps_integers_and_real_timestamps(conn):
     insert_funding(
         conn,

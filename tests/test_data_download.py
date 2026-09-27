@@ -364,6 +364,38 @@ def test_parse_agg_trades_spot_and_futures(tmp_path):
     assert parse_agg_trades(fut)["is_buyer_maker"].tolist() == [False]
 
 
+_WIDE = "12345678901.12345678"  # 19 digitos significativos: float64 no los representa
+_WIDE_SCALED = 1_234_567_890_112_345_678
+
+
+def test_parse_klines_never_goes_through_float(tmp_path):
+    """
+    Invariante 2: cada campo de precio y volumen se parsea desde el texto.
+    Un `float(...)` en cualquiera de ellos pierde digitos en silencio.
+    """
+    open_t = _T0
+    row = f"{open_t},{_WIDE},{_WIDE},{_WIDE},{_WIDE},{_WIDE},{open_t + 59_999},{_WIDE},7,{_WIDE},{_WIDE},0"
+    (c,) = parse_klines(_write_zip(tmp_path, [row]))
+    for field in (
+        "open",
+        "high",
+        "low",
+        "close",
+        "volume",
+        "quote_volume",
+        "taker_buy_volume",
+        "taker_buy_quote_volume",
+    ):
+        assert getattr(c, field) == _WIDE_SCALED, field
+
+
+def test_parse_agg_trades_never_goes_through_float(tmp_path):
+    p = _write_zip(tmp_path, [f"1,{_WIDE},{_WIDE},1,1,{_T0},false"], name="X-aggTrades-2024-03.zip")
+    df = parse_agg_trades(p)
+    assert df["price"].tolist() == [_WIDE_SCALED]
+    assert df["qty"].tolist() == [_WIDE_SCALED]
+
+
 def test_parse_agg_trades_rejects_bad_boolean(tmp_path):
     p = _write_zip(tmp_path, [f"1,100.5,2,1,1,{_T0},maybe"], name="X-aggTrades-2024-03.zip")
     with pytest.raises(DumpFormatError, match="booleano"):

@@ -8,7 +8,9 @@ import shutil
 import subprocess
 from pathlib import Path
 
+import pandas as pd
 import pytest
+from pandas.tseries.frequencies import to_offset
 
 from sr_aurum.data.timeframes import BASE_TF, TIMEFRAME_ORDER, TIMEFRAMES, timeframe_ms
 
@@ -75,3 +77,25 @@ def test_timeframe_ms_unknown_lists_valid():
 def test_timeframe_ms_month_has_no_fixed_duration():
     with pytest.raises(ValueError, match="duracion fija"):
         timeframe_ms("1M")
+
+
+_UNIT_MS = {"m": 60_000, "h": 3_600_000, "d": 86_400_000, "w": 604_800_000}
+
+
+@pytest.mark.parametrize("tf", [t for t in TIMEFRAME_ORDER if TIMEFRAMES[t].ms is not None])
+def test_ms_matches_the_duration_in_the_name(tf):
+    """Un typo en ms (15m con 5 min) adelanta la alineacion MTF: look-ahead."""
+    n, unit = int(tf[:-1]), tf[-1]
+    assert TIMEFRAMES[tf].ms == n * _UNIT_MS[unit]
+
+
+@pytest.mark.parametrize("tf", [t for t in TIMEFRAME_ORDER if TIMEFRAMES[t].resample_ok])
+def test_pandas_freq_matches_ms(tf):
+    """
+    ms y pandas_freq no pueden desincronizarse: el resampleo agrupa con la
+    frecuencia y decide el bucket abierto con ms. Tambien atrapa alias que
+    pandas 3 ya no acepta ("12H"). W-MON y MS no son duraciones fijas: por eso
+    solo los que se resamplean.
+    """
+    spec = TIMEFRAMES[tf]
+    assert pd.Timedelta(to_offset(spec.pandas_freq)) == pd.Timedelta(milliseconds=spec.ms)

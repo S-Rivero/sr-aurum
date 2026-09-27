@@ -224,6 +224,23 @@ def test_unknown_timeframe_and_bad_base_are_rejected():
         resample(_synthetic(10).assign(rsi=1.0), "1h")
 
 
+@pytest.mark.parametrize("tf", ["1m", "5m", "1h"])
+def test_off_grid_base_is_rejected(tf):
+    """
+    Una base corrida 30 s mete en la vela de 5m de las 00:05 (cierra 00:10) la
+    vela de 1m de las 00:09:30, que cierra 00:10:30: look-ahead. resample y
+    FrameCache son API publica y no pasan por el CHECK del store.
+    """
+    base = _synthetic(20, start=_T0 + pd.Timedelta("30s"))
+    with pytest.raises(ValueError, match="grilla"):
+        resample(base, tf)
+
+
+def test_off_grid_base_is_rejected_by_frame_cache():
+    with pytest.raises(ValueError, match="grilla"):
+        FrameCache(_synthetic(20, start=_T0 + pd.Timedelta("30s")))
+
+
 # ---------------------------------------------------------------------------
 # FrameCache
 # ---------------------------------------------------------------------------
@@ -290,6 +307,21 @@ def test_allow_returns_gaps(conn):
     cache = load_frames(conn, "spot", "BTCUSDT", ["1h"], _S, _S + 120 * _MIN, on_gap="allow")
     assert [g.missing for g in cache.gaps] == [2]
     assert cache.get("1h")["n_base"].tolist() == [58, 60]
+
+
+def test_range_wider_than_store_is_a_gap_at_head_and_tail(conn):
+    """
+    El store tiene los minutos 10 a 19 y se piden 0 a 29: faltan la cabeza y
+    la cola. Sin el rango, find_gaps no los ve y se devuelve un frame mas
+    corto sin error, aunque on_gap="raise" sea el default.
+    """
+    _store(conn, _synthetic(20).iloc[10:20])
+    expected = [(_S, _S + 10 * _MIN, 10), (_S + 20 * _MIN, _S + 30 * _MIN, 10)]
+    with pytest.raises(GapError) as exc:
+        load_frames(conn, "spot", "BTCUSDT", ["5m"], _S, _S + 30 * _MIN)
+    assert [(g.start_ms, g.end_ms, g.missing) for g in exc.value.gaps] == expected
+    cache = load_frames(conn, "spot", "BTCUSDT", ["5m"], _S, _S + 30 * _MIN, on_gap="allow")
+    assert [(g.start_ms, g.end_ms, g.missing) for g in cache.gaps] == expected
 
 
 def test_load_frames_reads_float_and_validates_timeframes(conn):
