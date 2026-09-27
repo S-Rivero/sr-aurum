@@ -20,15 +20,19 @@ from __future__ import annotations
 import json
 import sqlite3
 import urllib.parse
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import astuple, dataclass
-from typing import Any, Final
+from datetime import date
+from typing import TYPE_CHECKING, Any, Final
 
 import numpy as np
 import pandas as pd
 
 from sr_aurum.data.candles import CandleInvalid, InsertReport, to_scaled
-from sr_aurum.data.download import Fetcher
+from sr_aurum.data.download import Fetcher, FetchError, SyncFailure
+
+if TYPE_CHECKING:
+    from sr_aurum.data.manifest import UniverseEntry
 
 FAPI_BASE: Final = "https://fapi.binance.com"
 PAGE_LIMIT: Final = 1000
@@ -344,3 +348,72 @@ def sync_funding(
         return InsertReport(inserted=0, skipped_identical=0)
     events = fetch_funding_history(symbol, start, now_ms, http=http)
     return insert_funding(conn, FUNDING_VENUE, symbol, events)
+
+
+# ---------------------------------------------------------------------------
+# Sincronizacion de los perpetuos del universo
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class FundingSyncReport:
+    symbol: str
+    inserted: int
+    skipped_identical: int
+
+
+@dataclass(frozen=True, slots=True)
+class FundingSyncResult:
+    reports: list[FundingSyncReport]
+    infos_stored: int  # filas de funding_info guardadas (solo simbolos del universo con ajustes)
+    failures: list[SyncFailure]
+
+
+# Errores de datos o de red de UN simbolo; cualquier otro corta la corrida
+# (mismo criterio que sync_universe).
+_SYMBOL_ERRORS: Final = (FundingResponseError, FundingConflict, FetchError)
+
+
+def _day_ms(d: date) -> int:
+    return (d - date(1970, 1, 1)).days * 86_400_000
+
+
+def sync_funding_universe(
+    conn: sqlite3.Connection,
+    universe: Sequence[UniverseEntry],
+    *,
+    http: Fetcher,
+    now_ms: int,
+    symbols: Collection[str] | None = None,
+) -> FundingSyncResult:
+    """
+    Funding de los perpetuos del universo, desde el `since` de cada entrada.
+    `symbols` filtra; un simbolo que no es un perpetuo del universo es error.
+    Despues guarda `fundingInfo` de los simbolos sincronizados que la API
+    lista (los ausentes no tienen ajustes y no se inventa su fila).
+    """
+    perps = [e for e in universe if e.venue == FUNDING_VENUE]
+    if symbols is not None:
+        unknown = sorted(set(symbols) - {e.symbol for e in perps})
+        if unknown:
+            raise ValueError(f"simbolos que no son perpetuos del universo: {unknown}")
+        perps = [e for e in perps if e.symbol in symbols]
+    reports: list[FundingSyncReport] = []
+    failures: list[SyncFailure] = []
+    for e in perps:
+        try:
+            rep = sync_funding(conn, e.symbol, since_ms=_day_ms(e.since), http=http, now_ms=now_ms)
+        except _SYMBOL_ERRORS as exc:
+            failures.append(SyncFailure(FUNDING_VENUE, e.symbol, type(exc).__name__, str(exc)))
+            continue
+        reports.append(FundingSyncReport(e.symbol, rep.inserted, rep.skipped_identical))
+    stored = 0
+    if reports:
+        wanted = {r.symbol for r in reports}
+        try:
+            infos = [i for i in fetch_funding_info(http=http) if i.symbol in wanted]
+        except _SYMBOL_ERRORS as exc:
+            failures.append(SyncFailure(FUNDING_VENUE, "fundingInfo", type(exc).__name__, str(exc)))
+        else:
+            stored = insert_funding_info(conn, FUNDING_VENUE, infos, now_ms)
+    return FundingSyncResult(reports=reports, infos_stored=stored, failures=failures)

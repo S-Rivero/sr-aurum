@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import urllib.parse
+from datetime import date
 
 import numpy as np
 import pytest
@@ -35,7 +36,9 @@ from sr_aurum.data.funding import (
     parse_funding_page,
     read_funding,
     sync_funding,
+    sync_funding_universe,
 )
+from sr_aurum.data.manifest import UniverseEntry
 from sr_aurum.data.schema import open_market_db
 
 _H = 3_600_000
@@ -339,3 +342,79 @@ def test_funding_info_bad_interval_is_rejected(hours):
     bad = [{"symbol": "X1234", "fundingIntervalHours": hours}]
     with pytest.raises(FundingResponseError, match="fundingIntervalHours|intervalo"):
         fetch_funding_info(http=lambda url: _payload(bad))
+
+
+# ---------------------------------------------------------------------------
+# sync_funding_universe
+# ---------------------------------------------------------------------------
+
+_SINCE = date(2019, 9, 10)
+
+
+def _perp(symbol: str) -> UniverseEntry:
+    return UniverseEntry(venue="usdm_perp", symbol=symbol, since=_SINCE)
+
+
+class MultiFapi:
+    """fundingRate por simbolo y fundingInfo, como la API."""
+
+    def __init__(self, times: dict[str, list[int]], info: list[dict] | None = None) -> None:
+        self.apis = {s: FakeFapi(t, symbol=s) for s, t in times.items()}
+        self.info = info if info is not None else []
+        self.calls: list[str] = []
+
+    def __call__(self, url: str) -> bytes:
+        self.calls.append(url)
+        if url.endswith("/fapi/v1/fundingInfo"):
+            return _payload(self.info)
+        symbol = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)["symbol"][0]
+        return self.apis[symbol](url)
+
+
+def test_universe_sync_uses_since_and_stores_info_only_for_universe_symbols(conn):
+    times = [_T0 + i * 8 * _H for i in range(3)]
+    info = [
+        {"symbol": "BTCUSDT", "fundingIntervalHours": 8},
+        {"symbol": "BLZUSDT", "fundingIntervalHours": 4},  # no es del universo
+    ]
+    api = MultiFapi({"BTCUSDT": times, "ETHUSDT": times}, info)
+    universe = [
+        _perp("BTCUSDT"),
+        _perp("ETHUSDT"),
+        UniverseEntry(venue="spot", symbol="BTCUSDT", since=_SINCE),
+    ]
+    result = sync_funding_universe(conn, universe, http=api, now_ms=times[-1])
+    assert [(r.symbol, r.inserted) for r in result.reports] == [("BTCUSDT", 3), ("ETHUSDT", 3)]
+    assert result.failures == []
+    assert result.infos_stored == 1
+    assert {r[0] for r in conn.execute("SELECT symbol FROM funding_info")} == {"BTCUSDT"}
+    first_call = urllib.parse.parse_qs(urllib.parse.urlsplit(api.calls[0]).query)
+    assert int(first_call["startTime"][0]) == 1_568_073_600_000  # 2019-09-10 00:00 UTC
+
+
+def test_universe_sync_isolates_symbol_failures(conn):
+    times = [_T0]
+    api = MultiFapi({"BTCUSDT": times, "ETHUSDT": times})
+    api.apis["BTCUSDT"].symbol = "XRPUSDT"  # responde con otro simbolo
+    result = sync_funding_universe(conn, [_perp("BTCUSDT"), _perp("ETHUSDT")], http=api, now_ms=_T0)
+    assert [r.symbol for r in result.reports] == ["ETHUSDT"]
+    (f,) = result.failures
+    assert (f.venue, f.symbol, f.error_type) == (FUNDING_VENUE, "BTCUSDT", "FundingResponseError")
+
+
+def test_universe_sync_symbols_filter_and_unknown_symbol(conn):
+    api = MultiFapi({"BTCUSDT": [_T0], "ETHUSDT": [_T0]})
+    result = sync_funding_universe(
+        conn, [_perp("BTCUSDT"), _perp("ETHUSDT")], http=api, now_ms=_T0, symbols=["ETHUSDT"]
+    )
+    assert [r.symbol for r in result.reports] == ["ETHUSDT"]
+    with pytest.raises(ValueError, match="DOGEUSDT"):
+        sync_funding_universe(conn, [_perp("BTCUSDT")], http=api, now_ms=_T0, symbols=["DOGEUSDT"])
+
+
+def test_universe_sync_unexpected_error_propagates(conn):
+    def broken(url):
+        raise TypeError("bug simulado")
+
+    with pytest.raises(TypeError, match="bug simulado"):
+        sync_funding_universe(conn, [_perp("BTCUSDT")], http=broken, now_ms=_T0)

@@ -685,6 +685,19 @@ def read_funding(conn, venue: str, symbol: str, start_ms: int, end_ms: int) -> p
 def intervals(conn, venue: str, symbol: str) -> pd.DataFrame   # por evento: horas desde el anterior
 def interval_changes(conn, venue: str, symbol: str) -> pd.DataFrame  # tramos (desde, hasta, horas)
 def sync_funding(conn, symbol: str, *, since_ms: int, http: Fetcher, now_ms: int) -> InsertReport
+
+@dataclass(frozen=True, slots=True)
+class FundingSyncReport:
+    symbol: str; inserted: int; skipped_identical: int
+
+@dataclass(frozen=True, slots=True)
+class FundingSyncResult:
+    reports: list[FundingSyncReport]
+    infos_stored: int                  # filas de funding_info (solo simbolos del universo con ajustes)
+    failures: list[SyncFailure]
+
+def sync_funding_universe(conn, universe: list[UniverseEntry], *, http: Fetcher, now_ms: int,
+                          symbols: Collection[str] | None = None) -> FundingSyncResult
 ```
 
 - `fetch_funding_history` pagina con `limit=1000` avanzando `startTime` al
@@ -855,18 +868,35 @@ dos metodos produjo cada numero.
 ### `data/cli.py` y `data/__main__.py`
 
 ```python
-def main(argv: Sequence[str] | None = None) -> int
+def main(argv: Sequence[str] | None = None, *, http: Fetcher = urlopen_fetcher,
+         clock: Callable[[], datetime] = <ahora UTC>, out: TextIO | None = None) -> int
 ```
 
-Subcomandos y que llaman:
+`http`, `clock` y `out` se inyectan para que ningun test toque la red ni el
+reloj. Cada subcomando registra su funcion con `set_defaults(handler=...)`:
+no hay dispatch por el nombre del subcomando. Los argumentos tienen valores
+por defecto relativos a la raiz del repo, asi que `python -m sr_aurum.data
+sync` alcanza.
+
+Subcomandos y que llaman (entre corchetes, los valores por defecto):
 
 | Subcomando | Llama a | Escribe |
 |---|---|---|
-| `sync --universe config/data/universe.yaml --db data/market.db --raw data/raw` | `sync_universe` | tabla `candles`, `ingest_log`; resumen a stdout |
-| `funding --db ... --symbols BTCUSDT,...` | `sync_funding`, `fetch_funding_info` | `funding`, `funding_info` |
-| `gaps --db ... --universe ... --known config/data/known_gaps.yaml [--out docs/research/HUECOS.md]` | `gap_report` | markdown |
-| `external --db data/external.db --manifest config/data/external.yaml --raw data/raw` | `sync_external` | `external_daily`, `external_meta` |
-| `paxg-report --market-db ... --external-db ... --out docs/research/RESULTADO_PAXG.md` | `paxg_report` | markdown |
+| `sync [--universe config/data/universe.yaml] [--known config/data/known_gaps.yaml] [--db data/market.db] [--raw data/raw] [--out ...]` | `sync_universe`, y al final `gap_report` | tabla `candles`, `ingest_log`; una linea por serie, fallas, reporte de huecos y tamaño de la base |
+| `funding [--universe ...] [--db data/market.db] [--symbols BTCUSDT,...]` | `sync_funding_universe` (simbolos y `since` de las entradas `usdm_perp` del universo; `--symbols` filtra), `interval_changes` | `funding`, `funding_info`; tramos de intervalo por simbolo |
+| `gaps [--universe ...] [--known ...] [--db data/market.db] [--out docs/research/HUECOS.md]` | `gap_report`, con la base en solo lectura y sin red | markdown |
+| `external [--manifest config/data/external.yaml] [--db data/external.db] [--raw data/external/raw]` | `sync_external` | `external_daily`, `external_meta`; reportes, pendientes manuales y fallas |
+| `paxg-report --market-db ... --external-db ... --out docs/research/RESULTADO_PAXG.md` | `paxg_report` | markdown. **Se agrega en el paso 16**, con `paxg.py` |
+
+`external` usa `--raw data/external/raw`, no el `data/raw` de las velas: ahi
+esta el CSV bajado a mano de Stooq (D2).
+
+Codigos de salida: 0 si todo se sincronizo; 1 si alguna serie fallo (las
+fallas por serie de `UniverseSyncResult`, `FundingSyncResult` y
+`ExternalSyncResult`); 2 por argumentos invalidos (`argparse`, o `--symbols`
+fuera de los perpetuos del universo). Un archivo manual pendiente de
+`external` no es falla: se lista y el codigo es 0. Un error inesperado se
+propaga con su traceback.
 
 ### Codigo existente que se toca
 
@@ -1030,6 +1060,14 @@ la serie no pueda ignorarlo.
 aplicadas con `persistence.migrate` (una transaccion por migracion, ya
 testeado). No hay migracion 0 a 1 "desde Aurum": la base de Aurum no se
 importa (`CLAUDE.md` seccion 7, ultimo punto).
+
+**Las migraciones 1 son editables solo hasta el primer sync real.** En el
+paso 9 se edito la migracion 1 de `external.db` (dos columnas en
+`external_meta`) porque todavia no existia ninguna base real. **A partir del
+primer `sync`, `funding` o `external` real (paso 17), cualquier cambio de
+esquema va en una migracion nueva** (`(2, DDL_..._V2)`), nunca editando una
+que ya corrio: una base creada con la version vieja no la volveria a aplicar
+y quedaria con otro esquema bajo el mismo `user_version`.
 
 ### 4.4 Estimacion de tamaño
 
@@ -1195,7 +1233,14 @@ Caminos de error:
 
 ### 5.3 Sincronizar funding (F1.7)
 
-1. `cli.main(["funding", ...])`, `funding.sync_funding(conn, "BTCUSDT", since_ms=..., http=...)`.
+1. `cli.main(["funding", ...])` carga el universo y llama a
+   `funding.sync_funding_universe` (agregada en el paso 10): por cada entrada
+   `usdm_perp` (filtrada por `--symbols` si se pasa; un simbolo fuera de los
+   perpetuos del universo es error de argumentos), `sync_funding(conn,
+   symbol, since_ms=<since de la entrada>, http=..., now_ms=...)`. Aisla por
+   simbolo exactamente `FundingResponseError`, `FundingConflict` y
+   `FetchError`, como `sync_universe`; cualquier otra excepcion corta la
+   corrida. La orquestacion vive en el modulo, no en el CLI (D9).
 2. `series_bounds`-equivalente sobre `funding`: ultimo `funding_time_ms`
    almacenado; `start = ultimo + 1` o `since_ms`.
 3. `funding.fetch_funding_history` pagina con `startTime = ultimo fundingTime + 1`:
@@ -1351,6 +1396,9 @@ que sirve bytes desde `tests/fixtures/binance/` o falla a proposito.
 | **cli** | | |
 | `test_cli_sync_smoke` (tmp db, fetcher falso con 2 meses; termina con `gaps` impreso y codigo 0) | Cableado de punta a punta | Subcomando que abre la base pero no migra |
 | `test_cli_exit_code_on_checksum_failure` | Fallar ruidoso hacia el shell | Un cron que "termina bien" con datos incompletos |
+| `test_cli_external_ingests_and_lists_pending`, `test_cli_external_exit_code_on_series_failure`, `test_default_raw_dirs` | `external` lee de `data/external/raw`, lista lo pendiente con codigo 0 y devuelve 1 si una serie falla | El CSV de Stooq buscado en `data/raw` y reportado como pendiente para siempre |
+| `test_cli_funding_prints_intervals`, `test_cli_funding_rejects_symbols_outside_the_universe` | Cableado de `funding` y validacion de `--symbols` (codigo 2) | Un simbolo mal escrito que no sincroniza nada y termina en 0 |
+| `test_cli_gaps_does_not_touch_the_network`, `test_module_entry_point_runs`, `test_subcommand_is_required` | `gaps` solo lee; `python -m sr_aurum.data` esta cableado | `__main__` roto que solo se ve al correrlo a mano |
 | **referencia externa (F1.10)** | | |
 | `test_every_registered_kind_has_a_reference_fixture` | Un kind nuevo sin referencia no pasa | El mismo agujero que `test_every_registered_kind_has_a_fixture` tapa para paridad |
 | `test_reference_meta_pins_talib_version_and_call` | Reproducibilidad del fixture | Fixture regenerado con otra version y otra llamada sin que se note |
