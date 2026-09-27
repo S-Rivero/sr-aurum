@@ -24,21 +24,33 @@ import http.client
 import io
 import os
 import re
+import sqlite3
 import tempfile
 import time
 import urllib.error
 import urllib.request
 import zipfile
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
-from typing import Final, Literal
+from typing import TYPE_CHECKING, Final, Literal
 
 import pandas as pd
 
-from sr_aurum.data.candles import Candle, CandleInvalid, to_scaled, validate_candle
+from sr_aurum.data.candles import (
+    Candle,
+    CandleConflict,
+    CandleInvalid,
+    insert_candles,
+    series_bounds,
+    to_scaled,
+    validate_candle,
+)
 from sr_aurum.data.timeframes import TIMEFRAMES
+
+if TYPE_CHECKING:
+    from sr_aurum.data.manifest import UniverseEntry
 
 Fetcher = Callable[[str], bytes | None]  # None en 404; excepcion en otro error
 
@@ -381,3 +393,208 @@ def parse_agg_trades(zip_path: Path) -> pd.DataFrame:
         cols["is_buyer_maker"].append(flag)
     df = pd.DataFrame(cols)
     return df.astype({c: "int64" for c in cols if c != "is_buyer_maker"} | {"is_buyer_maker": "bool"})
+
+
+# ---------------------------------------------------------------------------
+# Sincronizacion de una serie
+# ---------------------------------------------------------------------------
+
+
+def utc_today(clock: Callable[[], datetime]) -> date:
+    """
+    El dia UTC segun `clock`. `today` es siempre UTC: a las 23:30 de Buenos
+    Aires ya es el dia siguiente en UTC, y el diario de "hoy" local ya cerro.
+    """
+    now = clock()
+    if now.tzinfo is None or now.utcoffset() is None:
+        raise ValueError("el reloj tiene que devolver un datetime con zona")
+    return now.astimezone(UTC).date()
+
+
+@dataclass(frozen=True, slots=True)
+class SyncReport:
+    venue: str
+    symbol: str
+    fetched: int  # archivos procesados en esta corrida
+    skipped_cached: int  # archivos ya presentes en ingest_log: ni disco ni red
+    missing_404: list[str]  # archivos que deberian existir y no existen: se ven como hueco
+    inserted: int
+    skipped_identical: int
+    first_ts_ms: int | None  # limites de la serie almacenada al terminar
+    last_ts_ms: int | None
+
+
+def _dataset_key(ref: DumpRef) -> str:
+    return f"{ref.dataset}-{ref.interval}" if ref.dataset == "klines" else ref.dataset
+
+
+def _is_ingested(conn: sqlite3.Connection, ref: DumpRef) -> bool:
+    row = conn.execute(
+        "SELECT 1 FROM ingest_log WHERE venue = ? AND symbol = ? AND dataset = ? AND filename = ?",
+        (ref.venue, ref.symbol, _dataset_key(ref), ref.filename),
+    ).fetchone()
+    return row is not None
+
+
+def _log_ingest(conn: sqlite3.Connection, ref: DumpRef, fetched: FetchedDump, candles: list[Candle]) -> None:
+    """
+    Una fila en ingest_log significa "archivo completo". Va en su propia
+    transaccion, despues de todos los lotes: si el proceso cae antes, la
+    corrida siguiente re-ingiere el archivo (todo skipped_identical) y la
+    escribe.
+    """
+    with conn:
+        conn.execute(
+            "INSERT INTO ingest_log (venue, symbol, dataset, filename, sha256, checksum_verified, rows,"
+            " first_ts_ms, last_ts_ms, ingested_at_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                ref.venue,
+                ref.symbol,
+                _dataset_key(ref),
+                ref.filename,
+                fetched.sha256,
+                int(fetched.checksum_verified),
+                len(candles),
+                candles[0].ts_ms if candles else None,
+                candles[-1].ts_ms if candles else None,
+                int(time.time() * 1000),
+            ),
+        )
+
+
+def _month_days(ref: DumpRef) -> list[DumpRef]:
+    first = date.fromisoformat(ref.period + "-01")
+    days = (_next_month(first) - first).days
+    return [
+        DumpRef(ref.venue, ref.symbol, ref.dataset, ref.interval, (first + timedelta(d)).isoformat(), "daily")
+        for d in range(days)
+    ]
+
+
+def sync_symbol(
+    conn: sqlite3.Connection,
+    *,
+    venue: str,
+    symbol: str,
+    since: date,
+    until: date | None,
+    raw_dir: Path,
+    http: Fetcher,
+    today: date,
+) -> SyncReport:
+    """
+    Trae e ingiere los dumps de 1m de una serie para `[since, min(until, today))`.
+
+    - Archivo presente en `ingest_log`: se saltea sin mirar disco ni red (los
+      dumps son inmutables; borrar `data/raw` no obliga a re-descargar).
+    - 404 antes del primer archivo existente: normal (serie no listada aun).
+    - 404 mensual despues: se reintenta con los diarios de ese mes; los que
+      tambien den 404 quedan en `missing_404` (el mes entero, si ninguno existe).
+    - 404 diario despues del primer archivo existente: `missing_404`.
+    """
+    end = today if until is None else min(until, today)
+    fetched = skipped_cached = inserted = skipped = 0
+    missing: list[str] = []
+    listed = False
+
+    def ingest(ref: DumpRef) -> bool:
+        """True si el archivo existe (ingerido ahora o antes)."""
+        nonlocal fetched, skipped_cached, inserted, skipped, listed
+        if _is_ingested(conn, ref):
+            skipped_cached += 1
+            listed = True
+            return True
+        got = fetch_dump(ref, raw_dir, http=http)
+        if got is None:
+            return False
+        listed = True
+        candles = parse_klines(got.path)
+        try:
+            rep = insert_candles(conn, venue, symbol, candles)
+        except CandleConflict as exc:
+            raise CandleConflict(f"{ref.filename}: {exc}") from exc
+        _log_ingest(conn, ref, got, candles)
+        fetched += 1
+        inserted += rep.inserted
+        skipped += rep.skipped_identical
+        return True
+
+    for ref in plan_dumps(venue, symbol, since, end):
+        if ingest(ref) or not listed:
+            continue
+        if ref.kind == "daily":
+            missing.append(ref.filename)
+            continue
+        daily_missing = [d.filename for d in _month_days(ref) if not ingest(d)]
+        if len(daily_missing) == len(_month_days(ref)):
+            missing.append(ref.filename)
+        else:
+            missing.extend(daily_missing)
+
+    bounds = series_bounds(conn, venue, symbol)
+    return SyncReport(
+        venue=venue,
+        symbol=symbol,
+        fetched=fetched,
+        skipped_cached=skipped_cached,
+        missing_404=missing,
+        inserted=inserted,
+        skipped_identical=skipped,
+        first_ts_ms=bounds[0] if bounds else None,
+        last_ts_ms=bounds[1] if bounds else None,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Sincronizacion del universo
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class SyncFailure:
+    venue: str
+    symbol: str
+    error_type: str
+    message: str
+
+
+@dataclass(frozen=True, slots=True)
+class UniverseSyncResult:
+    reports: list[SyncReport]
+    failures: list[SyncFailure]
+
+
+# Errores de datos o de red de UNA serie: hay que mirarlos a mano, pero no
+# invalidan las demas. Cualquier otra excepcion (un bug, disco lleno, base
+# bloqueada) se propaga y corta la corrida: seguir la esconderia.
+_SERIES_ERRORS: Final = (ChecksumMismatch, DumpFormatError, CandleConflict, FetchError)
+
+
+def sync_universe(
+    conn: sqlite3.Connection,
+    universe: Sequence[UniverseEntry],
+    *,
+    raw_dir: Path,
+    http: Fetcher,
+    today: date,
+) -> UniverseSyncResult:
+    """`sync_symbol` por cada serie. Una serie que falla no emite reporte y queda en `failures`."""
+    reports: list[SyncReport] = []
+    failures: list[SyncFailure] = []
+    for e in universe:
+        try:
+            reports.append(
+                sync_symbol(
+                    conn,
+                    venue=e.venue,
+                    symbol=e.symbol,
+                    since=e.since,
+                    until=e.until,
+                    raw_dir=raw_dir,
+                    http=http,
+                    today=today,
+                )
+            )
+        except _SERIES_ERRORS as exc:
+            failures.append(SyncFailure(e.venue, e.symbol, type(exc).__name__, str(exc)))
+    return UniverseSyncResult(reports=reports, failures=failures)

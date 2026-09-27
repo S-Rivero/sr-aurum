@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from sr_aurum.data.manifest import KnownGapEntry, UniverseEntry, load_known_gaps
+from sr_aurum.data.manifest import KnownGapEntry, UniverseEntry, load_known_gaps, load_universe
 
 _CONFIG = Path(__file__).resolve().parent.parent / "config" / "data"
 
@@ -132,6 +132,41 @@ def test_universe_entry_rejects_extra_keys():
         UniverseEntry(venue="spot", symbol="BTCUSDT", since=date(2024, 1, 1), desde=date(2024, 1, 1))
 
 
+def _universe_file(tmp_path, *lines: str) -> Path:
+    p = tmp_path / "universe.yaml"
+    p.write_text("\n".join(["series:", *lines]) + "\n", encoding="utf-8")
+    return p
+
+
+def test_universe_rejects_duplicates_and_inverted_ranges(tmp_path):
+    p = _universe_file(
+        tmp_path,
+        "  - {venue: spot, symbol: BTCUSDT, since: 2020-01-01}",
+        "  - {venue: spot, symbol: BTCUSDT, since: 2021-01-01}",
+    )
+    with pytest.raises(ValueError, match="duplicada"):
+        load_universe(p)
+    p = _universe_file(tmp_path, "  - {venue: spot, symbol: BTCUSDT, since: 2021-01-01, until: 2020-01-01}")
+    with pytest.raises(ValidationError, match="since"):
+        load_universe(p)
+
+
+def test_same_symbol_in_two_venues_is_not_a_duplicate(tmp_path):
+    p = _universe_file(
+        tmp_path,
+        "  - {venue: spot, symbol: BTCUSDT, since: 2020-01-01}",
+        "  - {venue: usdm_perp, symbol: BTCUSDT, since: 2020-01-01}",
+    )
+    assert len(load_universe(p)) == 2
+
+
+@pytest.mark.parametrize("symbol", ["btcusdt", "BTC", "BTC-USDT", "A" * 21])
+def test_universe_symbol_domain_matches_the_schema(symbol):
+    """El mismo dominio que el CHECK de candles: falla en la config, no en SQL."""
+    with pytest.raises(ValidationError, match="simbolo"):
+        UniverseEntry(venue="spot", symbol=symbol, since=date(2024, 1, 1))
+
+
 # ---------------------------------------------------------------------------
 # YAML versionados
 # ---------------------------------------------------------------------------
@@ -140,3 +175,5 @@ def test_universe_entry_rejects_extra_keys():
 def test_shipped_yamls_load():
     """Un commit que deja un YAML de config/data roto no pasa."""
     load_known_gaps(_CONFIG / "known_gaps.yaml")
+    universe = load_universe(_CONFIG / "universe.yaml")
+    assert ("spot", "PAXGUSDT") in {(e.venue, e.symbol) for e in universe}

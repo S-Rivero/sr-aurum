@@ -36,6 +36,14 @@ class UniverseEntry(_Strict):
     until: date | None = None  # exclusivo
     note: str = ""
 
+    @field_validator("symbol")
+    @classmethod
+    def _symbol(cls, v: str) -> str:
+        # Mismo dominio que el CHECK de candles: que falle en la config, no en SQL.
+        if v != v.upper() or not 5 <= len(v) <= 20 or not v.isalnum():
+            raise ValueError(f"simbolo invalido: {v!r} (mayusculas, alfanumerico, 5 a 20)")
+        return v
+
     @model_validator(mode="after")
     def _range(self) -> UniverseEntry:
         if self.until is not None and self.since >= self.until:
@@ -86,6 +94,22 @@ class KnownGapEntry(_Strict):
             end_ms=(self.end - _EPOCH) // _MS,
             reason=self.reason,
         )
+
+
+class _UniverseFile(_Strict):
+    series: list[UniverseEntry]
+
+
+def load_universe(path: str | Path) -> list[UniverseEntry]:
+    """Carga `universe.yaml`. Una serie (venue, symbol) aparece una sola vez."""
+    entries = _UniverseFile.model_validate(_read_yaml(path)).series
+    seen: set[tuple[str, str]] = set()
+    for e in entries:
+        key = (e.venue, e.symbol)
+        if key in seen:
+            raise ValueError(f"{path}: serie duplicada {key}")
+        seen.add(key)
+    return entries
 
 
 class _KnownGapsFile(_Strict):

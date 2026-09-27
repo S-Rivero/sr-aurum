@@ -430,11 +430,37 @@ class SyncReport:
     inserted: int; skipped_identical: int
     first_ts_ms: int | None; last_ts_ms: int | None
 
+@dataclass(frozen=True, slots=True)
+class SyncFailure:
+    venue: str; symbol: str; error_type: str; message: str
+
+@dataclass(frozen=True, slots=True)
+class UniverseSyncResult:
+    reports: list[SyncReport]
+    failures: list[SyncFailure]
+
+def utc_today(clock: Callable[[], datetime]) -> date     # el dia UTC; rechaza un reloj sin zona
 def sync_symbol(conn, *, venue: str, symbol: str, since: date, until: date | None,
                 raw_dir: Path, http: Fetcher, today: date) -> SyncReport
 def sync_universe(conn, universe: list[UniverseEntry], *, raw_dir: Path,
-                  http: Fetcher, today: date) -> list[SyncReport]
+                  http: Fetcher, today: date) -> UniverseSyncResult
 ```
+
+- **`today` es siempre UTC.** El CLI lo calcula con
+  `utc_today(lambda: datetime.now(timezone.utc))`; `sync_symbol` y
+  `plan_dumps` lo reciben por parametro, nunca leen un reloj. A las 23:30 de
+  Buenos Aires ya es el dia siguiente en UTC y el diario de "hoy local" ya
+  cerro.
+- `SyncReport.fetched` cuenta archivos procesados en la corrida;
+  `skipped_cached`, archivos ya presentes en `ingest_log`; `first_ts_ms` y
+  `last_ts_ms` son los limites de la serie almacenada al terminar.
+- `sync_universe`: una serie que falla con un error **de datos o de red de
+  esa serie** (`ChecksumMismatch`, `DumpFormatError`, `CandleConflict`,
+  `FetchError`, exactamente esos) no emite `SyncReport` y queda en
+  `failures`; el resto del universo sigue. Nunca `except Exception`:
+  cualquier otra excepcion (un bug, disco lleno, base bloqueada) se propaga
+  y corta la corrida, porque seguir la esconderia. El CLI devuelve 1 si
+  `failures` no esta vacia.
 
 - `urlopen_fetcher`: reintenta hasta 4 veces (2, 4, 8, 16 s) solo ante error
   de red o 5xx; otro 4xx falla de inmediato con `FetchError`; 404 devuelve
@@ -478,17 +504,24 @@ def sync_universe(conn, universe: list[UniverseEntry], *, raw_dir: Path,
 - `parse_agg_trades` devuelve precio y cantidad como enteros escalados
   (unidades 1e-8), igual que el store; quien necesite `float` divide en su
   borde. Acepta 7 columnas (futuros) u 8 (spot, con `is_best_match`).
-- `sync_symbol`: para cada ref del plan: si `ingest_log` ya tiene el archivo
-  con ese hash, salta; si no, fetch, parse, `insert_candles`, y despues de
+- `sync_symbol` planifica `[since, min(until, today))`. Para cada ref del
+  plan: si el archivo esta en `ingest_log` (por `venue, symbol, dataset,
+  filename`), **se saltea sin mirar el disco ni la red**: los dumps son
+  inmutables, y asi borrar `data/raw` no obliga a re-descargar lo ya
+  ingerido. Si no, fetch, parse, `insert_candles`, y despues de
   todos los lotes registra en `ingest_log` **en su propia transaccion**. Una
   fila en `ingest_log` significa "archivo completo". La atomicidad
   archivo/log sale de la idempotencia de `insert_candles`: si el proceso cae
   entre los lotes y el log, el archivo no figura como ingerido, la proxima
   corrida lo re-ingiere con todo `skipped_identical` y escribe el log. Un
-  archivo sin filas tambien se registra (`rows = 0`). Un 404 mensual
-  posterior al primer archivo existente se reintenta con los 28 a 31 diarios
-  de ese mes; si tampoco existen, el mes queda en `missing_404` y aparece
-  como hueco en el reporte.
+  archivo sin filas tambien se registra (`rows = 0`). Un 404 anterior al
+  primer archivo existente (en esta corrida o ya en `ingest_log`) es normal:
+  la serie no estaba listada, y no dispara pedidos diarios. Un 404 mensual
+  posterior se reintenta con los 28 a 31 diarios de ese mes; si ninguno
+  existe, el mes queda en `missing_404`; si faltan algunos, quedan esos
+  diarios. Un 404 diario posterior al listado queda en `missing_404`. Todo
+  aparece como hueco en el reporte. Un `CandleConflict` se relanza con el
+  nombre del archivo, que `insert_candles` no conoce.
 
 ### `data/gaps.py`
 
@@ -977,18 +1010,21 @@ cubre diez años; por eso el S&P sale de Stooq).
 
 ### 5.1 Sincronizar una serie de velas (F1.1, F1.2, F1.3, F1.4)
 
-1. `cli.main(["sync", ...])` carga `manifest.load_universe` y abre
-   `schema.open_market_db` (aplica la migracion 1 si la base es nueva).
+1. `cli.main(["sync", ...])` carga `manifest.load_universe`, abre
+   `schema.open_market_db` (aplica la migracion 1 si la base es nueva) y
+   calcula `today = utc_today(lambda: datetime.now(timezone.utc))`: el dia
+   UTC, nunca el local.
 2. `download.sync_universe` itera entradas; por cada una,
    `download.sync_symbol`.
-3. `download.plan_dumps(venue, symbol, since, until or today, interval="1m")`
-   devuelve la lista de `DumpRef`: mensuales hasta el ultimo mes completo,
-   diarios del mes en curso hasta ayer.
+3. `download.plan_dumps(venue, symbol, since, min(until, today), interval="1m")`
+   devuelve la lista de `DumpRef`: mensuales para los meses completos,
+   diarios para los meses parciales, nunca el dia de hoy.
 4. Por cada `ref`: consulta `ingest_log` por `(venue, symbol, 'klines-1m',
-   filename)`. Si existe con `sha256` igual al del zip en `raw_dir`, salta
-   (`skipped_cached`).
-5. `download.fetch_dump(ref, raw_dir, http=urlopen_fetcher)`: baja el
-   `.CHECKSUM`, baja el `.zip`, `hashlib.sha256` sobre el zip, compara.
+   filename)`. Si existe, salta (`skipped_cached`) sin mirar el disco ni la
+   red.
+5. `download.fetch_dump(ref, raw_dir, http=urlopen_fetcher)` devuelve
+   `FetchedDump` verificado contra el `.CHECKSUM` (reglas en la seccion 3),
+   o `None` si el zip da 404.
 6. `download.parse_klines(zip_path)`: abre el CSV dentro del zip, detecta
    cabecera, detecta unidad de timestamp, construye `Candle` con
    `candles.to_scaled` por columna, `candles.validate_candle` por fila.
@@ -999,17 +1035,25 @@ cubre diez años; por eso el S&P sale de Stooq).
    ingest_log`: la fila significa "archivo completo". Si el proceso cae
    entre 7 y 8, la proxima corrida re-ingiere el archivo (todo
    `skipped_identical`, `inserted = 0`) y escribe el log.
-9. `sync_symbol` devuelve `SyncReport`; `cli` imprime una linea por serie.
+9. `sync_symbol` devuelve `SyncReport`; `sync_universe` devuelve
+   `UniverseSyncResult` (reportes y fallas por serie); `cli` imprime una
+   linea por serie y las fallas aparte.
 10. Al final, `cli` corre `gaps.gap_report` sobre el universo y lo imprime
     (o lo escribe con `--out`), asi ningun `sync` termina sin decir que
     falta.
 
 Caminos de error:
 
-- **Checksum distinto** (paso 5): `ChecksumMismatch`, el zip se borra, el
-  simbolo se aborta, el resto del universo sigue; el `SyncReport` no se
-  emite para ese simbolo y `cli` devuelve `1`. Nunca se ingiere un archivo
-  no verificado cuando el `.CHECKSUM` existe.
+- **Checksum distinto** (paso 5): `ChecksumMismatch`, el zip no se escribe,
+  el simbolo se aborta y queda en `UniverseSyncResult.failures` (con
+  `error_type` y `message` separados), el resto del universo sigue; el
+  `SyncReport` no se emite para ese simbolo y `cli` devuelve `1`. Nunca se
+  ingiere un archivo no verificado cuando el `.CHECKSUM` existe. Lo mismo
+  para `DumpFormatError`, `CandleConflict` y `FetchError`; cualquier otra
+  excepcion corta la corrida.
+- **Corte a mitad de simbolo**: los archivos anteriores al que fallo quedan
+  en `candles` y en `ingest_log`; la corrida siguiente solo pide los que
+  faltan.
 - **Timestamp en microsegundos no detectado** (paso 6): si por alguna razon
   la deteccion por magnitud fallara, `validate_candle` rechaza por rango de
   fecha y, si tambien fallara, el `CHECK` de `ts_ms` rechaza el lote entero

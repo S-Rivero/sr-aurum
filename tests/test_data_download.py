@@ -9,7 +9,7 @@ import hashlib
 import io
 import urllib.error
 import zipfile
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -26,8 +26,13 @@ from sr_aurum.data.download import (
     parse_agg_trades,
     parse_klines,
     plan_dumps,
+    sync_symbol,
+    sync_universe,
     urlopen_fetcher,
+    utc_today,
 )
+from sr_aurum.data.manifest import UniverseEntry
+from sr_aurum.data.schema import open_market_db
 
 _T0 = 1_710_374_400_000  # 2024-03-14 00:00 UTC
 _KLINE_HEADER = (
@@ -295,6 +300,23 @@ def test_parse_rejects_other_interval(tmp_path):
         parse_klines(_write_zip(tmp_path, [_kline_row(0, span_ms=3_599_999)]))
 
 
+@pytest.mark.parametrize("us", [False, True], ids=["ms", "us"])
+def test_close_time_span_of_1m_is_exact(tmp_path, us):
+    """
+    ms: close - open == 59_999. µs: == 59_999_999. Un tick de mas o de menos
+    falla: si un archivo viejo real lo viola, que falle y se mire.
+    """
+    row = _kline_row(0, us=us).split(",")
+    span = int(row[6]) - int(row[0])
+    assert span == (59_999_999 if us else 59_999)
+    assert len(parse_klines(_write_zip(tmp_path, [",".join(row)]))) == 1
+    for delta in (-1, 1):
+        bad = row.copy()
+        bad[6] = str(int(row[6]) + delta)
+        with pytest.raises(DumpFormatError, match="vela de 1m"):
+            parse_klines(_write_zip(tmp_path, [",".join(bad)]))
+
+
 def test_parse_error_names_file_row_and_column(tmp_path):
     bad = _kline_row(1).replace("73039.79000000", "73039.790000001", 1)
     with pytest.raises(DumpFormatError, match=r"BTCUSDT-1m-2024-03-14\.zip fila 2: close"):
@@ -424,3 +446,292 @@ def test_fetcher_requires_https_also_after_redirects(scripted):
     with pytest.raises(FetchError, match="no https"):
         urlopen_fetcher(_URL)
     assert scripted["waits"] == []
+
+
+# ---------------------------------------------------------------------------
+# sync_symbol
+# ---------------------------------------------------------------------------
+
+
+def _row_at(ts_ms: int) -> str:
+    """Contenido deterministico por timestamp: dos archivos que cubren el mismo minuto coinciden."""
+    k = (ts_ms // 60_000) % 1000
+    price = f"{100 + k}.00000000"
+    ohlc = ",".join([price] * 4)
+    return f"{ts_ms},{ohlc},1.00000000,{ts_ms + 59_999},{price},1,0.50000000,1.00000000,0"
+
+
+def _serve(routes: dict, ref: DumpRef, minutes: int = 3, *, checksum: bool = True) -> None:
+    """Publica `ref` con sus primeros `minutes` minutos."""
+    start = date.fromisoformat(ref.period if ref.kind == "daily" else ref.period + "-01")
+    t = (start - date(1970, 1, 1)).days * 86_400_000
+    data = _zip(ref.filename, [_row_at(t + i * 60_000) for i in range(minutes)])
+    routes[ref.url] = data
+    routes[ref.checksum_url] = _checksum(data, ref.filename) if checksum else None
+
+
+def _m(period: str) -> DumpRef:
+    return DumpRef("spot", "PAXGUSDT", "klines", "1m", period, "monthly")
+
+
+def _d(period: str) -> DumpRef:
+    return DumpRef("spot", "PAXGUSDT", "klines", "1m", period, "daily")
+
+
+@pytest.fixture
+def market(tmp_path):
+    c = open_market_db(tmp_path / "market.db")
+    yield c
+    c.close()
+
+
+def _sync(conn, raw, http, *, since=date(2024, 1, 1), until=None, today=date(2024, 3, 3)):
+    return sync_symbol(
+        conn, venue="spot", symbol="PAXGUSDT", since=since, until=until, raw_dir=raw, http=http, today=today
+    )
+
+
+def _standard_routes() -> dict:
+    routes: dict = {}
+    for ref in (_m("2024-01"), _m("2024-02"), _d("2024-03-01"), _d("2024-03-02")):
+        _serve(routes, ref)
+    return routes
+
+
+def test_sync_ingests_plan_and_logs_each_file(market, tmp_path):
+    rep = _sync(market, tmp_path / "raw", FakeHttp(_standard_routes()))
+    assert (rep.fetched, rep.skipped_cached, rep.missing_404) == (4, 0, [])
+    assert (rep.inserted, rep.skipped_identical) == (12, 0)
+    logged = market.execute("SELECT filename, rows, checksum_verified FROM ingest_log ORDER BY id").fetchall()
+    assert [tuple(r) for r in logged] == [
+        ("PAXGUSDT-1m-2024-01.zip", 3, 1),
+        ("PAXGUSDT-1m-2024-02.zip", 3, 1),
+        ("PAXGUSDT-1m-2024-03-01.zip", 3, 1),
+        ("PAXGUSDT-1m-2024-03-02.zip", 3, 1),
+    ]
+    assert rep.first_ts_ms == 1_704_067_200_000  # 2024-01-01 00:00
+
+
+def test_sync_is_idempotent_via_ingest_log(market, tmp_path):
+    routes = _standard_routes()
+    _sync(market, tmp_path / "raw", FakeHttp(routes))
+    http = FakeHttp(routes)
+    rep = _sync(market, tmp_path / "raw", http)
+    assert http.calls == []
+    assert (rep.fetched, rep.skipped_cached, rep.inserted) == (0, 4, 0)
+
+
+def test_ingested_file_is_skipped_without_disk_or_network(market, tmp_path):
+    """Los dumps son inmutables: borrar data/raw no obliga a re-descargar lo ingerido."""
+    raw = tmp_path / "raw"
+    _sync(market, raw, FakeHttp(_standard_routes()))
+    for p in list(raw.rglob("*")):
+        if p.is_file():
+            p.unlink()
+    http = FakeHttp({})
+    rep = _sync(market, raw, http)
+    assert http.calls == []
+    assert rep.skipped_cached == 4
+
+
+def test_404_before_listing_is_tolerated_and_after_is_reported(market, tmp_path):
+    routes: dict = {}
+    _serve(routes, _m("2024-02"))  # listado en febrero; enero es 404 normal
+    _serve(routes, _d("2024-04-01"))  # marzo no existe ni en mensual ni en diarios
+    http = FakeHttp(routes)
+    rep = _sync(market, tmp_path / "raw", http, today=date(2024, 4, 2))
+    assert rep.missing_404 == ["PAXGUSDT-1m-2024-03.zip"]
+    assert not any("2024-01-" in url for url in http.calls)  # sin fallback a diarios antes del listado
+    assert sum("2024-03-" in url and url.endswith(".zip.CHECKSUM") for url in http.calls) == 31
+
+
+def test_monthly_404_falls_back_to_daily(market, tmp_path):
+    """Un mes que Data Vision solo tiene en diarios no queda como hueco."""
+    routes: dict = {}
+    _serve(routes, _m("2024-01"))
+    for day in range(1, 30):  # febrero 2024 tiene 29 dias; falta el 15
+        if day != 15:
+            _serve(routes, _d(f"2024-02-{day:02d}"))
+    rep = _sync(market, tmp_path / "raw", FakeHttp(routes), today=date(2024, 3, 1))
+    assert rep.missing_404 == ["PAXGUSDT-1m-2024-02-15.zip"]
+    assert rep.fetched == 1 + 28
+
+
+def test_daily_404_after_listing_is_reported(market, tmp_path):
+    routes = _standard_routes()
+    del routes[_d("2024-03-01").url]
+    del routes[_d("2024-03-01").checksum_url]
+    rep = _sync(market, tmp_path / "raw", FakeHttp(routes))
+    assert rep.missing_404 == ["PAXGUSDT-1m-2024-03-01.zip"]
+
+
+def test_daily_then_monthly_same_month_is_consistent(market, tmp_path):
+    """El mensual que reemplaza a los diarios coincide con ellos: nada de conflictos."""
+    routes: dict = {}
+    for day in (1, 2, 3):
+        _serve(routes, _d(f"2024-03-{day:02d}"), minutes=3)
+    _sync(market, tmp_path / "raw", FakeHttp(routes), since=date(2024, 3, 1), today=date(2024, 3, 4))
+    # un mes despues, el mensual de marzo cubre los primeros minutos del 1 (ya ingeridos)
+    _serve(routes, _m("2024-03"), minutes=5)
+    rep = _sync(market, tmp_path / "raw", FakeHttp(routes), since=date(2024, 3, 1), today=date(2024, 4, 1))
+    assert (rep.fetched, rep.inserted, rep.skipped_identical) == (1, 2, 3)
+
+
+def test_crash_between_batches_and_log_recovers(market, tmp_path, monkeypatch):
+    """
+    Una fila en ingest_log significa "archivo completo". Si el proceso cae
+    despues de los lotes y antes del log, la corrida siguiente re-ingiere el
+    archivo sin escribir nada nuevo y escribe el log.
+    """
+    routes: dict = {}
+    _serve(routes, _d("2024-03-01"), minutes=5)
+    real = dl._log_ingest
+
+    def crash(*args, **kwargs):
+        raise RuntimeError("caida simulada")
+
+    monkeypatch.setattr(dl, "_log_ingest", crash)
+    with pytest.raises(RuntimeError, match="caida simulada"):
+        _sync(market, tmp_path / "raw", FakeHttp(routes), since=date(2024, 3, 1), today=date(2024, 3, 2))
+    assert market.execute("SELECT count(*) FROM ingest_log").fetchone()[0] == 0
+    assert market.execute("SELECT count(*) FROM candles").fetchone()[0] == 5
+
+    monkeypatch.setattr(dl, "_log_ingest", real)
+    rep = _sync(market, tmp_path / "raw", FakeHttp(routes), since=date(2024, 3, 1), today=date(2024, 3, 2))
+    assert (rep.inserted, rep.skipped_identical) == (0, 5)
+    assert market.execute("SELECT count(*) FROM ingest_log").fetchone()[0] == 1
+
+
+def test_unverified_file_is_logged_as_such(market, tmp_path):
+    routes: dict = {}
+    _serve(routes, _d("2024-03-01"), checksum=False)
+    _sync(market, tmp_path / "raw", FakeHttp(routes), since=date(2024, 3, 1), today=date(2024, 3, 2))
+    assert market.execute("SELECT checksum_verified FROM ingest_log").fetchone()[0] == 0
+
+
+def test_until_is_capped_at_today(market, tmp_path):
+    routes = _standard_routes()
+    http = FakeHttp(routes)
+    _sync(market, tmp_path / "raw", http, until=date(2030, 1, 1))
+    assert not any("2024-03-03" in url for url in http.calls)
+    http = FakeHttp(routes)
+    rep = _sync(market, tmp_path / "raw2", http, until=date(2024, 2, 1))
+    assert rep.skipped_cached == 1  # solo enero, ya ingerido
+    assert http.calls == []
+
+
+# ---------------------------------------------------------------------------
+# today en UTC
+# ---------------------------------------------------------------------------
+
+
+def test_today_is_utc_even_late_at_night_in_buenos_aires():
+    """23:30 en UTC-3 ya es el dia siguiente en UTC: el diario de 'hoy local' cerro."""
+
+    def clock():
+        return datetime(2024, 3, 14, 23, 30, tzinfo=timezone(timedelta(hours=-3)))
+
+    today = utc_today(clock)
+    assert today == date(2024, 3, 15)
+    refs = plan_dumps("spot", "BTCUSDT", date(2024, 3, 1), today)
+    assert refs[-1].period == "2024-03-14"
+
+
+def test_utc_today_rejects_naive_clock():
+    with pytest.raises(ValueError, match="zona"):
+        utc_today(lambda: datetime(2024, 3, 14, 23, 30))
+
+
+# ---------------------------------------------------------------------------
+# sync_universe
+# ---------------------------------------------------------------------------
+
+
+def _day_ref(symbol: str, day: str) -> DumpRef:
+    return DumpRef("spot", symbol, "klines", "1m", day, "daily")
+
+
+def _universe(*symbols: str) -> list[UniverseEntry]:
+    return [UniverseEntry(venue="spot", symbol=s, since=date(2024, 3, 1)) for s in symbols]
+
+
+def _sync_universe(conn, raw, http, symbols, today=date(2024, 3, 3)):
+    return sync_universe(conn, _universe(*symbols), raw_dir=raw, http=http, today=today)
+
+
+def _corrupt(routes: dict, ref: DumpRef) -> None:
+    routes[ref.url] = routes[ref.url][:-10]
+
+
+def test_series_failure_does_not_stop_the_universe(market, tmp_path):
+    routes: dict = {}
+    for sym in ("BTCUSDT", "ETHUSDT"):
+        for day in ("2024-03-01", "2024-03-02"):
+            _serve(routes, _day_ref(sym, day))
+    _corrupt(routes, _day_ref("BTCUSDT", "2024-03-01"))
+    result = _sync_universe(market, tmp_path / "raw", FakeHttp(routes), ["BTCUSDT", "ETHUSDT"])
+    assert [r.symbol for r in result.reports] == ["ETHUSDT"]
+    assert len(result.failures) == 1
+    f = result.failures[0]
+    assert (f.venue, f.symbol, f.error_type) == ("spot", "BTCUSDT", "ChecksumMismatch")
+    assert "BTCUSDT-1m-2024-03-01.zip" in f.message
+
+
+def test_conflict_is_a_series_failure_naming_the_file(market, tmp_path):
+    routes: dict = {}
+    ref = _day_ref("BTCUSDT", "2024-03-01")
+    _serve(routes, ref)
+    _sync_universe(market, tmp_path / "raw", FakeHttp(routes), ["BTCUSDT"], today=date(2024, 3, 2))
+    # otro archivo (el mensual) con el mismo minuto y distinto contenido
+    monthly = DumpRef("spot", "BTCUSDT", "klines", "1m", "2024-03", "monthly")
+    data = _zip(monthly.filename, [_row_at(1_709_251_200_000).replace("1.00000000", "2.00000000", 1)])
+    routes[monthly.url], routes[monthly.checksum_url] = data, _checksum(data, monthly.filename)
+    result = _sync_universe(market, tmp_path / "raw", FakeHttp(routes), ["BTCUSDT"], today=date(2024, 4, 1))
+    (f,) = result.failures
+    assert f.error_type == "CandleConflict"
+    assert f.message.startswith("BTCUSDT-1m-2024-03.zip:")
+
+
+def test_unexpected_error_propagates_and_stops_the_run(market, tmp_path, monkeypatch):
+    """Solo los errores de datos o de red de una serie se aislan; un bug corta todo."""
+    routes: dict = {}
+    for sym in ("BTCUSDT", "ETHUSDT", "SOLUSDT"):
+        _serve(routes, _day_ref(sym, "2024-03-01"))
+    real = dl.parse_klines
+
+    def buggy(path):
+        if "ETHUSDT" in path.name:
+            raise TypeError("bug simulado")
+        return real(path)
+
+    monkeypatch.setattr(dl, "parse_klines", buggy)
+    http = FakeHttp(routes)
+    with pytest.raises(TypeError, match="bug simulado"):
+        _sync_universe(
+            market, tmp_path / "raw", http, ["BTCUSDT", "ETHUSDT", "SOLUSDT"], today=date(2024, 3, 2)
+        )
+    assert not any("SOLUSDT" in url for url in http.calls)
+
+
+def test_cut_mid_symbol_keeps_what_was_ingested(market, tmp_path):
+    """
+    Si falla el segundo archivo, el primero queda en candles y en ingest_log,
+    y la corrida siguiente con un fetcher sano solo pide el segundo.
+    """
+    routes: dict = {}
+    first, second = _day_ref("BTCUSDT", "2024-03-01"), _day_ref("BTCUSDT", "2024-03-02")
+    _serve(routes, first)
+    _serve(routes, second)
+    good_second = routes[second.url]
+    _corrupt(routes, second)
+    result = _sync_universe(market, tmp_path / "raw", FakeHttp(routes), ["BTCUSDT"])
+    assert [f.error_type for f in result.failures] == ["ChecksumMismatch"]
+    assert market.execute("SELECT filename FROM ingest_log").fetchall()[0][0] == first.filename
+    assert market.execute("SELECT count(*) FROM candles").fetchone()[0] == 3
+
+    routes[second.url] = good_second
+    http = FakeHttp(routes)
+    result = _sync_universe(market, tmp_path / "raw", http, ["BTCUSDT"])
+    assert result.failures == []
+    assert http.calls == [second.checksum_url, second.url]
+    assert market.execute("SELECT count(*) FROM candles").fetchone()[0] == 6
