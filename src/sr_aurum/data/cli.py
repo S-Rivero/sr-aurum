@@ -23,7 +23,7 @@ from typing import TextIO
 from sr_aurum.data.download import Fetcher, sync_universe, urlopen_fetcher, utc_today
 from sr_aurum.data.external import sync_external
 from sr_aurum.data.funding import FUNDING_VENUE, interval_changes, sync_funding_universe
-from sr_aurum.data.gaps import gap_report
+from sr_aurum.data.gaps import render_gap_report, summarize_gaps
 from sr_aurum.data.manifest import load_external, load_known_gaps, load_universe
 from sr_aurum.data.schema import open_external_db, open_market_db
 from sr_aurum.data.timeframes import fmt_ms
@@ -86,7 +86,7 @@ def _cmd_sync(args, parser, *, http: Fetcher, clock: Clock, out: TextIO) -> int:
                 print(f"    faltante: {name}", file=out)
         _print_failures(result.failures, out)
         # Ningun sync termina sin decir que falta.
-        _write_or_print(gap_report(conn, universe, known, today=today), args.out, out)
+        _write_or_print(render_gap_report(summarize_gaps(conn, universe, known, today=today)), args.out, out)
     finally:
         conn.close()
     db = Path(args.db)
@@ -120,7 +120,8 @@ def _cmd_gaps(args, parser, *, http: Fetcher, clock: Clock, out: TextIO) -> int:
     known = [k.to_known_gap() for k in load_known_gaps(args.known)]
     conn = open_market_db(args.db, read_only=True)
     try:
-        _write_or_print(gap_report(conn, universe, known, today=utc_today(clock)), args.out, out)
+        summary = summarize_gaps(conn, universe, known, today=utc_today(clock))
+        _write_or_print(render_gap_report(summary), args.out, out)
     finally:
         conn.close()
     return 0

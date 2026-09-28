@@ -3,8 +3,10 @@ Huecos: enumerarlos, explicarlos y reportarlos. Nunca rellenarlos (D5).
 
 - `find_gaps` es pura sobre un array ordenado de timestamps.
 - `classify` separa los huecos explicados por `known_gaps.yaml` de los que no.
-- `gap_report` arma el markdown del criterio de aceptacion: lo no explicado
-  primero.
+- `summarize_gaps` calcula los huecos de cada serie del universo, sin
+  formato; `render_gap_report` arma el markdown del criterio de aceptacion,
+  lo no explicado primero. Separados para que el calculo se pueda consultar
+  (y testear) sin parsear texto.
 
 Un timestamp fuera de grilla, duplicado, desordenado o fuera del rango no es
 un hueco: es corrupcion, y lanza ValueError.
@@ -153,55 +155,86 @@ def classify(
     return explained, unexplained
 
 
-def gap_report(
+@dataclass(frozen=True, slots=True)
+class SeriesGaps:
+    """Huecos de una serie del universo sobre el rango revisado."""
+
+    entry: UniverseEntry
+    first_ms: int | None  # primera vela almacenada; None = serie sin datos
+    end_ms: int  # fin del rango revisado (exclusivo)
+    explained: list[tuple[Gap, KnownGap]]
+    unexplained: list[Gap]
+
+    @property
+    def n_gaps(self) -> int:
+        return len(self.explained) + len(self.unexplained)
+
+    @property
+    def n_missing(self) -> int:
+        return sum(g.missing for g, _ in self.explained) + sum(g.missing for g in self.unexplained)
+
+
+def summarize_gaps(
     conn: sqlite3.Connection,
     universe: Sequence[UniverseEntry],
     known: Sequence[KnownGap],
     *,
     today: date,
-) -> str:
+) -> list[SeriesGaps]:
     """
-    Reporte markdown de huecos del universo.
+    Huecos del universo, por serie, sin formato.
 
     Rango revisado por serie: desde la primera vela almacenada (no desde
     `since`: los meses previos al listado no son huecos) hasta `until`, o
     hasta la medianoche UTC de `today`. La cola faltante cuenta como hueco
-    normal. La primera vela se muestra al lado de `since` en la tabla de
-    series: si los primeros meses reales se perdieron, tiene que verse.
-
-    Orden: series sin datos, huecos sin explicar, explicados, tabla de series.
+    normal.
     """
-    no_data: list[UniverseEntry] = []
-    unexplained_rows: list[str] = []
-    explained_rows: list[str] = []
-    series_rows: list[str] = []
-
+    out: list[SeriesGaps] = []
     for e in universe:
         bounds = series_bounds(conn, e.venue, e.symbol)
         end_ms = day_ms(e.until if e.until is not None else today)
         if bounds is None:
-            no_data.append(e)
-            series_rows.append(
-                f"| {e.venue} | {e.symbol} | {e.since} | sin datos | {fmt_ms(end_ms)} | 0 | - |"
-            )
+            out.append(SeriesGaps(e, None, end_ms, [], []))
             continue
         first_ms = bounds[0]
         gaps = gaps_for_series(conn, e.venue, e.symbol, first_ms, end_ms) if first_ms < end_ms else []
         explained, unexplained = classify(gaps, known, venue=e.venue, symbol=e.symbol)
-        for g in unexplained:
-            unexplained_rows.append(
-                f"| {e.venue} | {e.symbol} | {fmt_ms(g.start_ms)} | {fmt_ms(g.end_ms)} | {g.missing} |"
+        out.append(SeriesGaps(e, first_ms, end_ms, explained, unexplained))
+    return out
+
+
+def render_gap_report(summary: Sequence[SeriesGaps]) -> str:
+    """
+    Markdown del resumen. Pura: no consulta la base.
+
+    Orden: series sin datos, huecos sin explicar, explicados, tabla de series.
+    La primera vela se muestra al lado de `since`: si los primeros meses
+    reales se perdieron, tiene que verse.
+    """
+    no_data = [s.entry for s in summary if s.first_ms is None]
+    unexplained_rows = [
+        f"| {s.entry.venue} | {s.entry.symbol} | {fmt_ms(g.start_ms)} | {fmt_ms(g.end_ms)} | {g.missing} |"
+        for s in summary
+        for g in s.unexplained
+    ]
+    explained_rows = [
+        f"| {s.entry.venue} | {s.entry.symbol} | {fmt_ms(g.start_ms)} | {fmt_ms(g.end_ms)} | {g.missing} "
+        f"| {k.reason} |"
+        for s in summary
+        for g, k in s.explained
+    ]
+    series_rows = []
+    for s in summary:
+        e = s.entry
+        if s.first_ms is None:
+            series_rows.append(
+                f"| {e.venue} | {e.symbol} | {e.since} | sin datos | {fmt_ms(s.end_ms)} | 0 | - |"
             )
-        for g, k in explained:
-            explained_rows.append(
-                f"| {e.venue} | {e.symbol} | {fmt_ms(g.start_ms)} | {fmt_ms(g.end_ms)} | {g.missing} "
-                f"| {k.reason} |"
+        else:
+            series_rows.append(
+                f"| {e.venue} | {e.symbol} | {e.since} | {fmt_ms(s.first_ms)} | {fmt_ms(s.end_ms)} "
+                f"| {s.n_gaps} | {s.n_missing} |"
             )
-        n_missing = sum(g.missing for g in gaps)
-        series_rows.append(
-            f"| {e.venue} | {e.symbol} | {e.since} | {fmt_ms(first_ms)} | {fmt_ms(end_ms)} "
-            f"| {len(gaps)} | {n_missing} |"
-        )
 
     lines = ["# Reporte de huecos", ""]
     lines += [f"## Series sin datos ({len(no_data)})", ""]

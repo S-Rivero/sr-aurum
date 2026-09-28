@@ -597,7 +597,17 @@ class KnownGap:
 
 def classify(gaps: list[Gap], known: list[KnownGap], *, venue: str, symbol: str
              ) -> tuple[list[tuple[Gap, KnownGap]], list[Gap]]
-def gap_report(conn, universe: list[UniverseEntry], known: list[KnownGap], *, today: date) -> str   # markdown
+@dataclass(frozen=True, slots=True)
+class SeriesGaps:
+    entry: UniverseEntry
+    first_ms: int | None               # primera vela almacenada; None = sin datos
+    end_ms: int                        # fin del rango revisado (exclusivo)
+    explained: list[tuple[Gap, KnownGap]]
+    unexplained: list[Gap]
+    n_gaps: int; n_missing: int        # propiedades
+
+def summarize_gaps(conn, universe: list[UniverseEntry], known: list[KnownGap], *, today: date) -> list[SeriesGaps]
+def render_gap_report(summary: list[SeriesGaps]) -> str   # markdown, pura
 ```
 
 - `find_gaps` es pura sobre un array ordenado de timestamps. Un timestamp
@@ -611,17 +621,22 @@ def gap_report(conn, universe: list[UniverseEntry], known: list[KnownGap], *, to
   `KnownGap` que aplique a su venue y simbolo. Solapamiento parcial no
   explica. `Gap` no sabe de que serie es (es una funcion pura sobre
   timestamps): la serie la dice quien clasifica, con `venue` y `symbol`.
-- `gap_report`, rango revisado por serie: desde la **primera vela
+- **Calculo y formato separados** (hallazgo 6 del design-reviewer):
+  `summarize_gaps` consulta y clasifica; `render_gap_report` solo formatea.
+  Los tests del calculo verifican estructura, no texto, y un gate posterior
+  puede preguntar si hay huecos sin explicar sin parsear markdown. Que codigo
+  de salida corresponde a huecos sin explicar no se decidio.
+- `summarize_gaps`, rango revisado por serie: desde la **primera vela
   almacenada** (no desde `since`: los meses previos al listado, como en
   PAXG, no son hueco) hasta `until`, o hasta la medianoche UTC de `today` si
   no hay `until`. `today` es un parametro, no un reloj interno, igual que en
   `sync_symbol`. La cola faltante (por ejemplo, el diario de ayer todavia no
   publicado) es un hueco normal, sin tolerancia especial.
-- `gap_report` muestra por serie, como linea informativa, la primera vela
+- `render_gap_report` muestra por serie, como linea informativa, la primera vela
   almacenada al lado del `since` declarado. No cuenta como hueco ni necesita
   `known_gap`, pero tiene que verse: si los primeros meses reales se
   perdieron, "desde la primera vela" los esconde.
-- `gap_report`, orden de secciones: series sin datos (ninguna vela
+- `render_gap_report`, orden de secciones: series sin datos (ninguna vela
   almacenada; por ejemplo `PAXGUSDC` si el par no existe), huecos sin
   explicar, huecos explicados con su motivo, tabla de series.
 
@@ -930,9 +945,9 @@ Subcomandos y que llaman (entre corchetes, los valores por defecto):
 
 | Subcomando | Llama a | Escribe |
 |---|---|---|
-| `sync [--universe config/data/universe.yaml] [--known config/data/known_gaps.yaml] [--db data/market.db] [--raw data/raw] [--out ...]` | `sync_universe`, y al final `gap_report` | tabla `candles`, `ingest_log`; una linea por serie, fallas, reporte de huecos y tamaño de la base |
+| `sync [--universe config/data/universe.yaml] [--known config/data/known_gaps.yaml] [--db data/market.db] [--raw data/raw] [--out ...]` | `sync_universe`, y al final `summarize_gaps` + `render_gap_report` | tabla `candles`, `ingest_log`; una linea por serie, fallas, reporte de huecos y tamaño de la base |
 | `funding [--universe ...] [--db data/market.db] [--symbols BTCUSDT,...]` | `sync_funding_universe` (simbolos y `since` de las entradas `usdm_perp` del universo; `--symbols` filtra), `interval_changes` | `funding`, `funding_info`; tramos de intervalo por simbolo |
-| `gaps [--universe ...] [--known ...] [--db data/market.db] [--out docs/research/HUECOS.md]` | `gap_report`, con la base en solo lectura y sin red | markdown |
+| `gaps [--universe ...] [--known ...] [--db data/market.db] [--out docs/research/HUECOS.md]` | `summarize_gaps` + `render_gap_report`, con la base en solo lectura y sin red | markdown |
 | `external [--manifest config/data/external.yaml] [--db data/external.db] [--raw data/external/raw]` | `sync_external` | `external_daily`, `external_meta`; reportes, pendientes manuales y fallas |
 | `paxg-report --market-db ... --external-db ... --out docs/research/RESULTADO_PAXG.md` | `paxg_report` | markdown. **Se agrega en el paso 16**, con `paxg.py` |
 
@@ -1237,7 +1252,7 @@ cubre diez años; por eso el S&P sale de Stooq).
 9. `sync_symbol` devuelve `SyncReport`; `sync_universe` devuelve
    `UniverseSyncResult` (reportes y fallas por serie); `cli` imprime una
    linea por serie y las fallas aparte.
-10. Al final, `cli` corre `gaps.gap_report` sobre el universo y lo imprime
+10. Al final, `cli` corre `gaps.summarize_gaps` y `gaps.render_gap_report` sobre el universo y lo imprime
     (o lo escribe con `--out`), asi ningun `sync` termina sin decir que
     falta.
 
@@ -1413,7 +1428,7 @@ que sirve bytes desde `tests/fixtures/binance/` o falla a proposito.
 | `test_find_gaps_duplicate_or_off_grid_raises` | Corrupcion no es hueco | Un timestamp duplicado se cuenta como "sin hueco" |
 | `test_no_fill_function_exists` (inspecciona el paquete: ninguna funcion publica con `fill`, `interpolate` o `ffill` en el nombre; y `resample` no produce filas para buckets vacios) | F1.6, ultima frase | Alguien agrega un relleno "provisorio" |
 | `test_classify_requires_containment` | Solapamiento parcial no explica | Un hueco de tres dias "explicado" por un mantenimiento de dos horas |
-| `test_gap_report_lists_unexplained_first` | El reporte sirve para el criterio de aceptacion | Reporte que esconde lo importante al final |
+| `test_render_orders_sections_and_shows_since_next_to_first_candle` (y los tests de `summarize_gaps` por estructura) | El reporte sirve para el criterio de aceptacion | Reporte que esconde lo importante al final |
 | **resample** | | |
 | `test_resample_matches_binance_1h_4h_1d` (fixture: 1m real de BTCUSDT spot del 2024-03-14 01:00 al 2024-03-16 01:00, 2880 velas sin huecos, y los dumps 1h, 4h y 1d del mismo tramo, recortados por `tests/fixtures/binance/make_resample_fixture.py` con checksum verificado; igualdad **exacta** en enteros de todas las columnas; afirma las etiquetas: 4h pierde el bucket 00:00 del 14 y `1d` compara solo el 15) | **F1.5** y descarte del bucket inicial parcial | `closed`/`label` invertidos, sumas de volumen en float, bucket parcial entregado |
 | `test_partial_head_bucket_is_dropped` / `test_edges_are_decided_by_timestamp_not_n_base` | Los dos bordes se deciden por timestamp | Bucket inicial sin su apertura real; cola con muchas velas tomada como cerrada |

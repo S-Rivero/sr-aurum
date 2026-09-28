@@ -16,7 +16,16 @@ from hypothesis import strategies as st
 
 import sr_aurum.data
 from sr_aurum.data.candles import SCALE, Candle, insert_candles
-from sr_aurum.data.gaps import Gap, GapError, KnownGap, classify, find_gaps, gap_report, gaps_for_series
+from sr_aurum.data.gaps import (
+    Gap,
+    GapError,
+    KnownGap,
+    classify,
+    find_gaps,
+    gaps_for_series,
+    render_gap_report,
+    summarize_gaps,
+)
 from sr_aurum.data.manifest import UniverseEntry
 from sr_aurum.data.schema import open_market_db
 
@@ -191,59 +200,78 @@ _D = date(2024, 3, 15)  # dia de _T0
 _NEXT = date(2024, 3, 16)
 
 
-def test_gap_report_lists_unexplained_first(conn):
+def _two_gaps(conn):
+    """Un dia con un hueco explicado de 10 velas (01:40) y uno sin explicar de 3 (08:20)."""
     minutes = [m for m in _FULL_DAY if not (100 <= m < 110 or 500 <= m < 503)]
     _store(conn, "spot", "BTCUSDT", minutes)
-    known = [_kg(_T0 + 100 * _STEP, _T0 + 110 * _STEP, reason="mantenimiento X")]
-    report = gap_report(conn, [_entry("BTCUSDT", _D)], known, today=_NEXT)
-    i_nodata = report.index("## Series sin datos")
-    i_unexp = report.index("## Huecos sin explicar (1)")
-    i_exp = report.index("## Huecos explicados (1)")
-    i_series = report.index("## Series\n")
-    assert i_nodata < i_unexp < i_exp < i_series
-    unexplained_section = report[i_unexp:i_exp]
-    assert "2024-03-15 08:20" in unexplained_section and "| 3 |" in unexplained_section
-    assert "mantenimiento X" in report[i_exp:i_series]
+    return [_kg(_T0 + 100 * _STEP, _T0 + 110 * _STEP, reason="mantenimiento X")]
 
 
-def test_series_row_counts_explained_and_unexplained_gaps(conn):
-    """La fila de la serie cuenta todos los huecos: 10 explicadas + 3 sin explicar = 13."""
-    minutes = [m for m in _FULL_DAY if not (100 <= m < 110 or 500 <= m < 503)]
-    _store(conn, "spot", "BTCUSDT", minutes)
-    known = [_kg(_T0 + 100 * _STEP, _T0 + 110 * _STEP)]
-    report = gap_report(conn, [_entry("BTCUSDT", _D)], known, today=_NEXT)
-    row = next(line for line in report.splitlines() if line.startswith("| spot | BTCUSDT | 2024-03-15 |"))
-    assert row.rstrip().endswith("| 2 | 13 |")
+def test_summarize_separates_explained_and_unexplained(conn):
+    known = _two_gaps(conn)
+    (s,) = summarize_gaps(conn, [_entry("BTCUSDT", _D)], known, today=_NEXT)
+    assert (s.first_ms, s.end_ms) == (_T0, _T0 + 1440 * _STEP)
+    assert [(g.start_ms, g.missing) for g, _ in s.explained] == [(_T0 + 100 * _STEP, 10)]
+    assert s.explained[0][1].reason == "mantenimiento X"
+    assert [(g.start_ms, g.missing) for g in s.unexplained] == [(_T0 + 500 * _STEP, 3)]
 
 
-def test_series_without_data_is_listed_on_top(conn):
-    report = gap_report(conn, [_entry("PAXGUSDC", date(2019, 1, 1))], [], today=_NEXT)
-    section = report[report.index("## Series sin datos (1)") : report.index("## Huecos sin explicar")]
-    assert "spot PAXGUSDC" in section
+def test_series_counts_explained_and_unexplained_gaps(conn):
+    """La serie cuenta todos los huecos: 10 explicadas + 3 sin explicar = 13 (M32)."""
+    (s,) = summarize_gaps(conn, [_entry("BTCUSDT", _D)], _two_gaps(conn), today=_NEXT)
+    assert (s.n_gaps, s.n_missing) == (2, 13)
 
 
-def test_since_before_first_candle_is_informative_not_a_gap(conn):
-    """
-    Los meses previos al listado no son hueco, pero la primera vela real se
-    muestra al lado del since declarado: si se perdieron, tiene que verse.
-    """
+def test_series_without_data_has_no_first_candle(conn):
+    (s,) = summarize_gaps(conn, [_entry("PAXGUSDC", date(2019, 1, 1))], [], today=_NEXT)
+    assert s.first_ms is None
+    assert (s.explained, s.unexplained, s.n_missing) == ([], [], 0)
+
+
+def test_since_before_first_candle_is_not_a_gap(conn):
+    """Los meses previos al listado no son hueco: el rango arranca en la primera vela."""
     _store(conn, "spot", "PAXGUSDT", _FULL_DAY)
-    report = gap_report(conn, [_entry("PAXGUSDT", date(2019, 1, 1))], [], today=_NEXT)
-    assert "## Huecos sin explicar (0)" in report
-    row = next(line for line in report.splitlines() if "| PAXGUSDT |" in line)
-    assert "2019-01-01" in row and "2024-03-15 00:00" in row
-    assert row.rstrip().endswith("| 0 | 0 |")
+    (s,) = summarize_gaps(conn, [_entry("PAXGUSDT", date(2019, 1, 1))], [], today=_NEXT)
+    assert s.first_ms == _T0
+    assert s.n_gaps == 0
 
 
 def test_missing_tail_until_today_is_a_normal_gap(conn):
     """El diario de ayer no publicado es un hueco como cualquiera, sin tolerancia."""
     _store(conn, "spot", "BTCUSDT", _FULL_DAY)
-    report = gap_report(conn, [_entry("BTCUSDT", _D)], [], today=date(2024, 3, 17))
-    section = report[report.index("## Huecos sin explicar (1)") : report.index("## Huecos explicados")]
-    assert "2024-03-16 00:00" in section and "2024-03-17 00:00" in section and "| 1440 |" in section
+    (s,) = summarize_gaps(conn, [_entry("BTCUSDT", _D)], [], today=date(2024, 3, 17))
+    assert [(g.start_ms, g.end_ms, g.missing) for g in s.unexplained] == [(_T0 + _DAY, _T0 + 2 * _DAY, 1440)]
 
 
 def test_until_bounds_the_checked_range(conn):
     _store(conn, "spot", "BTCUSDT", _FULL_DAY)
-    report = gap_report(conn, [_entry("BTCUSDT", _D, until=_NEXT)], [], today=date(2024, 6, 1))
-    assert "## Huecos sin explicar (0)" in report
+    (s,) = summarize_gaps(conn, [_entry("BTCUSDT", _D, until=_NEXT)], [], today=date(2024, 6, 1))
+    assert (s.end_ms, s.n_gaps) == (_T0 + _DAY, 0)
+
+
+def test_render_orders_sections_and_shows_since_next_to_first_candle(conn):
+    """
+    Un solo test del formato: sin datos, sin explicar, explicados y la tabla de
+    series, en ese orden. La primera vela aparece al lado del since declarado:
+    si los primeros meses reales se perdieron, tiene que verse.
+    """
+    known = _two_gaps(conn)
+    universe = [_entry("BTCUSDT", date(2019, 1, 1)), _entry("PAXGUSDC", date(2019, 1, 1))]
+    report = render_gap_report(summarize_gaps(conn, universe, known, today=_NEXT))
+    i_nodata = report.index("## Series sin datos (1)")
+    i_unexp = report.index("## Huecos sin explicar (1)")
+    i_exp = report.index("## Huecos explicados (1)")
+    i_series = report.index("## Series\n")
+    assert i_nodata < i_unexp < i_exp < i_series
+    assert "spot PAXGUSDC" in report[i_nodata:i_unexp]
+    assert "2024-03-15 08:20" in report[i_unexp:i_exp] and "| 3 |" in report[i_unexp:i_exp]
+    assert "mantenimiento X" in report[i_exp:i_series]
+    btc = next(line for line in report.splitlines() if line.startswith("| spot | BTCUSDT | 2019-01-01 |"))
+    assert "2024-03-15 00:00" in btc and btc.rstrip().endswith("| 2 | 13 |")
+    paxg = next(line for line in report.splitlines() if line.startswith("| spot | PAXGUSDC |"))
+    assert "sin datos" in paxg
+
+
+def test_render_of_an_empty_summary():
+    report = render_gap_report([])
+    assert "## Series sin datos (0)" in report and "## Huecos sin explicar (0)" in report
