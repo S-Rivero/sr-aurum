@@ -21,8 +21,6 @@ from sr_aurum.data.candles import (
     CandleConflict,
     CandleInvalid,
     RowConflict,
-    count_candles,
-    delete_series,
     insert_candles,
     insert_new_rows,
     iter_candles,
@@ -56,6 +54,14 @@ def _candle(i: int = 0, **over) -> Candle:
 
 def _series(n: int) -> list[Candle]:
     return [_candle(i) for i in range(n)]
+
+
+def count_candles(conn, venue: str, symbol: str, start_ms: int, end_ms: int) -> int:
+    """Helper de tests (antes en src sin llamadores: hallazgo 11 del design-reviewer)."""
+    return conn.execute(
+        "SELECT count(*) FROM candles WHERE venue = ? AND symbol = ? AND ts_ms >= ? AND ts_ms < ?",
+        (venue, symbol, start_ms, end_ms),
+    ).fetchone()[0]
 
 
 @pytest.fixture
@@ -398,12 +404,11 @@ def test_iter_candles_returns_ints(conn):
     assert all(type(getattr(c, f)) is int for c in got for f in ("open", "close", "volume"))
 
 
-def test_series_bounds_and_delete(conn):
+def test_series_bounds(conn):
     assert series_bounds(conn, "spot", "BTCUSDT") is None
     insert_candles(conn, "spot", "BTCUSDT", _series(4))
     assert series_bounds(conn, "spot", "BTCUSDT") == (_T0, _T0 + 3 * _MIN)
-    assert delete_series(conn, "spot", "BTCUSDT") == 4
-    assert series_bounds(conn, "spot", "BTCUSDT") is None
+    assert series_bounds(conn, "usdm_perp", "BTCUSDT") is None
 
 
 # ---------------------------------------------------------------------------

@@ -405,8 +405,6 @@ def insert_candles(conn, venue: str, symbol: str, candles: Sequence[Candle],
 def read_candles(conn, venue: str, symbol: str, start_ms: int, end_ms: int) -> pd.DataFrame
 def iter_candles(conn, venue: str, symbol: str, start_ms: int, end_ms: int) -> Iterator[Candle]
 def series_bounds(conn, venue: str, symbol: str) -> tuple[int, int] | None
-def count_candles(conn, venue: str, symbol: str, start_ms: int, end_ms: int) -> int
-def delete_series(conn, venue: str, symbol: str) -> int
 ```
 
 - `insert_new_rows` es **la unica copia** del algoritmo "insertar sin pisar
@@ -435,6 +433,10 @@ def delete_series(conn, venue: str, symbol: str) -> int
   escalado sea `<= 2**53` (~9e15); por encima, la conversion int64 -> float64
   redondea antes de dividir y la cota es 1 ulp. Exactitud completa solo por
   `iter_candles`.
+- Sin `count_candles` ni `delete_series` (hallazgo 11 del design-reviewer):
+  no tenian llamadores en `src/`. `delete_series` era destructiva y sin
+  subcomando; se agrega cuando exista el caso. `count_candles` quedo como
+  helper de `tests/test_data_candles.py`.
 - `iter_candles` devuelve enteros. Es el camino para quien necesite
   `Decimal` (Fase 4).
 - Rangos: `start_ms` inclusivo, `end_ms` exclusivo, siempre.
@@ -696,7 +698,9 @@ def load_frames(conn, venue: str, symbol: str, timeframes: Iterable[str],
 ```
 
 - `FrameCache.base_range` es `[primera, ultima + 1m)` de las velas base
-  cargadas. `load_frames` resamplea los timeframes pedidos al construir el
+  cargadas. Hoy solo lo usan los tests; **queda hasta la Fase 4**, donde el
+  cargador del `TradingLoop` lo va a necesitar (hallazgo 11: si al diseñar
+  la Fase 4 no se usa, se saca). `load_frames` resamplea los timeframes pedidos al construir el
   cache: un timeframe invalido falla ahi, no en el hot path.
 - **`load_frames` alinea `start_ms` hacia abajo** con
   `timeframes.floor_to_bucket(start_ms, timeframes)`: al inicio de un bucket

@@ -255,21 +255,3 @@ def series_bounds(conn: sqlite3.Connection, venue: str, symbol: str) -> tuple[in
         (venue, symbol, BASE_TF),
     ).fetchone()
     return None if row[0] is None else (row[0], row[1])
-
-
-def count_candles(conn: sqlite3.Connection, venue: str, symbol: str, start_ms: int, end_ms: int) -> int:
-    return conn.execute(
-        "SELECT count(*) FROM candles"
-        " WHERE venue = ? AND symbol = ? AND timeframe = ? AND ts_ms >= ? AND ts_ms < ?",
-        (venue, symbol, BASE_TF, start_ms, end_ms),
-    ).fetchone()[0]
-
-
-def delete_series(conn: sqlite3.Connection, venue: str, symbol: str) -> int:
-    """Borra una serie entera. Devuelve cuantas velas borro."""
-    with conn:
-        cur = conn.execute(
-            "DELETE FROM candles WHERE venue = ? AND symbol = ? AND timeframe = ?",
-            (venue, symbol, BASE_TF),
-        )
-    return cur.rowcount
