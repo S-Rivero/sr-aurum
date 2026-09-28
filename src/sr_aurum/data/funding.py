@@ -369,26 +369,40 @@ class FundingSyncResult:
 _SYMBOL_ERRORS: Final = (FundingResponseError, FundingConflict, FetchError)
 
 
+def select_perps(
+    universe: Sequence[UniverseEntry], symbols: Collection[str] | None = None
+) -> list[UniverseEntry]:
+    """
+    Las entradas del universo que pagan funding (los perpetuos), filtradas por
+    `symbols` si se pasa. Un simbolo que no es un perpetuo del universo es
+    ValueError. Es la unica copia de la regla: el CLI la usa para validar
+    `--symbols` antes de abrir la base.
+    """
+    perps = [e for e in universe if e.venue == FUNDING_VENUE]
+    if symbols is None:
+        return perps
+    wanted = set(symbols)
+    unknown = sorted(wanted - {e.symbol for e in perps})
+    if unknown:
+        raise ValueError(f"simbolos que no son perpetuos del universo: {unknown}")
+    return [e for e in perps if e.symbol in wanted]
+
+
 def sync_funding_universe(
     conn: sqlite3.Connection,
-    universe: Sequence[UniverseEntry],
+    perps: Sequence[UniverseEntry],
     *,
     http: Fetcher,
     now_ms: int,
-    symbols: Collection[str] | None = None,
 ) -> FundingSyncResult:
     """
-    Funding de los perpetuos del universo, desde el `since` de cada entrada.
-    `symbols` filtra; un simbolo que no es un perpetuo del universo es error.
-    Despues guarda `fundingInfo` de los simbolos sincronizados que la API
-    lista (los ausentes no tienen ajustes y no se inventa su fila).
+    Funding de `perps` (la salida de `select_perps`), desde el `since` de cada
+    entrada. Despues guarda `fundingInfo` de los simbolos sincronizados que la
+    API lista (los ausentes no tienen ajustes y no se inventa su fila).
     """
-    perps = [e for e in universe if e.venue == FUNDING_VENUE]
-    if symbols is not None:
-        unknown = sorted(set(symbols) - {e.symbol for e in perps})
-        if unknown:
-            raise ValueError(f"simbolos que no son perpetuos del universo: {unknown}")
-        perps = [e for e in perps if e.symbol in symbols]
+    spot = [e.symbol for e in perps if e.venue != FUNDING_VENUE]
+    if spot:
+        raise ValueError(f"entradas que no son perpetuos (usar select_perps): {spot}")
     reports: list[FundingSyncReport] = []
     failures: list[SyncFailure] = []
     for e in perps:

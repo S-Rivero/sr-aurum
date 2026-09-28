@@ -36,6 +36,7 @@ from sr_aurum.data.funding import (
     intervals,
     parse_funding_page,
     read_funding,
+    select_perps,
     sync_funding,
     sync_funding_universe,
 )
@@ -384,7 +385,7 @@ def test_universe_sync_uses_since_and_stores_info_only_for_universe_symbols(conn
         _perp("ETHUSDT"),
         UniverseEntry(venue="spot", symbol="BTCUSDT", since=_SINCE),
     ]
-    result = sync_funding_universe(conn, universe, http=api, now_ms=times[-1])
+    result = sync_funding_universe(conn, select_perps(universe), http=api, now_ms=times[-1])
     assert [(r.symbol, r.inserted) for r in result.reports] == [("BTCUSDT", 3), ("ETHUSDT", 3)]
     assert result.failures == []
     assert result.infos_stored == 1
@@ -403,14 +404,29 @@ def test_universe_sync_isolates_symbol_failures(conn):
     assert (f.venue, f.symbol, f.error_type) == (FUNDING_VENUE, "BTCUSDT", "FundingResponseError")
 
 
-def test_universe_sync_symbols_filter_and_unknown_symbol(conn):
-    api = MultiFapi({"BTCUSDT": [_T0], "ETHUSDT": [_T0]})
-    result = sync_funding_universe(
-        conn, [_perp("BTCUSDT"), _perp("ETHUSDT")], http=api, now_ms=_T0, symbols=["ETHUSDT"]
-    )
-    assert [r.symbol for r in result.reports] == ["ETHUSDT"]
+def test_select_perps_filters_by_venue_and_symbols():
+    """La unica copia de "que simbolos pagan funding" (hallazgo 9)."""
+    spot = UniverseEntry(venue="spot", symbol="PAXGUSDT", since=_SINCE)
+    universe = [_perp("BTCUSDT"), _perp("ETHUSDT"), spot]
+    assert [e.symbol for e in select_perps(universe)] == ["BTCUSDT", "ETHUSDT"]
+    assert [e.symbol for e in select_perps(universe, ["ETHUSDT"])] == ["ETHUSDT"]
+    assert select_perps(universe, []) == []
     with pytest.raises(ValueError, match="DOGEUSDT"):
-        sync_funding_universe(conn, [_perp("BTCUSDT")], http=api, now_ms=_T0, symbols=["DOGEUSDT"])
+        select_perps(universe, ["DOGEUSDT"])
+    with pytest.raises(ValueError, match="PAXGUSDT"):
+        select_perps(universe, ["PAXGUSDT"])  # esta en el universo, pero es spot
+
+
+def test_universe_sync_rejects_non_perpetual_entries(conn):
+    spot = UniverseEntry(venue="spot", symbol="BTCUSDT", since=_SINCE)
+    with pytest.raises(ValueError, match="select_perps"):
+        sync_funding_universe(conn, [spot], http=MultiFapi({}), now_ms=_T0)
+
+
+def test_universe_sync_syncs_exactly_the_given_perps(conn):
+    api = MultiFapi({"BTCUSDT": [_T0], "ETHUSDT": [_T0]})
+    result = sync_funding_universe(conn, [_perp("ETHUSDT")], http=api, now_ms=_T0)
+    assert [r.symbol for r in result.reports] == ["ETHUSDT"]
 
 
 def test_universe_sync_unexpected_error_propagates(conn):

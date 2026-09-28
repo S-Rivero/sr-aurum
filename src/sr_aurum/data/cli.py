@@ -22,7 +22,7 @@ from typing import TextIO
 
 from sr_aurum.data.download import Fetcher, sync_universe, urlopen_fetcher, utc_today
 from sr_aurum.data.external import sync_external
-from sr_aurum.data.funding import FUNDING_VENUE, interval_changes, sync_funding_universe
+from sr_aurum.data.funding import FUNDING_VENUE, interval_changes, select_perps, sync_funding_universe
 from sr_aurum.data.gaps import render_gap_report, summarize_gaps
 from sr_aurum.data.manifest import load_external, load_known_gaps, load_universe
 from sr_aurum.data.schema import open_external_db, open_market_db
@@ -97,13 +97,14 @@ def _cmd_sync(args, parser, *, http: Fetcher, clock: Clock, out: TextIO) -> int:
 def _cmd_funding(args, parser, *, http: Fetcher, clock: Clock, out: TextIO) -> int:
     universe = load_universe(args.universe)
     symbols = None if args.symbols is None else [s.strip() for s in args.symbols.split(",") if s.strip()]
-    perps = {e.symbol for e in universe if e.venue == FUNDING_VENUE}
-    if symbols is not None and not set(symbols) <= perps:
-        parser.error(f"--symbols fuera de los perpetuos del universo: {sorted(set(symbols) - perps)}")
+    try:
+        perps = select_perps(universe, symbols)
+    except ValueError as e:
+        parser.error(f"--symbols: {e}")
     now_ms = int(clock().timestamp() * 1000)
     conn = open_market_db(args.db)
     try:
-        result = sync_funding_universe(conn, universe, http=http, now_ms=now_ms, symbols=symbols)
+        result = sync_funding_universe(conn, perps, http=http, now_ms=now_ms)
         for r in result.reports:
             print(f"  {r.symbol}: {r.inserted} eventos nuevos, {r.skipped_identical} identicos", file=out)
             for row in interval_changes(conn, FUNDING_VENUE, r.symbol).itertuples():

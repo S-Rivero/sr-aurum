@@ -748,8 +748,8 @@ class FundingSyncResult:
     infos_stored: int                  # filas de funding_info (solo simbolos del universo con ajustes)
     failures: list[SyncFailure]
 
-def sync_funding_universe(conn, universe: list[UniverseEntry], *, http: Fetcher, now_ms: int,
-                          symbols: Collection[str] | None = None) -> FundingSyncResult
+def select_perps(universe: list[UniverseEntry], symbols: Collection[str] | None = None) -> list[UniverseEntry]
+def sync_funding_universe(conn, perps: list[UniverseEntry], *, http: Fetcher, now_ms: int) -> FundingSyncResult
 ```
 
 - `fetch_funding_history` pagina con `limit=1000` avanzando `startTime` al
@@ -1308,10 +1308,11 @@ Caminos de error:
 
 ### 5.3 Sincronizar funding (F1.7)
 
-1. `cli.main(["funding", ...])` carga el universo y llama a
-   `funding.sync_funding_universe` (agregada en el paso 10): por cada entrada
-   `usdm_perp` (filtrada por `--symbols` si se pasa; un simbolo fuera de los
-   perpetuos del universo es error de argumentos), `sync_funding(conn,
+1. `cli.main(["funding", ...])` carga el universo, elige los perpetuos con
+   `funding.select_perps(universe, symbols)` (la unica copia de la regla,
+   hallazgo 9 del design-reviewer; un simbolo fuera de los perpetuos del
+   universo es error de argumentos, antes de abrir la base) y llama a
+   `funding.sync_funding_universe(conn, perps, ...)`: por cada entrada, `sync_funding(conn,
    symbol, since_ms=<since de la entrada>, http=..., now_ms=...)`. Aisla por
    simbolo exactamente `FundingResponseError`, `FundingConflict` y
    `FetchError`, como `sync_universe`; cualquier otra excepcion corta la
