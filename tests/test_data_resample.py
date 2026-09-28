@@ -344,6 +344,28 @@ def test_range_wider_than_store_is_a_gap_at_head_and_tail(conn):
     assert [(g.start_ms, g.end_ms, g.missing) for g in cache.gaps] == expected
 
 
+def test_load_frames_aligns_start_down_to_the_coarsest_bucket(conn):
+    """
+    Pedir desde las 05:17 con 1h y 4h carga desde las 04:00: el primer bucket
+    de 4h entra entero en vez de descartarse por parcial (hallazgo 2).
+    """
+    _store(conn, _synthetic(12 * 60))  # 00:00 a 11:59
+    cache = load_frames(
+        conn, "spot", "BTCUSDT", ["1h", "4h"], _S + 5 * 60 * _MIN + 17 * _MIN, _S + 12 * 60 * _MIN
+    )
+    assert cache.base_range[0] == _S + 4 * 60 * _MIN
+    assert list(cache.get("4h").index) == [_T0 + pd.Timedelta("4h"), _T0 + pd.Timedelta("8h")]
+    assert cache.get("1h").index[0] == _T0 + pd.Timedelta("4h")
+
+
+def test_load_frames_checks_gaps_over_the_aligned_range(conn):
+    """El hueco entre el inicio alineado (04:00) y el pedido (05:17) cuenta: es lo que se lee."""
+    _store(conn, _synthetic(12 * 60).iloc[5 * 60 :])  # desde las 05:00
+    with pytest.raises(GapError) as exc:
+        load_frames(conn, "spot", "BTCUSDT", ["4h"], _S + 5 * 60 * _MIN + 17 * _MIN, _S + 12 * 60 * _MIN)
+    assert [(g.start_ms, g.missing) for g in exc.value.gaps] == [(_S + 4 * 60 * _MIN, 60)]
+
+
 def test_load_frames_reads_float_and_validates_timeframes(conn):
     _store(conn, _synthetic(120))
     cache = load_frames(conn, "spot", "BTCUSDT", ["1h"], _S, _S + 120 * _MIN)

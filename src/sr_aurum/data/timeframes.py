@@ -9,6 +9,7 @@ hacia `data`, nunca al reves).
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Final
 
@@ -72,3 +73,19 @@ def timeframe_ms(name: str) -> int:
     if tf.ms is None:
         raise ValueError(f"El timeframe {name!r} no tiene duracion fija.")
     return tf.ms
+
+
+def floor_to_bucket(ms: int, timeframes: Iterable[str]) -> int:
+    """
+    `ms` redondeado hacia abajo al inicio de un bucket del timeframe mas grueso
+    de `timeframes` (buckets anclados a la epoca). Siempre `1m` como minimo.
+
+    Es la unica regla de "desde donde cargar": `load_frames` la aplica, y el
+    cargador de live de la Fase 4 tiene que importarla, no reescribirla. Si
+    cada uno alineara a su manera, el warmup de backtest y el de live
+    diferirian en una vela superior (el resampleo descarta el bucket inicial
+    parcial).
+    """
+    step = max((timeframe_ms(tf) for tf in timeframes), default=timeframe_ms(BASE_TF))
+    step = max(step, timeframe_ms(BASE_TF))
+    return ms - ms % step

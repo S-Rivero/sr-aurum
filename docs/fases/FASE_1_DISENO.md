@@ -328,6 +328,7 @@ TIMEFRAME_ORDER: list[str]         # ["1m", "3m", ..., "1M"], el de warmup.py ho
 BASE_TF: Final = "1m"
 
 def timeframe_ms(name: str) -> int   # KeyError con lista de validos; ValueError para 1M
+def floor_to_bucket(ms: int, timeframes: Iterable[str]) -> int   # inicio del bucket del tf mas grueso (min 1m)
 ```
 
 Frecuencias de pandas: los timeframes de duracion fija se expresan en
@@ -654,11 +655,17 @@ def load_frames(conn, venue: str, symbol: str, timeframes: Iterable[str],
 - `FrameCache.base_range` es `[primera, ultima + 1m)` de las velas base
   cargadas. `load_frames` resamplea los timeframes pedidos al construir el
   cache: un timeframe invalido falla ahi, no en el hot path.
-- **Para la Fase 4:** como el bucket inicial parcial se descarta, el
-  cargador del `TradingLoop` tiene que alinear `start_ms` hacia abajo al
-  inicio de un bucket del timeframe mas grueso de la estrategia, o pedir un
-  bucket de mas. Si no, pierde la primera vela superior y el warmup queda
-  una vela corto.
+- **`load_frames` alinea `start_ms` hacia abajo** con
+  `timeframes.floor_to_bucket(start_ms, timeframes)`: al inicio de un bucket
+  del timeframe mas grueso pedido. Asi el primer bucket superior no se
+  descarta por parcial. Los huecos se buscan en el rango alineado, que es el
+  que se lee. Los timeframes se validan antes de alinear, para que uno no
+  soportado falle como `UnsupportedTimeframe` y no como hueco (hallazgo 2
+  del design-reviewer).
+- **Para la Fase 4:** el cargador de live del `TradingLoop` **importa
+  `floor_to_bucket`**, no reescribe la regla. Si backtest y live alinearan
+  el inicio cada uno a su manera, su warmup diferiria en una vela superior,
+  y el guard de truncamiento no lo ve porque trabaja sobre una sola base.
 
 ### `data/funding.py`
 
@@ -1504,7 +1511,7 @@ Gates: `design-reviewer` despues del paso 10 sobre la estructura del paquete
 
 | Riesgo | Como se detecta | Que se hace |
 |---|---|---|
-| **El cargador de la Fase 4 pierde la primera vela superior** porque el resampleo descarta el bucket inicial parcial. | Warmup una vela corto; `test_warmup_is_sufficient` lo ve solo si el warmup esta justo. | El cargador alinea `start_ms` hacia abajo al inicio de un bucket del timeframe mas grueso, o pide un bucket de mas. Anotado en la seccion 3 (`load_frames`) para el diseño de la Fase 4. |
+| **El cargador de la Fase 4 pierde la primera vela superior** porque el resampleo descarta el bucket inicial parcial, o backtest y live alinean el inicio distinto. | Warmup una vela corto o distinto entre los dos; `test_warmup_is_sufficient` lo ve solo si el warmup esta justo. | Una sola regla: `timeframes.floor_to_bucket`, que `load_frames` ya aplica y que el cargador de live tiene que importar (seccion 3, `load_frames`). |
 | **Los dumps de spot desde 2025-01 vienen en microsegundos** (confirmado en la documentacion). | `parse_klines` por magnitud; `validate_candle` por rango; `CHECK` de `ts_ms`. Tres capas. | Convertir solo si es multiplo exacto de 1000; si no, rechazar el archivo. |
 | Archivos con y sin cabecera mezclados en la misma serie. | Test 6 y deteccion por primer campo. | Nada mas: es el caso normal. |
 | Un mes que Data Vision publica tarde o nunca como mensual. | `missing_404` y reporte de huecos. | Fallback a diarios; si no, `known_gaps.yaml` con motivo. |

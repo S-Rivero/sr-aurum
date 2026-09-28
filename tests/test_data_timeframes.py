@@ -12,7 +12,7 @@ import pandas as pd
 import pytest
 from pandas.tseries.frequencies import to_offset
 
-from sr_aurum.data.timeframes import BASE_TF, TIMEFRAME_ORDER, TIMEFRAMES, timeframe_ms
+from sr_aurum.data.timeframes import BASE_TF, TIMEFRAME_ORDER, TIMEFRAMES, floor_to_bucket, timeframe_ms
 
 _REPO = Path(__file__).resolve().parent.parent
 
@@ -99,3 +99,21 @@ def test_pandas_freq_matches_ms(tf):
     """
     spec = TIMEFRAMES[tf]
     assert pd.Timedelta(to_offset(spec.pandas_freq)) == pd.Timedelta(milliseconds=spec.ms)
+
+
+def test_floor_to_bucket_uses_the_coarsest_timeframe():
+    t = 1_710_460_800_000  # 2024-03-15 00:00 UTC
+    assert floor_to_bucket(t + 5 * 3_600_000 + 17 * 60_000, ["1h", "4h", "15m"]) == t + 4 * 3_600_000
+    assert floor_to_bucket(t + 5 * 3_600_000 + 17 * 60_000, ["1d"]) == t
+    assert floor_to_bucket(t + 4 * 3_600_000, ["4h"]) == t + 4 * 3_600_000  # ya alineado, no cambia
+
+
+def test_floor_to_bucket_is_at_least_one_minute():
+    t = 1_710_460_800_000
+    assert floor_to_bucket(t + 59_999, []) == t
+    assert floor_to_bucket(t + 59_999, ["1m"]) == t
+
+
+def test_floor_to_bucket_rejects_timeframes_without_fixed_duration():
+    with pytest.raises(ValueError, match="duracion fija"):
+        floor_to_bucket(0, ["1M"])

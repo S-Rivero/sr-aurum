@@ -32,7 +32,7 @@ import pandas as pd
 
 from sr_aurum.data.candles import read_candles
 from sr_aurum.data.gaps import Gap, GapError, find_gaps
-from sr_aurum.data.timeframes import BASE_TF, TIMEFRAMES, timeframe_ms
+from sr_aurum.data.timeframes import BASE_TF, TIMEFRAMES, Timeframe, floor_to_bucket, timeframe_ms
 
 _STEP_MS = timeframe_ms(BASE_TF)
 
@@ -77,6 +77,15 @@ def _check_base(df: pd.DataFrame) -> None:
         raise ValueError(f"columnas sin agregacion conocida: {unknown}")
 
 
+def _resampleable(tf: str) -> Timeframe:
+    if tf not in TIMEFRAMES:
+        raise KeyError(f"Timeframe desconocido: {tf!r}. Validos: {list(TIMEFRAMES)}.")
+    spec = TIMEFRAMES[tf]
+    if not spec.resample_ok:
+        raise UnsupportedTimeframe(f"resampleo a {tf!r} no verificado contra Binance (D12)")
+    return spec
+
+
 def resample(df_base: pd.DataFrame, tf: str) -> pd.DataFrame:
     """
     Velas de `tf` desde un frame de 1m, con la columna `n_base`.
@@ -89,11 +98,7 @@ def resample(df_base: pd.DataFrame, tf: str) -> pd.DataFrame:
     Siempre descarta el bucket inicial parcial y la cola en formacion: no hay
     forma de pedirle al store una vela superior sin cerrar.
     """
-    if tf not in TIMEFRAMES:
-        raise KeyError(f"Timeframe desconocido: {tf!r}. Validos: {list(TIMEFRAMES)}.")
-    spec = TIMEFRAMES[tf]
-    if not spec.resample_ok:
-        raise UnsupportedTimeframe(f"resampleo a {tf!r} no verificado contra Binance (D12)")
+    spec = _resampleable(tf)
     _check_base(df_base)
 
     if tf == BASE_TF:
@@ -167,19 +172,23 @@ def load_frames(
     on_gap: Literal["raise", "allow"] = "raise",
 ) -> FrameCache:
     """
-    Carga `[start_ms, end_ms)` de 1m y prepara los timeframes pedidos (D5).
+    Carga 1m desde `floor_to_bucket(start_ms, timeframes)` hasta `end_ms`
+    (exclusivo) y prepara los timeframes pedidos (D5).
+
+    El inicio se alinea hacia abajo al bucket del timeframe mas grueso pedido:
+    asi su primer bucket no se descarta por parcial. Los huecos se buscan en
+    ese rango alineado, que es el que se lee.
 
     `on_gap="raise"` lanza `GapError` con la lista de huecos: acortar el rango
     es decision del research, no del store. `"allow"` devuelve el cache con
     los huecos en `FrameCache.gaps`; los buckets incompletos se ven en `n_base`.
-
-    Para que el primer bucket de un timeframe superior no se descarte por
-    parcial, `start_ms` tiene que caer en el inicio de un bucket del timeframe
-    mas grueso pedido (o pedir un bucket de mas).
     """
     if on_gap not in ("raise", "allow"):
         raise ValueError(f"on_gap invalido: {on_gap!r}")
     timeframes = list(timeframes)
+    for tf in timeframes:
+        _resampleable(tf)  # antes de alinear: un timeframe invalido falla por lo que es, no como hueco
+    start_ms = floor_to_bucket(start_ms, timeframes)
     base = read_candles(conn, venue, symbol, start_ms, end_ms)
     gaps = find_gaps(_index_ms(base.index).to_numpy(), _STEP_MS, start_ms=start_ms, end_ms=end_ms)
     if gaps and on_gap == "raise":
