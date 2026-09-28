@@ -609,7 +609,7 @@ def gap_report(conn, universe: list[UniverseEntry], known: list[KnownGap], *, to
 ```python
 class UnsupportedTimeframe(ValueError): ...
 
-def resample(df_base: pd.DataFrame, tf: str, *, drop_open_tail: bool = True) -> pd.DataFrame
+def resample(df_base: pd.DataFrame, tf: str) -> pd.DataFrame
 ```
 
 - Entrada: el frame de `read_candles` (o cualquier OHLCV con `DatetimeIndex`
@@ -622,8 +622,10 @@ def resample(df_base: pd.DataFrame, tf: str, *, drop_open_tail: bool = True) -> 
   (asi compara el test F1.5); con el frame `float` de `read_candles` son
   sumas `float`, suficientes para indicadores.
 - Buckets sin ninguna vela base **no existen** en la salida (no filas NaN).
-- `drop_open_tail=True`: si la ultima vela base no es el ultimo minuto de su
-  bucket, ese bucket se descarta. Es la vela superior "en formacion"
+- **Cola en formacion, siempre descartada:** si la ultima vela base no es el
+  ultimo minuto de su bucket, ese bucket se descarta. No hay parametro para
+  pedirla (el `drop_open_tail=False` original se saco por el hallazgo 1 del
+  design-reviewer: era un interruptor que apagaba la invariante 1). Es la vela superior "en formacion"
   respecto de los datos disponibles; entregarla es el error de Aurum en otra
   forma. Si el ultimo minuto falta por un hueco real, el bucket se pierde:
   conservador a proposito. La alineacion MTF no depende de esto: alinea por
@@ -1741,7 +1743,7 @@ fecha de la observacion, con `output_type=4`; lag = maximo + 1).
 | F1.10 | D1, pasos 11 a 15, `test_indicator_reference.py` | `test_matches_external_reference`, `test_psar_warmup_is_measured`, `test_warmup_is_sufficient` |
 | F1.11 | `paxg.py`, con la correccion del spread (3) | `test_effective_spread_from_synthetic_trades`, `test_premium_uses_only_common_days` |
 | F1.12 | `paxg.weekend_profile` | `test_weekend_window_is_utc_fri_21_to_sun_22` |
-| Restriccion 1 | `plan_dumps` hasta ayer, `drop_open_tail` | `test_plan_covers_complete_months_and_daily_tail`, `test_open_tail_bucket_is_dropped` |
+| Restriccion 1 | `plan_dumps` hasta ayer, descarte de la cola en formacion | `test_plan_covers_complete_months_and_daily_tail`, `test_open_tail_bucket_is_dropped` |
 | Restriccion 2 | Ningun import de `config`/`rules` en `data/` | Agregar `test_data_package_does_not_import_strategy_code` (inspecciona `sys.modules` tras importar `sr_aurum.data`) al paso 2 |
 | Restriccion 3 | `market.db` y `external.db`; el estado vendra en otro archivo | Por diseño |
 | Restriccion 4 | `.gitignore` anclado, CI existente | CI |

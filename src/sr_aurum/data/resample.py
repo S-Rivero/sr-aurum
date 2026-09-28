@@ -77,7 +77,7 @@ def _check_base(df: pd.DataFrame) -> None:
         raise ValueError(f"columnas sin agregacion conocida: {unknown}")
 
 
-def resample(df_base: pd.DataFrame, tf: str, *, drop_open_tail: bool = True) -> pd.DataFrame:
+def resample(df_base: pd.DataFrame, tf: str) -> pd.DataFrame:
     """
     Velas de `tf` desde un frame de 1m, con la columna `n_base`.
 
@@ -86,8 +86,8 @@ def resample(df_base: pd.DataFrame, tf: str, *, drop_open_tail: bool = True) -> 
     con enteros escalados las sumas son exactas; con el frame float de
     `read_candles`, son sumas float.
 
-    Siempre descarta el bucket inicial parcial; `drop_open_tail=False` solo
-    existe para inspeccion y nunca debe alimentar una decision.
+    Siempre descarta el bucket inicial parcial y la cola en formacion: no hay
+    forma de pedirle al store una vela superior sin cerrar.
     """
     if tf not in TIMEFRAMES:
         raise KeyError(f"Timeframe desconocido: {tf!r}. Validos: {list(TIMEFRAMES)}.")
@@ -117,7 +117,7 @@ def resample(df_base: pd.DataFrame, tf: str, *, drop_open_tail: bool = True) -> 
     first, last = int(ms[0]), int(ms[-1])
     if first % dur != 0:
         out = out.iloc[1:]
-    if drop_open_tail and (last + _STEP_MS) % dur != 0:
+    if (last + _STEP_MS) % dur != 0:
         out = out.iloc[:-1]
     return out
 

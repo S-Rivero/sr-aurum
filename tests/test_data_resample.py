@@ -143,11 +143,21 @@ def test_resample_is_prefix_invariant(t, tf):
 
 
 def test_open_tail_bucket_is_dropped():
-    base = _synthetic(90)  # 00:00 .. 01:29
-    assert list(resample(base, "1h").index) == [_T0]
-    kept = resample(base, "1h", drop_open_tail=False)
-    assert list(kept.index) == [_T0, _T0 + pd.Timedelta("1h")]
-    assert kept["n_base"].iloc[-1] == 30
+    """
+    00:00 a 01:29: el bucket de las 01:00 esta en formacion y no existe en la
+    salida. Con los 30 minutos que le faltan, aparece entero.
+    """
+    base = _synthetic(120)
+    assert list(resample(base.iloc[:90], "1h").index) == [_T0]
+    full = resample(base, "1h")
+    assert list(full.index) == [_T0, _T0 + pd.Timedelta("1h")]
+    assert full["n_base"].tolist() == [60, 60]
+
+
+def test_open_tail_cannot_be_requested():
+    """No hay parametro para pedir la vela en formacion (antes, drop_open_tail=False)."""
+    with pytest.raises(TypeError):
+        resample(_synthetic(90), "1h", drop_open_tail=False)
 
 
 def test_partial_head_bucket_is_dropped():
