@@ -134,15 +134,46 @@ _SELECT_SQL: Final = (
 )
 
 
-def _first_conflict(conn: sqlite3.Connection, venue: str, symbol: str, batch: Sequence[Candle]) -> str | None:
-    """Compara cada vela del lote con lo almacenado; describe la primera que difiere."""
-    lo = min(c.ts_ms for c in batch)
-    hi = max(c.ts_ms for c in batch) + 1
-    stored = {row[0]: tuple(row) for row in conn.execute(_SELECT_SQL, (venue, symbol, lo, hi))}
-    for c in batch:
-        if stored.get(c.ts_ms) != astuple(c):
-            return f"{venue} {symbol} ts_ms={c.ts_ms}: almacenado={stored.get(c.ts_ms)} nuevo={astuple(c)}"
-    return None
+@dataclass(frozen=True, slots=True)
+class RowConflict:
+    """Primera fila del lote cuya clave ya estaba guardada con otro contenido."""
+
+    key: int
+    stored: tuple | None
+    new: tuple
+
+
+def insert_new_rows(
+    conn: sqlite3.Connection,
+    insert_sql: str,
+    select_sql: str,
+    scope: tuple,
+    rows: Sequence[tuple],
+) -> tuple[int, RowConflict | None]:
+    """
+    "Insertar sin pisar y verificar conflicto": la unica copia del algoritmo,
+    que usan velas, funding y series externas.
+
+    Corre DENTRO de la transaccion de quien llama (cada modulo conserva su
+    BEGIN/commit/rollback y su excepcion). `insert_sql` es un INSERT ... ON
+    CONFLICT DO NOTHING con parametros `scope + fila`; `select_sql` relee el
+    rango con parametros `scope + (desde, hasta)` y devuelve filas con la
+    misma forma que `rows`, cuya primera columna es la clave. Devuelve
+    (filas nuevas, primer conflicto o None). Nunca REPLACE.
+    """
+    if not conn.in_transaction:
+        raise RuntimeError("insert_new_rows corre dentro de la transaccion de quien llama")
+    before = conn.total_changes
+    conn.executemany(insert_sql, [(*scope, *r) for r in rows])
+    n_new = conn.total_changes - before
+    if n_new < len(rows):
+        lo = min(r[0] for r in rows)
+        hi = max(r[0] for r in rows) + 1
+        stored = {s[0]: tuple(s) for s in conn.execute(select_sql, (*scope, lo, hi))}
+        for r in rows:
+            if stored.get(r[0]) != r:
+                return n_new, RowConflict(key=r[0], stored=stored.get(r[0]), new=r)
+    return n_new, None
 
 
 def insert_candles(
@@ -171,15 +202,16 @@ def insert_candles(
         batch = candles[i : i + batch_size]
         for c in batch:
             validate_candle(c)
-        before = conn.total_changes
         try:
             conn.execute("BEGIN")
-            conn.executemany(_INSERT_SQL, [(venue, symbol, *astuple(c)) for c in batch])
-            n_new = conn.total_changes - before
-            if n_new < len(batch):
-                conflict = _first_conflict(conn, venue, symbol, batch)
-                if conflict is not None:
-                    raise CandleConflict(conflict)
+            n_new, conflict = insert_new_rows(
+                conn, _INSERT_SQL, _SELECT_SQL, (venue, symbol), [astuple(c) for c in batch]
+            )
+            if conflict is not None:
+                raise CandleConflict(
+                    f"{venue} {symbol} ts_ms={conflict.key}: "
+                    f"almacenado={conflict.stored} nuevo={conflict.new}"
+                )
             conn.commit()
         except BaseException:
             conn.rollback()

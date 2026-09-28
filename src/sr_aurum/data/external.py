@@ -33,7 +33,7 @@ from typing import TYPE_CHECKING, Final
 import numpy as np
 import pandas as pd
 
-from sr_aurum.data.candles import CandleInvalid, InsertReport, to_scaled
+from sr_aurum.data.candles import CandleInvalid, InsertReport, insert_new_rows, to_scaled
 from sr_aurum.data.download import DumpFormatError, Fetcher, FetchError
 from sr_aurum.data.timeframes import DAY_MS, day_ms, ms_date
 
@@ -256,20 +256,15 @@ def insert_daily(
     if conn.in_transaction:
         raise RuntimeError("insert_daily maneja su propia transaccion; hay una abierta")
     series = f"{meta.source}:{meta.symbol}"
-    before = conn.total_changes
     try:
         conn.execute("BEGIN")
-        conn.executemany(_INSERT_SQL, [(meta.source, meta.symbol, *astuple(b)) for b in bars])
-        n_new = conn.total_changes - before
-        if n_new < len(bars):
-            lo = min(b.date_ms for b in bars)
-            hi = max(b.date_ms for b in bars) + 1
-            stored = {r[0]: tuple(r) for r in conn.execute(_SELECT_SQL, (meta.source, meta.symbol, lo, hi))}
-            for b in bars:
-                if stored.get(b.date_ms) != astuple(b):
-                    raise ExternalConflict(
-                        f"{series} {ms_date(b.date_ms)}: guardado={stored.get(b.date_ms)} nuevo={astuple(b)}"
-                    )
+        n_new, conflict = insert_new_rows(
+            conn, _INSERT_SQL, _SELECT_SQL, (meta.source, meta.symbol), [astuple(b) for b in bars]
+        )
+        if conflict is not None:
+            raise ExternalConflict(
+                f"{series} {ms_date(conflict.key)}: guardado={conflict.stored} nuevo={conflict.new}"
+            )
         conn.execute(
             _META_SQL,
             (

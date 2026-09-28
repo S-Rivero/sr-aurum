@@ -20,9 +20,11 @@ from sr_aurum.data.candles import (
     Candle,
     CandleConflict,
     CandleInvalid,
+    RowConflict,
     count_candles,
     delete_series,
     insert_candles,
+    insert_new_rows,
     iter_candles,
     read_candles,
     series_bounds,
@@ -402,3 +404,68 @@ def test_series_bounds_and_delete(conn):
     assert series_bounds(conn, "spot", "BTCUSDT") == (_T0, _T0 + 3 * _MIN)
     assert delete_series(conn, "spot", "BTCUSDT") == 4
     assert series_bounds(conn, "spot", "BTCUSDT") is None
+
+
+# ---------------------------------------------------------------------------
+# insert_new_rows: la unica copia de "insertar sin pisar y verificar conflicto"
+# ---------------------------------------------------------------------------
+
+_ROWS_DDL = "CREATE TABLE t (scope TEXT, k INTEGER, v INTEGER, PRIMARY KEY (scope, k))"
+_ROWS_INSERT = "INSERT INTO t (scope, k, v) VALUES (?, ?, ?) ON CONFLICT DO NOTHING"
+_ROWS_SELECT = "SELECT k, v FROM t WHERE scope = ? AND k >= ? AND k < ? ORDER BY k"
+
+
+@pytest.fixture
+def rows_conn(tmp_path):
+    c = sqlite3.connect(tmp_path / "rows.db")
+    c.execute(_ROWS_DDL)
+    c.commit()
+    yield c
+    c.close()
+
+
+def _insert_rows(conn, rows, scope=("a",)):
+    conn.execute("BEGIN")
+    try:
+        return insert_new_rows(conn, _ROWS_INSERT, _ROWS_SELECT, scope, rows)
+    finally:
+        conn.commit()
+
+
+def test_insert_new_rows_counts_new_and_identical(rows_conn):
+    assert _insert_rows(rows_conn, [(1, 10), (2, 20)]) == (2, None)
+    assert _insert_rows(rows_conn, [(1, 10), (2, 20), (3, 30)]) == (1, None)
+    assert _insert_rows(rows_conn, []) == (0, None)
+
+
+def test_insert_new_rows_reports_the_first_differing_row(rows_conn):
+    _insert_rows(rows_conn, [(1, 10), (2, 20), (3, 30)])
+    n_new, conflict = _insert_rows(rows_conn, [(1, 10), (2, 21), (3, 31), (4, 40)])
+    assert n_new == 1
+    assert conflict == RowConflict(key=2, stored=(2, 20), new=(2, 21))
+
+
+def test_insert_new_rows_edges_of_the_reread_range(rows_conn):
+    """El rango releido es [min, max + 1): la ultima clave del lote tambien se compara."""
+    _insert_rows(rows_conn, [(1, 10), (5, 50)])
+    _, conflict = _insert_rows(rows_conn, [(1, 10), (5, 51)])
+    assert conflict == RowConflict(key=5, stored=(5, 50), new=(5, 51))
+    _, conflict = _insert_rows(rows_conn, [(1, 11), (5, 50)])
+    assert conflict == RowConflict(key=1, stored=(1, 10), new=(1, 11))
+
+
+def test_insert_new_rows_duplicate_key_inside_the_batch(rows_conn):
+    """Dos filas con la misma clave y distinto contenido en un mismo lote: conflicto."""
+    _, conflict = _insert_rows(rows_conn, [(7, 70), (7, 71)])
+    assert conflict == RowConflict(key=7, stored=(7, 70), new=(7, 71))
+
+
+def test_insert_new_rows_is_scoped(rows_conn):
+    _insert_rows(rows_conn, [(1, 10)], scope=("a",))
+    assert _insert_rows(rows_conn, [(1, 99)], scope=("b",)) == (1, None)
+
+
+def test_insert_new_rows_requires_the_callers_transaction(rows_conn):
+    with pytest.raises(RuntimeError, match="transaccion"):
+        insert_new_rows(rows_conn, _ROWS_INSERT, _ROWS_SELECT, ("a",), [(1, 10)])
+    assert rows_conn.execute("SELECT count(*) FROM t").fetchone()[0] == 0

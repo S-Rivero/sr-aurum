@@ -390,6 +390,12 @@ class InsertReport:
     inserted: int
     skipped_identical: int
 
+@dataclass(frozen=True, slots=True)
+class RowConflict:
+    key: int; stored: tuple | None; new: tuple
+
+def insert_new_rows(conn, insert_sql: str, select_sql: str, scope: tuple,
+                    rows: Sequence[tuple]) -> tuple[int, RowConflict | None]
 def insert_candles(conn, venue: str, symbol: str, candles: Sequence[Candle],
                    *, batch_size: int = 50_000) -> InsertReport
 def read_candles(conn, venue: str, symbol: str, start_ms: int, end_ms: int) -> pd.DataFrame
@@ -399,6 +405,13 @@ def count_candles(conn, venue: str, symbol: str, start_ms: int, end_ms: int) -> 
 def delete_series(conn, venue: str, symbol: str) -> int
 ```
 
+- `insert_new_rows` es **la unica copia** del algoritmo "insertar sin pisar
+  y verificar conflicto" (hallazgo 5 del design-reviewer): `executemany` con
+  `ON CONFLICT DO NOTHING`, delta de `total_changes`, relectura del rango
+  `[min, max + 1)` y comparacion fila por fila. Corre dentro de la
+  transaccion de quien llama y devuelve `(filas nuevas, primer conflicto)`.
+  `insert_candles`, `insert_funding` e `insert_daily` la usan y conservan
+  cada una su `BEGIN/commit/rollback`, su excepcion y su mensaje.
 - `insert_candles` (F1.2): `executemany` con `INSERT ... ON CONFLICT DO NOTHING`,
   **una transaccion por lote** de `batch_size`; si un lote falla se hace
   rollback de ese lote entero y se relanza. Si `changes()` es menor que el

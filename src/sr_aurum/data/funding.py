@@ -27,7 +27,7 @@ from typing import TYPE_CHECKING, Any, Final
 import numpy as np
 import pandas as pd
 
-from sr_aurum.data.candles import CandleInvalid, InsertReport, to_scaled
+from sr_aurum.data.candles import CandleInvalid, InsertReport, insert_new_rows, to_scaled
 from sr_aurum.data.download import Fetcher, FetchError, SyncFailure
 from sr_aurum.data.timeframes import day_ms
 
@@ -233,21 +233,16 @@ def insert_funding(
         raise RuntimeError("insert_funding maneja su propia transaccion; hay una abierta")
     if not events:
         return InsertReport(inserted=0, skipped_identical=0)
-    before = conn.total_changes
     try:
         conn.execute("BEGIN")
-        conn.executemany(_INSERT_SQL, [(venue, symbol, *astuple(e)) for e in events])
-        n_new = conn.total_changes - before
-        if n_new < len(events):
-            lo = min(e.funding_time_ms for e in events)
-            hi = max(e.funding_time_ms for e in events) + 1
-            stored = {r[0]: tuple(r) for r in conn.execute(_SELECT_SQL, (venue, symbol, lo, hi))}
-            for e in events:
-                if stored.get(e.funding_time_ms) != astuple(e):
-                    raise FundingConflict(
-                        f"{venue} {symbol} fundingTime={e.funding_time_ms}: "
-                        f"almacenado={stored.get(e.funding_time_ms)} nuevo={astuple(e)}"
-                    )
+        n_new, conflict = insert_new_rows(
+            conn, _INSERT_SQL, _SELECT_SQL, (venue, symbol), [astuple(e) for e in events]
+        )
+        if conflict is not None:
+            raise FundingConflict(
+                f"{venue} {symbol} fundingTime={conflict.key}: "
+                f"almacenado={conflict.stored} nuevo={conflict.new}"
+            )
         conn.commit()
     except BaseException:
         conn.rollback()
