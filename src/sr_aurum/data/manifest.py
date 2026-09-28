@@ -140,13 +140,16 @@ def load_known_gaps(path: str | Path) -> list[KnownGapEntry]:
 
 MIN_CROSSVAL: Final = 15  # F1.9: el manifiesto lo asegura, no el codigo que lo consume
 DEFAULT_MAX_GAP_DAYS: Final = 10
+DEFAULT_PUBLICATION_LAG_DAYS: Final = 1
 
 
 class ExternalSeries(_Strict):
     """
     Una serie diaria externa. `daily_since` es desde cuando la serie es diaria
     (lo anterior se descarta y se cuenta); `max_gap_days`, el salto maximo en
-    dias corridos dentro de la parte diaria.
+    dias corridos dentro de la parte diaria; `publication_lag_days`, a los
+    cuantos dias corridos esta disponible el dato fechado `d` (en `d + lag`,
+    a las 00:00 UTC). Nunca 0: el cierre de `d` no se conoce al empezar `d`.
     """
 
     source: Literal["stooq", "fred", "csv"]
@@ -156,6 +159,7 @@ class ExternalSeries(_Strict):
     role: Literal["gold_validation", "crossval", "control"]
     daily_since: date | None = None
     max_gap_days: int = DEFAULT_MAX_GAP_DAYS
+    publication_lag_days: int = DEFAULT_PUBLICATION_LAG_DAYS
     note: str = ""
 
     @field_validator("symbol")
@@ -172,6 +176,13 @@ class ExternalSeries(_Strict):
     def _gap(cls, v: int) -> int:
         if v <= 0:
             raise ValueError(f"max_gap_days debe ser positivo: {v}")
+        return v
+
+    @field_validator("publication_lag_days")
+    @classmethod
+    def _lag(cls, v: int) -> int:
+        if v < 1:
+            raise ValueError(f"publication_lag_days tiene que ser al menos 1 (con 0 hay look-ahead): {v}")
         return v
 
 

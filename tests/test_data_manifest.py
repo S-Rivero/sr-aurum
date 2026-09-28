@@ -281,3 +281,28 @@ def test_external_minimum_counts_only_crossval(tmp_path):
     others = [f"  - {{source: fred, symbol: C{i}, name: c, kind: price, role: control}}" for i in range(3)]
     with pytest.raises(ValueError, match="14 series crossval"):
         load_external(_external_file(tmp_path, 14, *others))
+
+
+def test_publication_lag_defaults_to_one_and_zero_is_look_ahead():
+    assert (
+        ExternalSeries(
+            source="fred", symbol="X1", name="x", kind="price", role="crossval"
+        ).publication_lag_days
+        == 1
+    )
+    with pytest.raises(ValidationError, match="look-ahead"):
+        ExternalSeries(
+            source="fred", symbol="X1", name="x", kind="price", role="crossval", publication_lag_days=0
+        )
+
+
+def test_shipped_weekly_series_have_lag_14_and_market_close_series_lag_1():
+    """
+    Lags conservadores, sin medir (seccion 11): 14 para las publicaciones
+    semanales (H.10 de la Fed y EIA), 1 para los cierres de mercado.
+    """
+    lags = {e.symbol: e.publication_lag_days for e in load_external(_CONFIG / "external.yaml")}
+    weekly = {"DEXUSEU", "DEXJPUS", "DEXUSUK", "DTWEXBGS", "DCOILWTICO", "DCOILBRENTEU", "DHHNGSP"}
+    assert {s for s, lag in lags.items() if lag == 14} == weekly
+    assert all(lag == 1 for s, lag in lags.items() if s not in weekly)
+    assert "^SPX" not in lags  # renombrado por Stooq, ver external.yaml

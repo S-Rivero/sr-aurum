@@ -9,13 +9,14 @@ del archivo real (ver fixtures/external/make_stooq_fixture.py).
 from __future__ import annotations
 
 import hashlib
-import sqlite3
 import urllib.parse
 from datetime import date
 
 import numpy as np
 import pandas as pd
 import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
 from sr_aurum.data.candles import SCALE
 from sr_aurum.data.download import DumpFormatError, FetchError
@@ -23,6 +24,7 @@ from sr_aurum.data.external import (
     DailyBar,
     ExternalConflict,
     ExternalFrequencyError,
+    available_bars,
     fetch_fred,
     fred_url,
     insert_daily,
@@ -51,6 +53,7 @@ _D14, _D15, _D18 = _ms(date(2024, 3, 14)), _ms(date(2024, 3, 15)), _ms(date(2024
 
 _WIDE = "12345678901.12345678"  # 19 digitos significativos: float64 no los representa
 _WIDE_SCALED = 1_234_567_890_112_345_678
+_NOW = _ms(date(2030, 1, 1)) + 123  # "ahora" de los tests de sync: todo lo del fixture ya esta disponible
 
 
 def _gold_text() -> str:
@@ -437,8 +440,8 @@ def test_insert_refuses_an_open_transaction_and_keeps_the_callers_work(conn):
     """Sin la guarda, el rollback de insert_daily desharia el trabajo de quien llama (EXT-M19)."""
     conn.execute("BEGIN")
     conn.execute(
-        "INSERT INTO external_meta (source, symbol, name, kind, role, fetched_at_ms, rows_discarded)"
-        " VALUES ('fred', 'OTRA', 'o', 'price', 'crossval', 0, 0)"
+        "INSERT INTO external_meta (source, symbol, name, kind, role, fetched_at_ms, rows_discarded,"
+        " publication_lag_days) VALUES ('fred', 'OTRA', 'o', 'price', 'crossval', 0, 0, 1)"
     )
     with pytest.raises(RuntimeError, match="transaccion"):
         _insert(conn, [_bar(_D14)])
@@ -458,21 +461,66 @@ def _stored(conn, bars, meta=None):
     return m.source, m.symbol
 
 
-def test_read_is_half_open(conn):
-    """[start, end): quien pide hasta t no recibe la barra fechada en t (EXT-M18)."""
+def _ms_index(df) -> list[int]:
+    return [int(t.value // 1_000_000) for t in df.index]
+
+
+def test_read_is_half_open_on_availability(conn):
+    """
+    [start, end) sobre la disponibilidad (EXT-M18). Con el lag por defecto (1),
+    la barra del 14 esta disponible el 15: quien pide hasta el 15 no la ve.
+    """
     src, sym = _stored(conn, [_bar(_D14), _bar(_D15)])
-    df = read_daily(conn, src, sym, _D14, _D15)
-    assert [int(t.value // 1_000_000) for t in df.index] == [_D14]
-    df = read_daily(conn, src, sym, _D15, _D15 + _DAY)
-    assert [int(t.value // 1_000_000) for t in df.index] == [_D15]  # start inclusivo
+    assert read_daily(conn, src, sym, _D14, _D15).empty
+    assert _ms_index(read_daily(conn, src, sym, _D15, _D15 + _DAY)) == [_D15]  # start inclusivo
+    assert _ms_index(read_daily(conn, src, sym, _D15, _D15 + 2 * _DAY)) == [_D15, _D15 + _DAY]
 
 
-def test_read_index_is_the_exact_utc_date(conn):
-    """El cierre de un dia no puede quedar indexado un dia antes (EXT-M24)."""
+def test_read_index_is_availability_and_date_is_the_source_date(conn):
+    """El indice es fecha + lag (EXT-M24); la fecha de la fuente queda en `date`, para auditar."""
     src, sym = _stored(conn, [_bar(_D14), _bar(_D15)])
     df = read_daily(conn, src, sym, 0, 2**62)
-    assert list(df.index) == [pd.Timestamp("2024-03-14", tz="UTC"), pd.Timestamp("2024-03-15", tz="UTC")]
-    assert df.index.name == "date"
+    assert df.index.name == "available_at"
+    assert list(df.index) == [pd.Timestamp("2024-03-15", tz="UTC"), pd.Timestamp("2024-03-16", tz="UTC")]
+    assert list(df["date"]) == [pd.Timestamp("2024-03-14", tz="UTC"), pd.Timestamp("2024-03-15", tz="UTC")]
+    assert df.attrs["publication_lag_days"] == 1
+
+
+def test_bar_is_invisible_until_date_plus_lag(conn):
+    """Una serie semanal con lag 14: el dato del 14 no existe para nadie antes del 28."""
+    meta = _gold_meta(daily_since=None, publication_lag_days=14)
+    src, sym = _stored(conn, [_bar(_D14)], meta=meta)
+    available = _D14 + 14 * _DAY
+    assert read_daily(conn, src, sym, 0, available).empty
+    assert _ms_index(read_daily(conn, src, sym, 0, available + 1)) == [available]
+
+
+@settings(max_examples=60, deadline=None)
+@given(
+    days=st.lists(st.integers(0, 60), min_size=1, max_size=25, unique=True),
+    lag=st.integers(1, 20),
+    t_day=st.integers(0, 90),
+    t_offset=st.integers(0, _DAY - 1),
+)
+def test_read_is_truncation_invariant(tmp_path_factory, days, lag, t_day, t_offset):
+    """
+    Invariante 1 sobre las series externas: lo que se lee hasta t es prefijo
+    de la lectura completa, y ninguna fila esta disponible en t o despues. El
+    lag no se puede apagar: una barra fechada d nunca aparece antes de d + lag.
+    """
+    conn = open_external_db(tmp_path_factory.mktemp("trunc") / "e.db")
+    try:
+        bars = [_bar(_D14 + d * _DAY) for d in sorted(days)]
+        meta = _gold_meta(daily_since=None, publication_lag_days=lag)
+        _insert(conn, bars, meta=meta)
+        t = _D14 + t_day * _DAY + t_offset
+        part = read_daily(conn, meta.source, meta.symbol, 0, t)
+        full = read_daily(conn, meta.source, meta.symbol, 0, 2**62)
+    finally:
+        conn.close()
+    pd.testing.assert_frame_equal(part, full[full.index < pd.Timestamp(t, unit="ms", tz="UTC")])
+    assert all(ts < pd.Timestamp(t, unit="ms", tz="UTC") for ts in part.index)
+    assert all(full.index == full["date"] + pd.Timedelta(days=lag))
 
 
 def test_read_keeps_integers_above_2_pow_53(conn):
@@ -495,8 +543,8 @@ def test_kind_travels_with_the_frame(conn):
 
 
 def test_read_empty_range_and_unknown_series(conn):
-    src, sym = _stored(conn, [_bar(_D14)])
-    assert read_daily(conn, src, sym, _D15, _D18).empty
+    src, sym = _stored(conn, [_bar(_D14)])  # disponible el 15
+    assert read_daily(conn, src, sym, _D15 + _DAY, _D18).empty
     with pytest.raises(KeyError, match="fred:DGS10"):
         read_daily(conn, "fred", "DGS10", 0, 2**62)
 
@@ -534,7 +582,7 @@ def test_sync_external_ingests_and_records_provenance(conn, tmp_path):
         [gold, _fred_meta()],
         raw_dir=raw,
         http=_fred_http({"DGS10": fred_payload}),
-        now_ms=1_700_000_000_123,
+        now_ms=_NOW,
     )
     assert result.failures == [] and result.pending == []
     gold_rep, fred_rep = result.reports
@@ -544,12 +592,12 @@ def test_sync_external_ingests_and_records_provenance(conn, tmp_path):
     meta = dict(conn.execute("SELECT symbol, file_sha256 FROM external_meta").fetchall())
     assert meta["XAUUSD"] == hashlib.sha256(path.read_bytes()).hexdigest()
     assert meta["DGS10"] == hashlib.sha256(fred_payload).hexdigest()
-    assert {r[0] for r in conn.execute("SELECT fetched_at_ms FROM external_meta")} == {1_700_000_000_123}
+    assert {r[0] for r in conn.execute("SELECT fetched_at_ms FROM external_meta")} == {_NOW}
 
 
 def test_sync_external_lists_missing_manual_files_as_pending(conn, tmp_path):
     spx = ExternalSeries(source="stooq", symbol="^SPX", name="SPX", kind="price", role="crossval")
-    result = sync_external(conn, [spx], raw_dir=tmp_path, http=_fred_http({}), now_ms=0)
+    result = sync_external(conn, [spx], raw_dir=tmp_path, http=_fred_http({}), now_ms=_NOW)
     assert result.reports == [] and result.failures == []
     assert len(result.pending) == 1 and "^spx_d.csv" in result.pending[0]
     assert local_path(spx, tmp_path).name == "^spx_d.csv"  # el nombre con que baja Stooq
@@ -560,7 +608,7 @@ def test_sync_external_honors_max_gap_days_from_the_manifest(conn, tmp_path, max
     """Viernes 15 a martes 19: salto de 4 dias. Con max 3 falla, con max 4 entra (EXT-M29)."""
     payload = _fred("DGS10", "2024-03-15,4.3", "2024-03-19,4.2").encode()
     meta = _fred_meta(max_gap_days=max_gap)
-    result = sync_external(conn, [meta], raw_dir=tmp_path, http=_fred_http({"DGS10": payload}), now_ms=0)
+    result = sync_external(conn, [meta], raw_dir=tmp_path, http=_fred_http({"DGS10": payload}), now_ms=_NOW)
     assert (len(result.reports), len(result.failures)) == ((1, 0) if ok else (0, 1))
     if not ok:
         assert result.failures[0].error_type == "ExternalFrequencyError"
@@ -597,7 +645,7 @@ def test_sync_external_isolates_each_series_error(conn, tmp_path, case, error_ty
         routes["DGS10"] = FetchError("503 despues de los reintentos")
     else:
         routes["DGS10"] = _conflicting_payload(conn)
-    result = sync_external(conn, manifest, raw_dir=raw, http=_fred_http(routes), now_ms=0)
+    result = sync_external(conn, manifest, raw_dir=raw, http=_fred_http(routes), now_ms=_NOW)
     assert [r.symbol for r in result.reports] == ["VIXCLS"]
     (f,) = result.failures
     assert (f.source, f.symbol, f.error_type) == ("fred", "DGS10", error_type)
@@ -611,7 +659,7 @@ def test_sync_external_unexpected_error_propagates(conn, tmp_path):
             [_fred_meta()],
             raw_dir=tmp_path,
             http=_fred_http({"DGS10": TypeError("bug simulado")}),
-            now_ms=0,
+            now_ms=_NOW,
         )
 
 
@@ -619,13 +667,55 @@ def test_sync_external_reads_stooq_without_network(conn, tmp_path):
     calls: list[str] = []
     gold = _gold_meta()
     _write_local(gold, tmp_path, _gold_text())
-    sync_external(conn, [gold], raw_dir=tmp_path, http=lambda url: calls.append(url), now_ms=0)
+    sync_external(conn, [gold], raw_dir=tmp_path, http=lambda url: calls.append(url), now_ms=_NOW)
     assert calls == []
 
 
-def test_rows_discarded_is_checked_by_schema(conn):
-    with pytest.raises(sqlite3.IntegrityError, match="CHECK"):
-        conn.execute(
-            "INSERT INTO external_meta (source, symbol, name, kind, role, fetched_at_ms, rows_discarded)"
-            " VALUES ('fred', 'X', 'x', 'price', 'crossval', 0, -1)"
-        )
+# ---------------------------------------------------------------------------
+# Disponibilidad al ingerir
+# ---------------------------------------------------------------------------
+
+
+def test_available_bars_boundary():
+    """Una barra fechada d entra si d + lag <= now: en el instante d + lag ya esta disponible."""
+    bars = [_bar(_D14), _bar(_D15)]
+    kept, dropped = available_bars(bars, lag_days=1, now_ms=_D15)
+    assert ([b.date_ms for b in kept], dropped) == ([_D14], 1)
+    kept, dropped = available_bars(bars, lag_days=1, now_ms=_D15 - 1)
+    assert (kept, dropped) == ([], 2)
+
+
+def test_session_in_progress_is_not_ingested_and_is_counted(conn, tmp_path):
+    """
+    Un CSV de Stooq bajado con el mercado abierto trae la sesion de hoy a
+    medias: no entra al store (su valor no es el cierre) y el reporte lo
+    cuenta. Lo ya cerrado si entra.
+    """
+    gold = _gold_meta(daily_since=None)
+    text = _stooq("2024-03-13,1,1,1,1", "2024-03-14,1,1,1,1", "2024-03-15,1,2,1,2")
+    _write_local(gold, tmp_path, text)
+    now = _D15 + 10 * 3_600_000  # viernes 15 a las 10:00 UTC, con la sesion del 15 abierta
+    (rep,) = sync_external(conn, [gold], raw_dir=tmp_path, http=_fred_http({}), now_ms=now).reports
+    assert (rep.inserted, rep.rows_not_yet_available, rep.last_date) == (2, 1, date(2024, 3, 14))
+    assert _rows(conn, "SELECT max(date_ms) FROM external_daily") == [(_D14,)]
+    # al dia siguiente, la sesion del 15 ya cerro y entra sin conflicto
+    (rep,) = sync_external(conn, [gold], raw_dir=tmp_path, http=_fred_http({}), now_ms=_D15 + _DAY).reports
+    assert (rep.inserted, rep.skipped_identical, rep.rows_not_yet_available) == (1, 2, 0)
+
+
+def test_weekly_series_with_lag_14_keeps_the_last_two_weeks_out(conn, tmp_path):
+    payload = _fred("DEXUSEU", "2024-03-01,1.08", "2024-03-04,1.09", "2024-03-05,1.10").encode()
+    meta = ExternalSeries(
+        source="fred",
+        symbol="DEXUSEU",
+        name="usd/eur",
+        kind="price",
+        role="crossval",
+        publication_lag_days=14,
+    )
+    now = _ms(date(2024, 3, 18))
+    (rep,) = sync_external(
+        conn, [meta], raw_dir=tmp_path, http=_fred_http({"DEXUSEU": payload}), now_ms=now
+    ).reports
+    assert (rep.inserted, rep.rows_not_yet_available) == (2, 1)  # el 04 esta disponible justo el 18
+    assert _rows(conn, "SELECT publication_lag_days FROM external_meta") == [(14,)]

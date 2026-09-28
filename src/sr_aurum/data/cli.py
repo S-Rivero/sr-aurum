@@ -141,9 +141,14 @@ def _cmd_external(args, parser, *, http: Fetcher, clock: Clock, out: TextIO) -> 
         discarded = (
             f", {r.rows_discarded} filas previas a la parte diaria descartadas" if r.rows_discarded else ""
         )
+        not_yet = (
+            f", {r.rows_not_yet_available} todavia no disponibles (fecha + lag > ahora)"
+            if r.rows_not_yet_available
+            else ""
+        )
         print(
             f"  {r.source}:{r.symbol}: {r.inserted} dias nuevos, {r.skipped_identical} identicos, "
-            f"{r.first_date} a {r.last_date}{discarded}",
+            f"{r.first_date} a {r.last_date}{discarded}{not_yet}",
             file=out,
         )
     if result.pending:

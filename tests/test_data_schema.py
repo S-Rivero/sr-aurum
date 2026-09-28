@@ -358,7 +358,7 @@ def test_external_unknown_source_is_rejected_by_check(external, source):
         _insert_daily(external, source=source)
 
 
-_META_COLS = "source, symbol, name, kind, role, fetched_at_ms"
+_META_COLS = "source, symbol, name, kind, role, fetched_at_ms, publication_lag_days"
 
 
 def test_external_meta_rows_discarded_is_required(external):
@@ -368,23 +368,23 @@ def test_external_meta_rows_discarded_is_required(external):
     """
     with pytest.raises(sqlite3.IntegrityError, match="NOT NULL"):
         external.execute(
-            f"INSERT INTO external_meta ({_META_COLS}) VALUES ('fred', 'A', 'a', 'price', 'crossval', 0)"
+            f"INSERT INTO external_meta ({_META_COLS}) VALUES ('fred', 'A', 'a', 'price', 'crossval', 0, 1)"
         )
     with pytest.raises(sqlite3.IntegrityError, match="NOT NULL"):
         external.execute(
             f"INSERT INTO external_meta ({_META_COLS}, rows_discarded)"
-            " VALUES ('fred', 'B', 'b', 'price', 'crossval', 0, NULL)"
+            " VALUES ('fred', 'B', 'b', 'price', 'crossval', 0, 1, NULL)"
         )
 
 
 def test_external_meta_rows_discarded_is_non_negative_and_daily_since_is_optional(external):
     external.execute(
         f"INSERT INTO external_meta ({_META_COLS}, daily_since, rows_discarded)"
-        " VALUES ('stooq', 'XAUUSD', 'oro', 'price', 'gold_validation', 0, '1969-06-02', 717)"
+        " VALUES ('stooq', 'XAUUSD', 'oro', 'price', 'gold_validation', 0, 1, '1969-06-02', 717)"
     )
     external.execute(
         f"INSERT INTO external_meta ({_META_COLS}, rows_discarded)"
-        " VALUES ('fred', 'C', 'c', 'price', 'crossval', 0, 0)"
+        " VALUES ('fred', 'C', 'c', 'price', 'crossval', 0, 1, 0)"
     )
     rows = {
         r[0]: (r[1], r[2])
@@ -394,8 +394,26 @@ def test_external_meta_rows_discarded_is_non_negative_and_daily_since_is_optiona
     with pytest.raises(sqlite3.IntegrityError, match="CHECK"):
         external.execute(
             f"INSERT INTO external_meta ({_META_COLS}, rows_discarded)"
-            " VALUES ('fred', 'D', 'd', 'price', 'crossval', 0, -1)"
+            " VALUES ('fred', 'D', 'd', 'price', 'crossval', 0, 1, -1)"
         )
+
+
+def test_external_meta_publication_lag_is_required_and_at_least_one(external):
+    """Un lag omitido o 0 haria disponible el cierre de d desde el principio de d: look-ahead."""
+    cols = "source, symbol, name, kind, role, fetched_at_ms, rows_discarded"
+    with pytest.raises(sqlite3.IntegrityError, match="NOT NULL"):
+        external.execute(
+            f"INSERT INTO external_meta ({cols}) VALUES ('fred', 'E', 'e', 'price', 'crossval', 0, 0)"
+        )
+    with pytest.raises(sqlite3.IntegrityError, match="CHECK"):
+        external.execute(
+            f"INSERT INTO external_meta ({cols}, publication_lag_days)"
+            " VALUES ('fred', 'F', 'f', 'price', 'crossval', 0, 0, 0)"
+        )
+    external.execute(
+        f"INSERT INTO external_meta ({cols}, publication_lag_days)"
+        " VALUES ('fred', 'G', 'g', 'price', 'crossval', 0, 0, 14)"
+    )
 
 
 @pytest.mark.parametrize("col,val", [("kind", "ratio"), ("role", "trading")])
@@ -404,8 +422,8 @@ def test_external_meta_domains(external, col, val):
     row[col] = val
     with pytest.raises(sqlite3.IntegrityError, match="CHECK"):
         external.execute(
-            "INSERT INTO external_meta (source, symbol, name, kind, role, fetched_at_ms, rows_discarded)"
-            " VALUES (?, ?, ?, ?, ?, 0, 0)",
+            "INSERT INTO external_meta (source, symbol, name, kind, role, fetched_at_ms, rows_discarded,"
+            " publication_lag_days) VALUES (?, ?, ?, ?, ?, 0, 0, 1)",
             list(row.values()),
         )
 

@@ -125,6 +125,9 @@ CREATE TABLE external_meta (
     -- frecuencia se descartaron (oro de Stooq: 717, trimestrales y mensuales).
     daily_since    TEXT,
     rows_discarded INTEGER NOT NULL CHECK (rows_discarded >= 0),
+    -- El dato fechado d esta disponible en d + publication_lag_days (00:00 UTC).
+    -- read_daily indexa por esa disponibilidad; nunca 0 (look-ahead).
+    publication_lag_days INTEGER NOT NULL CHECK (publication_lag_days >= 1),
     PRIMARY KEY (source, symbol)
 );
 """

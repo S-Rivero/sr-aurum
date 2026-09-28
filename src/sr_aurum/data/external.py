@@ -30,6 +30,7 @@ from datetime import date
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
+import numpy as np
 import pandas as pd
 
 from sr_aurum.data.candles import CandleInvalid, InsertReport, to_scaled
@@ -234,10 +235,11 @@ _SELECT_SQL: Final = (
 )
 _META_SQL: Final = (
     "INSERT INTO external_meta (source, symbol, name, kind, role, file_sha256, fetched_at_ms,"
-    " daily_since, rows_discarded) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+    " daily_since, rows_discarded, publication_lag_days) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
     " ON CONFLICT (source, symbol) DO UPDATE SET name = excluded.name, kind = excluded.kind,"
     " role = excluded.role, file_sha256 = excluded.file_sha256, fetched_at_ms = excluded.fetched_at_ms,"
-    " daily_since = excluded.daily_since, rows_discarded = excluded.rows_discarded"
+    " daily_since = excluded.daily_since, rows_discarded = excluded.rows_discarded,"
+    " publication_lag_days = excluded.publication_lag_days"
 )
 
 
@@ -285,6 +287,7 @@ def insert_daily(
                 fetched_at_ms,
                 None if meta.daily_since is None else meta.daily_since.isoformat(),
                 rows_discarded,
+                meta.publication_lag_days,
             ),
         )
         conn.commit()
@@ -298,27 +301,53 @@ def read_daily(
     conn: sqlite3.Connection, source: str, symbol: str, start_ms: int, end_ms: int
 ) -> pd.DataFrame:
     """
-    Barras de `[start_ms, end_ms)`, en enteros escalados (1e-8): open/high/low
-    Int64 nullable, close int64. `df.attrs["kind"]` lleva el `kind` de la
-    serie: un rendimiento o un nivel no se trata como un precio sin decirlo.
+    Barras DISPONIBLES en `[start_ms, end_ms)`, indexadas por disponibilidad.
+
+    El dato fechado `d` esta disponible recien en `d + publication_lag_days`
+    (00:00 UTC): ese es el indice (`available_at`), y el rango se aplica sobre
+    el. Siempre, sin opcion de apagarlo: leer por fecha de la fuente seria
+    look-ahead. La fecha de la fuente queda en la columna `date`, para auditar.
+
+    Enteros escalados (1e-8): open/high/low Int64 nullable, close int64.
+    `attrs` lleva `kind` (un rendimiento o un nivel no se trata como precio sin
+    decirlo) y `publication_lag_days`.
     """
     meta = conn.execute(
-        "SELECT kind FROM external_meta WHERE source = ? AND symbol = ?", (source, symbol)
+        "SELECT kind, publication_lag_days FROM external_meta WHERE source = ? AND symbol = ?",
+        (source, symbol),
     ).fetchone()
     if meta is None:
         raise KeyError(f"serie externa desconocida: {source}:{symbol}")
-    rows = conn.execute(_SELECT_SQL, (source, symbol, start_ms, end_ms)).fetchall()
+    kind, lag_days = meta[0], meta[1]
+    lag_ms = lag_days * _DAY_MS
+    rows = conn.execute(_SELECT_SQL, (source, symbol, start_ms - lag_ms, end_ms - lag_ms)).fetchall()
+    # Array int64 y no lista: con una lista vacia, to_datetime ignora unit y da segundos.
+    dates = np.array([r[0] for r in rows], dtype=np.int64)
     df = pd.DataFrame(
         {
+            "date": pd.to_datetime(dates, unit="ms", utc=True),
             "open": pd.array([r[1] for r in rows], dtype="Int64"),
             "high": pd.array([r[2] for r in rows], dtype="Int64"),
             "low": pd.array([r[3] for r in rows], dtype="Int64"),
             "close": pd.array([r[4] for r in rows], dtype="int64"),
         },
-        index=pd.DatetimeIndex(pd.to_datetime([r[0] for r in rows], unit="ms", utc=True), name="date"),
+        index=pd.DatetimeIndex(pd.to_datetime(dates + lag_ms, unit="ms", utc=True), name="available_at"),
     )
-    df.attrs["kind"] = meta[0]
+    df.attrs["kind"] = kind
+    df.attrs["publication_lag_days"] = lag_days
     return df
+
+
+def available_bars(bars: Sequence[DailyBar], *, lag_days: int, now_ms: int) -> tuple[list[DailyBar], int]:
+    """
+    (barras disponibles en `now_ms`, cuantas se descartaron). Una barra fechada
+    `d` no esta disponible si `d + lag_days > now`: por ejemplo, la sesion en
+    curso de un CSV de Stooq bajado con el mercado abierto. No entra al store:
+    su valor todavia no es el cierre.
+    """
+    lag_ms = lag_days * _DAY_MS
+    kept = [b for b in bars if b.date_ms + lag_ms <= now_ms]
+    return kept, len(bars) - len(kept)
 
 
 # ---------------------------------------------------------------------------
@@ -332,7 +361,8 @@ class ExternalReport:
     symbol: str
     inserted: int
     skipped_identical: int
-    rows_discarded: int
+    rows_discarded: int  # previas a daily_since
+    rows_not_yet_available: int  # fecha + publication_lag_days > now
     first_date: date | None
     last_date: date | None
 
@@ -389,9 +419,10 @@ def sync_external(
             sel = select_daily(
                 bars, series=series, daily_since=meta.daily_since, max_gap_days=meta.max_gap_days
             )
+            kept, not_yet = available_bars(sel.bars, lag_days=meta.publication_lag_days, now_ms=now_ms)
             rep = insert_daily(
                 conn,
-                sel.bars,
+                kept,
                 meta=meta,
                 file_sha256=sha,
                 fetched_at_ms=now_ms,
@@ -407,8 +438,9 @@ def sync_external(
                 inserted=rep.inserted,
                 skipped_identical=rep.skipped_identical,
                 rows_discarded=sel.rows_discarded,
-                first_date=_ms_date(sel.bars[0].date_ms) if sel.bars else None,
-                last_date=_ms_date(sel.bars[-1].date_ms) if sel.bars else None,
+                rows_not_yet_available=not_yet,
+                first_date=_ms_date(kept[0].date_ms) if kept else None,
+                last_date=_ms_date(kept[-1].date_ms) if kept else None,
             )
         )
     return ExternalSyncResult(reports=reports, pending=pending, failures=failures)

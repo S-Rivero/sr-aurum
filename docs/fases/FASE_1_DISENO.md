@@ -794,6 +794,23 @@ def sync_external(conn, manifest: list[ExternalSeries], *, raw_dir: Path, http: 
   serie, la fecha, el valor guardado y el nuevo, y hace rollback (tambien de
   la meta). El reemplazo explicito queda para cuando aparezca una revision
   real (seccion 8).
+- **Disponibilidad (agregado despues del paso 10, observacion 1 del
+  mutation-tester):** el dato fechado `d` esta disponible recien en
+  `d + publication_lag_days`, a las 00:00 UTC. `date_ms` sigue siendo la
+  fecha de la fuente; la disponibilidad se aplica al leer y al ingerir:
+  - `read_daily` indexa por disponibilidad (`available_at`) y aplica
+    `[start_ms, end_ms)` sobre ella, **siempre, sin opcion de apagarlo**:
+    leer por fecha de la fuente seria look-ahead (el cierre del dia `d` no se
+    conoce a las 00:00 de `d`, y una serie semanal se publica dias despues).
+    La fecha de la fuente queda en la columna `date`, para auditar;
+    `attrs["publication_lag_days"]` lleva el lag. Guard:
+    `test_read_is_truncation_invariant` (property).
+  - `available_bars(bars, *, lag_days, now_ms)` descarta al ingerir las
+    barras con `fecha + lag > now` y las cuenta en
+    `ExternalReport.rows_not_yet_available`. Caso tipico: un CSV de Stooq
+    bajado con la sesion abierta trae la barra de hoy a medias; si entrara,
+    su valor no seria el cierre y la descarga siguiente chocaria con
+    `ExternalConflict`.
 - `read_daily` devuelve enteros escalados (`open/high/low` Int64 nullable,
   `close` int64) y `df.attrs["kind"]` con el `kind` de la serie.
 - `sync_external` aisla por serie exactamente `DumpFormatError`,
@@ -833,7 +850,9 @@ minimo: el manifiesto lo asegura, no el codigo que lo consume).
 comentarios es una lista vacia.
 
 `ExternalSeries` (paso 9) suma `daily_since: date | None = None`,
-`max_gap_days: int = 10` (positivo) y `note: str = ""`. El `symbol` se usa en
+`max_gap_days: int = 10` (positivo), `publication_lag_days: int = 1` (al
+menos 1: con 0 hay look-ahead; valores por serie en la seccion 11) y
+`note: str = ""`. El `symbol` se usa en
 un nombre de archivo (Stooq) y en una URL (FRED): tiene que matchear
 `[A-Za-z0-9^._-]{1,32}` y no contener `..`. `external.yaml` tiene la forma
 `series: [...]`.
@@ -1038,6 +1057,7 @@ CREATE TABLE external_meta (
     fetched_at_ms  INTEGER NOT NULL,
     daily_since    TEXT,              -- ISO; desde cuando la serie es diaria (paso 9)
     rows_discarded INTEGER NOT NULL CHECK (rows_discarded >= 0),   -- filas previas descartadas (paso 9)
+    publication_lag_days INTEGER NOT NULL CHECK (publication_lag_days >= 1),  -- d disponible en d + lag
     PRIMARY KEY (source, symbol)
 );
 ```
@@ -1143,10 +1163,13 @@ validacion cruzada tomada de `docs/research/RESULTADO_UNIVERSO.md` seccion 4:
 | fred | VIXCLS | level | crossval |
 | fred | DEXUSEU, DEXJPUS, DEXUSUK, DTWEXBGS | price | crossval |
 | fred | NIKKEI225, NASDAQCOM | price | crossval |
-| stooq | ^SPX, ^DAX, ^FTM | price | crossval |
+| stooq | ^DAX, ^FTM | price | crossval |
 | stooq | XAGUSD, HG.F, PL.F | price | crossval |
 
-Son 18 con `role: crossval`. **[SANTI]** confirmar o cambiar la lista; es
+Son 17 con `role: crossval` (eran 18). **`^SPX` se saco** despues del paso
+10: Stooq lo renombro a `^USLC` y no esta confirmado que sea el mismo
+indice; las acciones de EE.UU. las cubre `NASDAQCOM`. Con 17 se sigue
+cumpliendo el minimo de 15 de F1.9. **[SANTI]** confirmar o cambiar la lista; es
 config, cambiarla no toca codigo. **[VERIFICAR]** que cada `id` de FRED sea
 diario (varias series de commodities de FRED son mensuales, y `SP500` solo
 cubre diez años; por eso el S&P sale de Stooq).
@@ -1295,9 +1318,11 @@ valores por indicador, escritos en `docs/research/REFERENCIA_INDICADORES.md`.
    no NaN).
 4. `select_daily` descarta y cuenta lo anterior a `daily_since` y verifica
    que no haya saltos de mas de `max_gap_days` dias.
-5. `insert_daily` en una transaccion, con `external_meta` (hash, fecha,
-   `daily_since`, `rows_discarded`).
-6. `sync_external` devuelve `ExternalSyncResult` (reportes, pendientes y
+5. `available_bars` descarta y cuenta lo que todavia no esta disponible
+   (`fecha + publication_lag_days > now`).
+6. `insert_daily` en una transaccion, con `external_meta` (hash, fecha,
+   `daily_since`, `rows_discarded`, `publication_lag_days`).
+7. `sync_external` devuelve `ExternalSyncResult` (reportes, pendientes y
    fallas por serie); el CLI devuelve 1 si hay fallas.
 
 Camino de error: un CSV de Stooq con columnas en otro idioma o con separador
@@ -1382,6 +1407,9 @@ que sirve bytes desde `tests/fixtures/binance/` o falla a proposito.
 | `test_rate_sign_and_scale_roundtrip` **H** (tasas con signo, 8 decimales) | Exactitud | Tasa negativa perdida o escalada mal |
 | **external** | | |
 | `test_stooq_parse_fixture` / `test_fred_parse_dot_means_absent` | Filas ausentes, no NaN | Feriado convertido en precio cero |
+| `test_read_is_truncation_invariant` **H** (dias, lag y `t` aleatorios: `read_daily(0, t)` es prefijo de la lectura completa, ninguna fila disponible en `t` o despues, `available_at == date + lag`) | Invariante 1 sobre las series externas | El cierre de `d` visible desde las 00:00 de `d`; una serie semanal leida por su fecha |
+| `test_bar_is_invisible_until_date_plus_lag`, `test_read_is_half_open_on_availability`, `test_read_index_is_availability_and_date_is_the_source_date` | Semantica de disponibilidad de `read_daily` | Lag aplicado al reves o no aplicado |
+| `test_session_in_progress_is_not_ingested_and_is_counted`, `test_available_bars_boundary`, `test_weekly_series_with_lag_14_keeps_the_last_two_weeks_out` | Lo no disponible no entra al store y se cuenta | La sesion en curso de Stooq guardada como cierre |
 | `test_negative_close_is_allowed` | WTI 2020 | Un `CHECK (close > 0)` que rompe la ingesta del set de validacion |
 | `test_kind_is_persisted` | `kind` viaja con la serie | Research hace log-retornos sobre `DGS10` |
 | `test_unknown_source_rejected_by_manifest` | Validacion en el borde | Typo `stoq` ignorado |
@@ -1485,6 +1513,8 @@ Gates: `design-reviewer` despues del paso 10 sobre la estructura del paquete
 | El warmup del PSAR medido es grande (miles de velas en tendencias largas de 1d). | La medicion lo muestra. | Se toma el maximo observado mas margen y se documenta que un flip anterior al inicio de la carga no se puede reproducir: el guard de suficiencia pasa a exigir exactitud solo despues del primer flip dentro del warmup. |
 | Stooq cambia el formato del CSV o Santi baja otro. | `parse_stooq_csv` falla por cabecera. | Nombrar la cabecera esperada en el error. |
 | FRED revisa valores historicos (pasa con series economicas). | `insert_daily` lanza `ExternalConflict` en el re-sync, con la serie, la fecha, el valor guardado y el nuevo; nada se escribe de esa serie. | **Pendiente, a diseñar cuando aparezca una revision real** (decidido en el paso 9; en la primera corrida no hay contra que chocar). La idea: un reemplazo **explicito** (`--replace-external`), por serie, que deje el hash viejo y el nuevo auditables, lo que pide una columna mas en `external_meta` o una tabla de historial. Nunca automatico, y nunca en `candles`. |
+| **Look-ahead por las series externas:** el cierre del dia `d` fechado a las 00:00 de `d`, o una serie semanal leida por su fecha y no por su publicacion. | `test_read_is_truncation_invariant` sobre `read_daily`. | `read_daily` indexa por `fecha + publication_lag_days`, siempre; la ingesta descarta lo que todavia no esta disponible. Los lags no se midieron (seccion 11): antes de cruzar una serie externa con cripto por timestamp, medirlo con ALFRED. |
+| Una barra de la sesion en curso entra al store desde un CSV bajado con el mercado abierto. | `available_bars` (`fecha + lag > now`). | Se descarta y se cuenta; entra en la corrida siguiente, ya cerrada. |
 | Un tramo de otra frecuencia (trimestral, mensual) entra como si fuera diario. | `select_daily`: sin `daily_since`, cualquier salto de mas de `max_gap_days` es error. | Declarar `daily_since` en `external.yaml`; lo anterior se descarta y queda contado en `external_meta.rows_discarded`. |
 | El tramo 1969-06-02 a 1971-08-15 del oro es otro regimen (Bretton Woods, precio oficial fijo). | Visible en la serie: volatilidad casi nula. | No se corta en el store; la ventana la decide el research en la Fase 6 (D2). |
 | PAXG 24/7 contra oro 24/5: el premio del fin de semana se mide contra un oro que no cotiza. | `premium_vs_gold` solo usa dias comunes; `weekend_profile` compara ventanas, no puntos. | Ya esta en el diseño; el informe lo dice. |
@@ -1667,7 +1697,28 @@ reves. Ninguno cambia el diseño; cambian un numero o una rama de fallback.
 | Dumps `fundingRate` en Data Vision y sus columnas | No se usan (D7) | Nada |
 | Data Vision no publica `bookTicker` de spot | Listado del bucket | Si lo publica, F1.11 puede usar spread real; se agrega como segunda fuente sin cambiar `effective_spread` |
 | Inicio de la serie `XAUUSD` de Stooq | **Verificado** en el paso 9: diaria desde 1969-06-02; antes, 700 puntos trimestrales (desde 1793) y 17 mensuales, que se descartan (D2). Sin columna `Volume` | Nada: arranca mucho antes de 2000. `GC=F` queda como control opcional |
-| Inicio diario de las otras series de Stooq (`^SPX`, `^DAX`, `^FTM`, `XAGUSD`, `HG.F`, `PL.F`) | Primer `external` real: sin `daily_since`, un tramo no diario falla con las dos fechas | Declarar `daily_since` en `external.yaml` para esa serie |
+| Inicio diario de las otras series de Stooq (`^DAX`, `^FTM`, `XAGUSD`, `HG.F`, `PL.F`) | Primer `external` real: sin `daily_since`, un tramo no diario falla con las dos fechas | Declarar `daily_since` en `external.yaml` para esa serie |
+| Hora de cierre de la barra diaria de Stooq | **Verificado el 2026-09-28** en las paginas de sesion de stooq.com (reloj en hora de Varsovia): XAUUSD 2026-09-23 ultima cotizacion 23:00:32 (21:00 UTC), 2026-09-25 22:00:32 (20:00 UTC, viernes); HG.F 2026-09-23 23:00:00 (21:00 UTC). La sesion del lunes ya esta fechada lunes a las 02:48 UTC: convencion del dia cambiario, de 17:00 a 17:00 de Nueva York. La barra `d` cierra entre las 20:00 y las 22:00 UTC de `d` | Lag 1 alcanza, con 2 a 4 horas de margen. XAGUSD y PL.F no se verificaron (misma convencion esperada); los indices europeos cierran antes |
+| `^SPX` en Stooq | La busqueda de simbolos de Stooq: "^SPX zostal zmieniony na ^USLC" | Se saco de `external.yaml` (no esta confirmado que `^USLC` sea el S&P 500); queda `NASDAQCOM` |
+
+**Lags de publicacion (`publication_lag_days`), fijados el 2026-09-28. NO se
+midieron.** Se eligieron conservadores a partir del calendario de publicacion
+de cada fuente:
+
+| Series | Publicacion de la fuente original | Lag |
+|---|---|---|
+| Stooq (XAUUSD, XAGUSD, HG.F, PL.F, ^DAX, ^FTM), GC_F | Cierre de mercado del dia; la barra de Stooq cierra antes de las 00:00 UTC del dia siguiente (fila de arriba) | 1 |
+| VIXCLS, NASDAQCOM, NIKKEI225, DGS10, DGS2 | Cierre de mercado del dia | 1 |
+| DEXUSEU, DEXJPUS, DEXUSUK, DTWEXBGS | Fed, H.10: semanal (los lunes, con la semana anterior) | 14 |
+| DCOILWTICO, DCOILBRENTEU, DHHNGSP | EIA, precios spot: semanal | 14 |
+
+Por que alcanza sin medir: estas series son de **validacion cruzada**. La
+regla corre sobre cada una por separado, asi que un lag uniforme solo corre
+la serie en el tiempo y no cambia el resultado. El lag importa si una serie
+externa se cruza con otra por fecha, y eso hoy no esta previsto. **Antes de
+usar una serie externa cruzada con cripto por timestamp, hay que medir su lag
+con ALFRED** (distribucion de `realtime_start` del primer vintage menos la
+fecha de la observacion, con `output_type=4`; lag = maximo + 1).
 | Cabecera de los CSV de FRED (`DATE` o `observation_date`) | `parse_fred_csv` acepta las dos | Nada |
 | Cada serie FRED propuesta es diaria | `select_daily` en el primer `external` real (paso 9): una serie mensual falla con `ExternalFrequencyError` nombrando las dos fechas, no entra en silencio | Reemplazar por la alternativa de Stooq y anotar |
 | Ancla de Binance para `3d`, `1w`, `1M` | Cuando se necesite, con su dump | Habilitar `resample_ok` con fixture |

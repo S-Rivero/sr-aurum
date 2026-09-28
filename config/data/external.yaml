@@ -1,8 +1,8 @@
 # Series diarias externas que se ingieren en external.db (F1.8, F1.9).
 # Config versionada: cambiar la lista no toca codigo. [SANTI] confirmar la lista.
 #
-# source: stooq (archivo bajado a mano en data/raw/stooq/<symbol en minusculas>_d.csv),
-#         fred (por red), csv (archivo en data/raw/csv/<symbol en minusculas>_d.csv).
+# source: stooq (archivo bajado a mano en data/external/raw/stooq/<symbol en minusculas>_d.csv),
+#         fred (por red), csv (archivo en data/external/raw/csv/<symbol en minusculas>_d.csv).
 # kind:   price | yield | level. Un rendimiento o un nivel no se trata como precio.
 # role:   gold_validation | crossval | control. F1.9 pide al menos 15 crossval.
 # daily_since: desde cuando la serie es diaria. Lo anterior se descarta y se
@@ -10,6 +10,13 @@
 #   ser diaria: si no, la ingesta falla nombrando las dos fechas del salto.
 # max_gap_days: salto maximo en dias corridos dentro de la parte diaria (10 por
 #   defecto; el cierre de NYSE por el 11-S fue de 7).
+# publication_lag_days: el dato fechado d esta disponible en d + lag (00:00 UTC).
+#   read_daily indexa por esa disponibilidad y la ingesta descarta lo que todavia
+#   no lo esta. Default 1: cierres de mercado (la barra diaria de Stooq cierra a
+#   las 17:00 de Nueva York del mismo dia). 14 para las publicaciones semanales.
+#   NO se midieron (seccion 11 del diseño): alcanzan para validacion cruzada,
+#   donde cada serie se evalua sola. Antes de cruzar una serie con cripto por
+#   timestamp, medir su lag con ALFRED.
 series:
   # Oro spot. Diario desde 1969-06-02; antes, 700 puntos trimestrales (1793-1967)
   # y 17 mensuales (1967-1969) que se descartan. Hasta 1971-08-15 el precio
@@ -17,23 +24,24 @@ series:
   - {source: stooq, symbol: XAUUSD, name: "Oro spot (USD/oz)", kind: price, role: gold_validation, daily_since: 1969-06-02}
   - {source: csv, symbol: GC_F, name: "Oro COMEX continuo (control opcional)", kind: price, role: control}
 
-  # Energia
-  - {source: fred, symbol: DCOILWTICO, name: "WTI spot", kind: price, role: crossval}
-  - {source: fred, symbol: DCOILBRENTEU, name: "Brent spot", kind: price, role: crossval}
-  - {source: fred, symbol: DHHNGSP, name: "Henry Hub gas natural spot", kind: price, role: crossval}
-  # Tasas y volatilidad
+  # Energia. EIA publica los precios spot diarios una vez por semana: lag 14.
+  - {source: fred, symbol: DCOILWTICO, name: "WTI spot", kind: price, role: crossval, publication_lag_days: 14}
+  - {source: fred, symbol: DCOILBRENTEU, name: "Brent spot", kind: price, role: crossval, publication_lag_days: 14}
+  - {source: fred, symbol: DHHNGSP, name: "Henry Hub gas natural spot", kind: price, role: crossval, publication_lag_days: 14}
+  # Tasas y volatilidad: cierre de mercado del dia.
   - {source: fred, symbol: DGS10, name: "Treasury 10 anios", kind: yield, role: crossval}
   - {source: fred, symbol: DGS2, name: "Treasury 2 anios", kind: yield, role: crossval}
   - {source: fred, symbol: VIXCLS, name: "VIX", kind: level, role: crossval}
-  # Monedas
-  - {source: fred, symbol: DEXUSEU, name: "USD por EUR", kind: price, role: crossval}
-  - {source: fred, symbol: DEXJPUS, name: "JPY por USD", kind: price, role: crossval}
-  - {source: fred, symbol: DEXUSUK, name: "USD por GBP", kind: price, role: crossval}
-  - {source: fred, symbol: DTWEXBGS, name: "Dolar amplio (indice)", kind: price, role: crossval}
-  # Indices de acciones
+  # Monedas. H.10 de la Fed: semanal, los lunes, con la semana anterior: lag 14.
+  - {source: fred, symbol: DEXUSEU, name: "USD por EUR", kind: price, role: crossval, publication_lag_days: 14}
+  - {source: fred, symbol: DEXJPUS, name: "JPY por USD", kind: price, role: crossval, publication_lag_days: 14}
+  - {source: fred, symbol: DEXUSUK, name: "USD por GBP", kind: price, role: crossval, publication_lag_days: 14}
+  - {source: fred, symbol: DTWEXBGS, name: "Dolar amplio (indice)", kind: price, role: crossval, publication_lag_days: 14}
+  # Indices de acciones: cierre de mercado del dia.
+  # Sin S&P 500: Stooq renombro ^SPX a ^USLC y no esta confirmado que sea el mismo
+  # indice. Las acciones de EE.UU. las cubre NASDAQCOM.
   - {source: fred, symbol: NIKKEI225, name: "Nikkei 225", kind: price, role: crossval}
   - {source: fred, symbol: NASDAQCOM, name: "Nasdaq Composite", kind: price, role: crossval}
-  - {source: stooq, symbol: ^SPX, name: "S&P 500", kind: price, role: crossval}
   - {source: stooq, symbol: ^DAX, name: "DAX", kind: price, role: crossval}
   - {source: stooq, symbol: ^FTM, name: "FTSE 250", kind: price, role: crossval}
   # Metales
