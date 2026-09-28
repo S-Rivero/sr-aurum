@@ -60,7 +60,7 @@ def test_order_is_by_granularity():
 
 def test_calendar_timeframes_are_not_resampleable_yet():
     """D12: 3d, 1w y 1M quedan en el catalogo pero sin verificar contra Binance."""
-    assert {tf for tf, t in TIMEFRAMES.items() if not t.resample_ok} == {"3d", "1w", "1M"}
+    assert {tf for tf, t in TIMEFRAMES.items() if t.pandas_freq is None} == {"3d", "1w", "1M"}
 
 
 def test_timeframe_ms():
@@ -89,13 +89,13 @@ def test_ms_matches_the_duration_in_the_name(tf):
     assert TIMEFRAMES[tf].ms == n * _UNIT_MS[unit]
 
 
-@pytest.mark.parametrize("tf", [t for t in TIMEFRAME_ORDER if TIMEFRAMES[t].resample_ok])
+@pytest.mark.parametrize("tf", [t for t in TIMEFRAME_ORDER if TIMEFRAMES[t].pandas_freq is not None])
 def test_pandas_freq_matches_ms(tf):
     """
     ms y pandas_freq no pueden desincronizarse: el resampleo agrupa con la
     frecuencia y decide el bucket abierto con ms. Tambien atrapa alias que
-    pandas 3 ya no acepta ("12H"). W-MON y MS no son duraciones fijas: por eso
-    solo los que se resamplean.
+    pandas 3 ya no acepta ("12H"). Solo los que tienen frecuencia: los demas
+    (3d, 1w, 1M) no se resamplean.
     """
     spec = TIMEFRAMES[tf]
     assert pd.Timedelta(to_offset(spec.pandas_freq)) == pd.Timedelta(milliseconds=spec.ms)

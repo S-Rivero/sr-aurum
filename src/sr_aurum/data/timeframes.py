@@ -21,38 +21,39 @@ _MINUTE_MS: Final = 60_000
 class Timeframe:
     name: str  # "1m", "1h", "1M"
     ms: int | None  # duracion fija; None para "1M"
-    pandas_freq: str  # "1min", "1h", "1D", "W-MON", "MS", ...
-    # False para 3d, 1w y 1M: sus anclas de calendario no se verificaron
-    # contra un dump de Binance (F1.5). Se habilitan con el fixture que lo haga.
-    resample_ok: bool
+    # Frecuencia de pandas VERIFICADA contra Binance (F1.5), o None: el
+    # timeframe existe en el catalogo (el arbol de reglas lo acepta) pero no
+    # se resamplea. Habilitar uno exige escribir su frecuencia verificada, y
+    # para 1w tambien su origin; no alcanza con prender un booleano.
+    pandas_freq: str | None
 
 
 # Insertado en orden de granularidad: menor indice, mas granular.
 TIMEFRAMES: Final[dict[str, Timeframe]] = {
     tf.name: tf
     for tf in (
-        Timeframe("1m", 1 * _MINUTE_MS, "1min", True),
-        Timeframe("3m", 3 * _MINUTE_MS, "3min", True),
-        Timeframe("5m", 5 * _MINUTE_MS, "5min", True),
-        Timeframe("15m", 15 * _MINUTE_MS, "15min", True),
-        Timeframe("30m", 30 * _MINUTE_MS, "30min", True),
-        Timeframe("1h", 60 * _MINUTE_MS, "1h", True),
-        Timeframe("2h", 2 * 60 * _MINUTE_MS, "2h", True),
-        Timeframe("4h", 4 * 60 * _MINUTE_MS, "4h", True),
-        Timeframe("6h", 6 * 60 * _MINUTE_MS, "6h", True),
-        Timeframe("8h", 8 * 60 * _MINUTE_MS, "8h", True),
-        Timeframe("12h", 12 * 60 * _MINUTE_MS, "12h", True),
+        Timeframe("1m", 1 * _MINUTE_MS, "1min"),
+        Timeframe("3m", 3 * _MINUTE_MS, "3min"),
+        Timeframe("5m", 5 * _MINUTE_MS, "5min"),
+        Timeframe("15m", 15 * _MINUTE_MS, "15min"),
+        Timeframe("30m", 30 * _MINUTE_MS, "30min"),
+        Timeframe("1h", 60 * _MINUTE_MS, "1h"),
+        Timeframe("2h", 2 * 60 * _MINUTE_MS, "2h"),
+        Timeframe("4h", 4 * 60 * _MINUTE_MS, "4h"),
+        Timeframe("6h", 6 * 60 * _MINUTE_MS, "6h"),
+        Timeframe("8h", 8 * 60 * _MINUTE_MS, "8h"),
+        Timeframe("12h", 12 * 60 * _MINUTE_MS, "12h"),
         # "24h" y no "1D": para pandas "D" es dia calendario y no respeta origin="epoch".
-        Timeframe("1d", 24 * 60 * _MINUTE_MS, "24h", True),
-        # Los tres siguientes quedan con resample_ok=False hasta tener fixture.
-        # 3d: "72h" por la misma razon que 1d ("3D" es calendario).
-        Timeframe("3d", 3 * 24 * 60 * _MINUTE_MS, "72h", False),
+        Timeframe("1d", 24 * 60 * _MINUTE_MS, "24h"),
+        # Los tres siguientes no se resamplean hasta tener un fixture de Binance.
+        # 3d: seria "72h" (por la misma razon que 1d: "3D" es calendario).
+        Timeframe("3d", 3 * 24 * 60 * _MINUTE_MS, None),
         # 1w: Binance ancla los lunes y 1970-01-01 fue jueves, asi que "168h" con
-        # origin="epoch" da semanas de jueves. Si se habilita, es "168h" con origin
-        # en un lunes (1970-01-05 UTC); "W-MON" queda como marcador, no se usa.
-        Timeframe("1w", 7 * 24 * 60 * _MINUTE_MS, "W-MON", False),
+        # origin="epoch" da semanas de jueves. Seria "168h" con origin en un lunes
+        # (1970-01-05 UTC), y el resampleo tendria que aceptar ese origin.
+        Timeframe("1w", 7 * 24 * 60 * _MINUTE_MS, None),
         # 1M: sin equivalente de duracion fija.
-        Timeframe("1M", None, "MS", False),
+        Timeframe("1M", None, None),
     )
 }
 

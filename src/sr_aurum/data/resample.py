@@ -77,7 +77,7 @@ def _check_base(df: pd.DataFrame) -> None:
 
 def _resampleable(tf: str) -> Timeframe:
     spec = get_timeframe(tf)
-    if not spec.resample_ok:
+    if spec.pandas_freq is None:
         raise UnsupportedTimeframe(f"resampleo a {tf!r} no verificado contra Binance (D12)")
     return spec
 
@@ -113,7 +113,7 @@ def resample(df_base: pd.DataFrame, tf: str) -> pd.DataFrame:
     out = out[out["n_base"] > 0]
 
     dur = spec.ms
-    assert dur is not None  # resample_ok implica duracion fija
+    assert dur is not None  # una frecuencia verificada implica duracion fija
     ms = _index_ms(df_base.index)
     first, last = int(ms[0]), int(ms[-1])
     if first % dur != 0:

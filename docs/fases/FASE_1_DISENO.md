@@ -320,8 +320,7 @@ devolveria la funcion). Se importa desde el modulo.
 class Timeframe:
     name: str            # "1m", "1h", "1M"
     ms: int | None       # duracion fija; None para "1M"
-    pandas_freq: str     # "1min", "1h", "24h", "72h", "W-MON", "MS" (ver abajo)
-    resample_ok: bool    # False para 3d, 1w, 1M hasta que F1.5 los cubra
+    pandas_freq: str | None   # "1min", "1h", "24h"...; None para 3d, 1w, 1M (no se resamplean)
 
 TIMEFRAMES: dict[str, Timeframe]   # insertado en orden de granularidad
 TIMEFRAME_ORDER: list[str]         # ["1m", "3m", ..., "1M"], el de warmup.py hoy
@@ -341,14 +340,19 @@ def fmt_ms(ms: int | None) -> str  # "YYYY-MM-DD HH:MM" UTC, "-" si None
 Frecuencias de pandas: los timeframes de duracion fija se expresan en
 unidades fijas (`"24h"` para `1d`, `"72h"` para `3d`), nunca en `D`: para
 pandas `D` es dia calendario y no respeta `origin="epoch"` (lo avisa con un
-`RuntimeWarning`; `test_resample_emits_no_warning` falla si vuelve). Los tres
-de calendario siguen con `resample_ok=False`:
+`RuntimeWarning`; `test_resample_emits_no_warning` falla si vuelve).
 
-- `3d`: `"72h"`.
+**`pandas_freq` es `None` para los tres de calendario, y no hay un campo
+`resample_ok` aparte** (hallazgo 7 del design-reviewer: con un booleano
+separado, prenderlo para `1w` activaba una frecuencia `"W-MON"` nunca
+verificada, con un `origin="epoch"` que para semanas tampoco sirve).
+`resample` rechaza con `UnsupportedTimeframe` cuando `pandas_freq is None`.
+Habilitar uno exige escribir su frecuencia verificada contra un dump:
+
+- `3d`: seria `"72h"`.
 - `1w`: **no** se mapea a `"168h"` con `origin="epoch"`: el 1970-01-01 fue
-  jueves y Binance ancla las semanas los lunes. Si alguna vez se habilita, es
-  `"168h"` con origin en un lunes (1970-01-05 UTC). Hoy queda `"W-MON"` como
-  marcador, sin uso.
+  jueves y Binance ancla las semanas los lunes. Seria `"168h"` con origin en
+  un lunes (1970-01-05 UTC), y el resampleo tendria que aceptar ese origin.
 - `1M`: sin equivalente de duracion fija.
 
 ### `data/schema.py`
@@ -1658,7 +1662,7 @@ la suite tal como esta diseñada o casi, y esta mal.
    resultado y se parece a "arreglado".
 6. **`resample` y el `origin`.** Se usa `origin="epoch"`. Pero ningun test
    puede distinguirlo del `origin="start_day"` por defecto de pandas: todos
-   los timeframes con `resample_ok` (de `1m` a `1d`) dividen el dia, asi que
+   los timeframes que se resamplean (de `1m` a `1d`) dividen el dia, asi que
    anclar a la medianoche del primer dia o a la epoca da los mismos buckets.
    Arrancar el fixture a las 01:00 **no** prueba el origin (el diseño
    original decia que si; era falso). Lo que el fixture de las 01:00 si
@@ -1765,7 +1769,7 @@ con ALFRED** (distribucion de `realtime_start` del primer vintage menos la
 fecha de la observacion, con `output_type=4`; lag = maximo + 1).
 | Cabecera de los CSV de FRED (`DATE` o `observation_date`) | `parse_fred_csv` acepta las dos | Nada |
 | Cada serie FRED propuesta es diaria | `select_daily` en el primer `external` real (paso 9): una serie mensual falla con `ExternalFrequencyError` nombrando las dos fechas, no entra en silencio | Reemplazar por la alternativa de Stooq y anotar |
-| Ancla de Binance para `3d`, `1w`, `1M` | Cuando se necesite, con su dump | Habilitar `resample_ok` con fixture |
+| Ancla de Binance para `3d`, `1w`, `1M` | Cuando se necesite, con su dump | Escribir su `pandas_freq` verificada, con fixture |
 
 ---
 
