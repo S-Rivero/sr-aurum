@@ -117,6 +117,7 @@ def test_dump_url_layout():
     [
         ("coinm", "BTCUSDT", "klines", "1m", "2024-03", "monthly"),
         ("spot", "BTCUSDT", "klines", None, "2024-03", "monthly"),
+        ("spot", "BTCUSDT", "klines", "1h", "2024-03", "monthly"),  # solo 1m: 1h no se puede ingerir
         ("spot", "BTCUSDT", "aggTrades", "1m", "2024-03", "monthly"),
         ("spot", "BTCUSDT", "klines", "1m", "2024-03-01", "monthly"),
         ("spot", "BTCUSDT", "klines", "1m", "2024-03", "daily"),

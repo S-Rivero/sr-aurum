@@ -47,7 +47,7 @@ from sr_aurum.data.candles import (
     to_scaled,
     validate_candle,
 )
-from sr_aurum.data.timeframes import BASE_STEP_MS, TIMEFRAMES
+from sr_aurum.data.timeframes import BASE_STEP_MS, BASE_TF
 
 if TYPE_CHECKING:
     from sr_aurum.data.manifest import UniverseEntry
@@ -136,8 +136,10 @@ class DumpRef:
         if self.venue not in VENUE_PATH:
             raise ValueError(f"venue desconocido: {self.venue!r}. Validos: {sorted(VENUE_PATH)}")
         if self.dataset == "klines":
-            if self.interval not in TIMEFRAMES:
-                raise ValueError(f"klines necesita un intervalo del catalogo: {self.interval!r}")
+            # Solo 1m: el store guarda solo 1m (CHECK del esquema) y parse_klines
+            # rechaza otro intervalo. Pedir 1h bajaria zips que no se pueden ingerir.
+            if self.interval != BASE_TF:
+                raise ValueError(f"klines solo se bajan en {BASE_TF}: {self.interval!r}")
         elif self.dataset == "aggTrades":
             if self.interval is not None:
                 raise ValueError("aggTrades no lleva intervalo")
@@ -166,7 +168,7 @@ def _next_month(d: date) -> date:
     return date(d.year + (d.month == 12), d.month % 12 + 1, 1)
 
 
-def plan_dumps(venue: str, symbol: str, since: date, until: date, *, interval: str = "1m") -> list[DumpRef]:
+def plan_dumps(venue: str, symbol: str, since: date, until: date) -> list[DumpRef]:
     """
     Dumps de klines para `[since, until)`.
 
@@ -181,10 +183,10 @@ def plan_dumps(venue: str, symbol: str, since: date, until: date, *, interval: s
     while d < until:
         nxt = _next_month(d)
         if d.day == 1 and nxt <= until:
-            refs.append(DumpRef(venue, symbol, "klines", interval, d.strftime("%Y-%m"), "monthly"))
+            refs.append(DumpRef(venue, symbol, "klines", BASE_TF, d.strftime("%Y-%m"), "monthly"))
             d = nxt
         else:
-            refs.append(DumpRef(venue, symbol, "klines", interval, d.isoformat(), "daily"))
+            refs.append(DumpRef(venue, symbol, "klines", BASE_TF, d.isoformat(), "daily"))
             d += timedelta(days=1)
     return refs
 

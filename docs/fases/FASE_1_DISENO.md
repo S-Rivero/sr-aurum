@@ -452,7 +452,7 @@ class DumpRef:
     venue: str
     symbol: str
     dataset: Literal["klines", "aggTrades"]
-    interval: str | None          # solo klines
+    interval: str | None          # klines: solo BASE_TF (1m); aggTrades: None
     period: str                   # "2024-03" o "2024-03-15"
     kind: Literal["monthly", "daily"]
     @property
@@ -472,7 +472,7 @@ class FetchedDump:
     sha256: str
     checksum_verified: bool
 
-def plan_dumps(venue, symbol, since: date, until: date, *, interval: str = "1m") -> list[DumpRef]
+def plan_dumps(venue, symbol, since: date, until: date) -> list[DumpRef]   # siempre klines de 1m
 def dump_path(ref: DumpRef, raw_dir: Path) -> Path   # raw_dir/binance/<venue>/<symbol>/<dataset>/<archivo>
 def fetch_dump(ref: DumpRef, raw_dir: Path, *, http: Fetcher) -> FetchedDump | None   # None: zip en 404
 def parse_klines(zip_path: Path) -> list[Candle]
@@ -522,6 +522,10 @@ def sync_universe(conn, universe: list[UniverseEntry], *, raw_dir: Path,
   `None`. Solo acepta `https://`, y lo exige tambien en la URL final despues
   de redirecciones (`response.geturl()`). `urlopen` y `sleep` son atributos
   del modulo para que los tests los reemplacen; la firma no cambia.
+- `plan_dumps` no recibe intervalo y `DumpRef` rechaza klines de otro
+  intervalo que 1m (hallazgo 8 del design-reviewer): el store guarda solo 1m
+  y `parse_klines` rechaza el resto, asi que pedir 1h bajaba zips que no se
+  pueden ingerir.
 - `plan_dumps`: mensual para cada mes completo dentro de `[since, until)`;
   diarios para los dias de un mes parcial: el del final (con
   `until = today`, hasta `today - 1`; el diario de hoy no existe: solo velas
