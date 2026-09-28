@@ -40,7 +40,7 @@ from typing import Any
 
 import pandas as pd
 
-from sr_aurum.data.timeframes import TIMEFRAMES
+from sr_aurum.data.timeframes import timeframe_ms
 
 # Registro de Singletons: una instancia por tipo de regla. Los plugins se
 # registran solos al importarse (ver __init__.py).
@@ -77,15 +77,9 @@ def _align_to_base(series: pd.Series, base_index: pd.Index, timeframe: str) -> p
     Cubierto por tests/test_rules_tree.py::test_mtf_alignment_no_lookahead y
     ::test_alignment_ignores_the_forming_bucket.
     """
-    tf = TIMEFRAMES.get(timeframe)
-    if tf is None:
-        raise KeyError(f"Timeframe desconocido para alinear: {timeframe!r}.")
-    if tf.ms is None:
-        raise ValueError(
-            f"Alineacion MTF no soportada para {timeframe!r}: la duracion es variable "
-            "y la hora de cierre no es etiqueta + constante."
-        )
-    available_at = series.index + pd.Timedelta(milliseconds=tf.ms)
+    # KeyError si el timeframe no existe; ValueError para 1M, cuya hora de
+    # cierre no es etiqueta + constante.
+    available_at = series.index + pd.Timedelta(milliseconds=timeframe_ms(timeframe))
     aligned = pd.Series(series.to_numpy(), index=available_at).reindex(base_index, method="ffill")
     return aligned.fillna(False).astype(bool)
 

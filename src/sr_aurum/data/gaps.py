@@ -15,18 +15,16 @@ from __future__ import annotations
 import sqlite3
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from datetime import date
 from typing import TYPE_CHECKING
 
 import numpy as np
 
-from sr_aurum.data.candles import BASE_TIMEFRAME, series_bounds
+from sr_aurum.data.candles import series_bounds
+from sr_aurum.data.timeframes import BASE_STEP_MS, BASE_TF, day_ms, fmt_ms
 
 if TYPE_CHECKING:
     from sr_aurum.data.manifest import UniverseEntry
-
-_STEP_MS = 60_000
-_DAY_MS = 86_400_000
 
 
 @dataclass(frozen=True, slots=True)
@@ -127,10 +125,10 @@ def gaps_for_series(
     rows = conn.execute(
         "SELECT ts_ms FROM candles WHERE venue = ? AND symbol = ? AND timeframe = ?"
         " AND ts_ms >= ? AND ts_ms < ? ORDER BY ts_ms",
-        (venue, symbol, BASE_TIMEFRAME, start_ms, end_ms),
+        (venue, symbol, BASE_TF, start_ms, end_ms),
     )
     ts = np.fromiter((r[0] for r in rows), dtype=np.int64)
-    return find_gaps(ts, _STEP_MS, start_ms=start_ms, end_ms=end_ms)
+    return find_gaps(ts, BASE_STEP_MS, start_ms=start_ms, end_ms=end_ms)
 
 
 def classify(
@@ -153,14 +151,6 @@ def classify(
         else:
             explained.append((g, match))
     return explained, unexplained
-
-
-def _fmt(ts_ms: int) -> str:
-    return datetime.fromtimestamp(ts_ms / 1000, tz=UTC).strftime("%Y-%m-%d %H:%M")
-
-
-def _day_ms(d: date) -> int:
-    return (d - date(1970, 1, 1)).days * _DAY_MS
 
 
 def gap_report(
@@ -188,26 +178,28 @@ def gap_report(
 
     for e in universe:
         bounds = series_bounds(conn, e.venue, e.symbol)
-        end_ms = _day_ms(e.until if e.until is not None else today)
+        end_ms = day_ms(e.until if e.until is not None else today)
         if bounds is None:
             no_data.append(e)
-            series_rows.append(f"| {e.venue} | {e.symbol} | {e.since} | sin datos | {_fmt(end_ms)} | 0 | - |")
+            series_rows.append(
+                f"| {e.venue} | {e.symbol} | {e.since} | sin datos | {fmt_ms(end_ms)} | 0 | - |"
+            )
             continue
         first_ms = bounds[0]
         gaps = gaps_for_series(conn, e.venue, e.symbol, first_ms, end_ms) if first_ms < end_ms else []
         explained, unexplained = classify(gaps, known, venue=e.venue, symbol=e.symbol)
         for g in unexplained:
             unexplained_rows.append(
-                f"| {e.venue} | {e.symbol} | {_fmt(g.start_ms)} | {_fmt(g.end_ms)} | {g.missing} |"
+                f"| {e.venue} | {e.symbol} | {fmt_ms(g.start_ms)} | {fmt_ms(g.end_ms)} | {g.missing} |"
             )
         for g, k in explained:
             explained_rows.append(
-                f"| {e.venue} | {e.symbol} | {_fmt(g.start_ms)} | {_fmt(g.end_ms)} | {g.missing} "
+                f"| {e.venue} | {e.symbol} | {fmt_ms(g.start_ms)} | {fmt_ms(g.end_ms)} | {g.missing} "
                 f"| {k.reason} |"
             )
         n_missing = sum(g.missing for g in gaps)
         series_rows.append(
-            f"| {e.venue} | {e.symbol} | {e.since} | {_fmt(first_ms)} | {_fmt(end_ms)} "
+            f"| {e.venue} | {e.symbol} | {e.since} | {fmt_ms(first_ms)} | {fmt_ms(end_ms)} "
             f"| {len(gaps)} | {n_missing} |"
         )
 

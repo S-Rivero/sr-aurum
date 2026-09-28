@@ -26,6 +26,7 @@ from sr_aurum.data.funding import FUNDING_VENUE, interval_changes, sync_funding_
 from sr_aurum.data.gaps import gap_report
 from sr_aurum.data.manifest import load_external, load_known_gaps, load_universe
 from sr_aurum.data.schema import open_external_db, open_market_db
+from sr_aurum.data.timeframes import fmt_ms
 
 Clock = Callable[[], datetime]
 
@@ -40,10 +41,6 @@ DEFAULT_EXTERNAL_RAW = "data/external/raw"  # CSV bajados a mano de Stooq (D2)
 
 def _now_utc() -> datetime:
     return datetime.now(UTC)
-
-
-def _fmt_ms(ms: int | None) -> str:
-    return "-" if ms is None else datetime.fromtimestamp(ms / 1000, tz=UTC).strftime("%Y-%m-%d %H:%M")
 
 
 def _print_failures(failures: Sequence, out: TextIO) -> None:
@@ -82,7 +79,7 @@ def _cmd_sync(args, parser, *, http: Fetcher, clock: Clock, out: TextIO) -> int:
             print(
                 f"  {r.venue} {r.symbol}: {r.fetched} archivos nuevos, {r.skipped_cached} ya ingeridos, "
                 f"{r.inserted} velas insertadas, {r.skipped_identical} identicas, "
-                f"{len(r.missing_404)} faltantes; serie {_fmt_ms(r.first_ts_ms)} a {_fmt_ms(r.last_ts_ms)}",
+                f"{len(r.missing_404)} faltantes; serie {fmt_ms(r.first_ts_ms)} a {fmt_ms(r.last_ts_ms)}",
                 file=out,
             )
             for name in r.missing_404:
@@ -110,7 +107,7 @@ def _cmd_funding(args, parser, *, http: Fetcher, clock: Clock, out: TextIO) -> i
         for r in result.reports:
             print(f"  {r.symbol}: {r.inserted} eventos nuevos, {r.skipped_identical} identicos", file=out)
             for row in interval_changes(conn, FUNDING_VENUE, r.symbol).itertuples():
-                print(f"    {_fmt_ms(row.from_ms)} a {_fmt_ms(row.to_ms)}: cada {row.hours} h", file=out)
+                print(f"    {fmt_ms(row.from_ms)} a {fmt_ms(row.to_ms)}: cada {row.hours} h", file=out)
         print(f"fundingInfo: {result.infos_stored} simbolos con ajustes guardados", file=out)
         _print_failures(result.failures, out)
     finally:

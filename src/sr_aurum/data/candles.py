@@ -23,9 +23,9 @@ from typing import Final
 import numpy as np
 import pandas as pd
 
+from sr_aurum.data.timeframes import BASE_STEP_MS, BASE_TF
+
 SCALE: Final = 10**8
-BASE_TIMEFRAME: Final = "1m"
-_STEP_MS: Final = 60_000
 # Mismos limites que el CHECK de ts_ms en el esquema.
 _MIN_TS_MS: Final = 1_500_000_000_000  # 2017-07-14
 _MAX_TS_MS: Final = 4_102_444_800_000  # 2100-01-01, exclusivo
@@ -100,7 +100,7 @@ def validate_candle(c: Candle) -> None:
         v = getattr(c, name)
         if type(v) is not int:
             raise CandleInvalid(f"{name}: {v!r} no es int (ts_ms={c.ts_ms})")
-    if c.ts_ms % _STEP_MS != 0:
+    if c.ts_ms % BASE_STEP_MS != 0:
         raise CandleInvalid(f"ts_ms: {c.ts_ms} fuera de la grilla de 1m")
     if not _MIN_TS_MS <= c.ts_ms < _MAX_TS_MS:
         raise CandleInvalid(f"ts_ms: {c.ts_ms} fuera de rango (¿microsegundos?)")
@@ -124,12 +124,12 @@ def validate_candle(c: Candle) -> None:
 
 _INSERT_SQL: Final = (
     f"INSERT INTO candles (venue, symbol, timeframe, {', '.join(CANDLE_FIELDS)}) "
-    f"VALUES (?, ?, '{BASE_TIMEFRAME}', {', '.join('?' for _ in CANDLE_FIELDS)}) "
+    f"VALUES (?, ?, '{BASE_TF}', {', '.join('?' for _ in CANDLE_FIELDS)}) "
     "ON CONFLICT DO NOTHING"
 )
 _SELECT_SQL: Final = (
     f"SELECT {', '.join(CANDLE_FIELDS)} FROM candles "
-    f"WHERE venue = ? AND symbol = ? AND timeframe = '{BASE_TIMEFRAME}' AND ts_ms >= ? AND ts_ms < ? "
+    f"WHERE venue = ? AND symbol = ? AND timeframe = '{BASE_TF}' AND ts_ms >= ? AND ts_ms < ? "
     "ORDER BY ts_ms"
 )
 
@@ -220,7 +220,7 @@ def series_bounds(conn: sqlite3.Connection, venue: str, symbol: str) -> tuple[in
     """(primer, ultimo) `ts_ms` almacenado, ambos inclusivos; None si la serie esta vacia."""
     row = conn.execute(
         "SELECT min(ts_ms), max(ts_ms) FROM candles WHERE venue = ? AND symbol = ? AND timeframe = ?",
-        (venue, symbol, BASE_TIMEFRAME),
+        (venue, symbol, BASE_TF),
     ).fetchone()
     return None if row[0] is None else (row[0], row[1])
 
@@ -229,7 +229,7 @@ def count_candles(conn: sqlite3.Connection, venue: str, symbol: str, start_ms: i
     return conn.execute(
         "SELECT count(*) FROM candles"
         " WHERE venue = ? AND symbol = ? AND timeframe = ? AND ts_ms >= ? AND ts_ms < ?",
-        (venue, symbol, BASE_TIMEFRAME, start_ms, end_ms),
+        (venue, symbol, BASE_TF, start_ms, end_ms),
     ).fetchone()[0]
 
 
@@ -238,6 +238,6 @@ def delete_series(conn: sqlite3.Connection, venue: str, symbol: str) -> int:
     with conn:
         cur = conn.execute(
             "DELETE FROM candles WHERE venue = ? AND symbol = ? AND timeframe = ?",
-            (venue, symbol, BASE_TIMEFRAME),
+            (venue, symbol, BASE_TF),
         )
     return cur.rowcount

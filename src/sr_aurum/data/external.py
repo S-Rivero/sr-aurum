@@ -35,14 +35,13 @@ import pandas as pd
 
 from sr_aurum.data.candles import CandleInvalid, InsertReport, to_scaled
 from sr_aurum.data.download import DumpFormatError, Fetcher, FetchError
+from sr_aurum.data.timeframes import DAY_MS, day_ms, ms_date
 
 if TYPE_CHECKING:
     from sr_aurum.data.manifest import ExternalSeries
 
 FRED_CSV_URL: Final = "https://fred.stlouisfed.org/graph/fredgraph.csv"
 DEFAULT_MAX_GAP_DAYS: Final = 10
-_DAY_MS: Final = 86_400_000
-_EPOCH: Final = date(1970, 1, 1)
 
 
 @dataclass(frozen=True, slots=True)
@@ -74,11 +73,7 @@ def _date_ms(text: str, *, where: str) -> int:
         d = date.fromisoformat(text.strip())
     except ValueError:
         raise DumpFormatError(f"{where}: fecha invalida {text!r}") from None
-    return (d - _EPOCH).days * _DAY_MS
-
-
-def _ms_date(ms: int) -> date:
-    return date.fromordinal(_EPOCH.toordinal() + ms // _DAY_MS)
+    return day_ms(d)
 
 
 def _scaled(text: str, *, field: str, where: str) -> int:
@@ -173,7 +168,7 @@ def _check_increasing(bars: Sequence[DailyBar], name: str) -> None:
     for a, b in zip(bars, bars[1:], strict=False):
         if b.date_ms <= a.date_ms:
             raise DumpFormatError(
-                f"{name}: fechas duplicadas o desordenadas: {_ms_date(a.date_ms)}, {_ms_date(b.date_ms)}"
+                f"{name}: fechas duplicadas o desordenadas: {ms_date(a.date_ms)}, {ms_date(b.date_ms)}"
             )
 
 
@@ -192,13 +187,13 @@ def select_daily(
     """
     if max_gap_days <= 0:
         raise ValueError(f"max_gap_days debe ser positivo: {max_gap_days}")
-    cut = None if daily_since is None else (daily_since - _EPOCH).days * _DAY_MS
+    cut = None if daily_since is None else day_ms(daily_since)
     kept = list(bars) if cut is None else [b for b in bars if b.date_ms >= cut]
     for a, b in zip(kept, kept[1:], strict=False):
-        gap = (b.date_ms - a.date_ms) // _DAY_MS
+        gap = (b.date_ms - a.date_ms) // DAY_MS
         if gap > max_gap_days:
             raise ExternalFrequencyError(
-                f"{series}: salto de {gap} dias entre {_ms_date(a.date_ms)} y {_ms_date(b.date_ms)} "
+                f"{series}: salto de {gap} dias entre {ms_date(a.date_ms)} y {ms_date(b.date_ms)} "
                 f"(maximo {max_gap_days}); si antes no es diaria, declarar daily_since"
             )
     return DailySelection(bars=kept, rows_discarded=len(bars) - len(kept))
@@ -273,7 +268,7 @@ def insert_daily(
             for b in bars:
                 if stored.get(b.date_ms) != astuple(b):
                     raise ExternalConflict(
-                        f"{series} {_ms_date(b.date_ms)}: guardado={stored.get(b.date_ms)} nuevo={astuple(b)}"
+                        f"{series} {ms_date(b.date_ms)}: guardado={stored.get(b.date_ms)} nuevo={astuple(b)}"
                     )
         conn.execute(
             _META_SQL,
@@ -319,7 +314,7 @@ def read_daily(
     if meta is None:
         raise KeyError(f"serie externa desconocida: {source}:{symbol}")
     kind, lag_days = meta[0], meta[1]
-    lag_ms = lag_days * _DAY_MS
+    lag_ms = lag_days * DAY_MS
     rows = conn.execute(_SELECT_SQL, (source, symbol, start_ms - lag_ms, end_ms - lag_ms)).fetchall()
     # Array int64 y no lista: con una lista vacia, to_datetime ignora unit y da segundos.
     dates = np.array([r[0] for r in rows], dtype=np.int64)
@@ -345,7 +340,7 @@ def available_bars(bars: Sequence[DailyBar], *, lag_days: int, now_ms: int) -> t
     curso de un CSV de Stooq bajado con el mercado abierto. No entra al store:
     su valor todavia no es el cierre.
     """
-    lag_ms = lag_days * _DAY_MS
+    lag_ms = lag_days * DAY_MS
     kept = [b for b in bars if b.date_ms + lag_ms <= now_ms]
     return kept, len(bars) - len(kept)
 
@@ -439,8 +434,8 @@ def sync_external(
                 skipped_identical=rep.skipped_identical,
                 rows_discarded=sel.rows_discarded,
                 rows_not_yet_available=not_yet,
-                first_date=_ms_date(kept[0].date_ms) if kept else None,
-                last_date=_ms_date(kept[-1].date_ms) if kept else None,
+                first_date=ms_date(kept[0].date_ms) if kept else None,
+                last_date=ms_date(kept[-1].date_ms) if kept else None,
             )
         )
     return ExternalSyncResult(reports=reports, pending=pending, failures=failures)

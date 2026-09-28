@@ -329,6 +329,13 @@ BASE_TF: Final = "1m"
 
 def timeframe_ms(name: str) -> int   # KeyError con lista de validos; ValueError para 1M
 def floor_to_bucket(ms: int, timeframes: Iterable[str]) -> int   # inicio del bucket del tf mas grueso (min 1m)
+def get_timeframe(name: str) -> Timeframe   # la unica busqueda en el catalogo; KeyError con la lista de validos
+
+BASE_STEP_MS: Final   # timeframe_ms(BASE_TF), 60_000
+DAY_MS: Final         # timeframe_ms("1d")
+def day_ms(d: date) -> int         # medianoche UTC del dia, sin conversion de zona
+def ms_date(ms: int) -> date       # el dia calendario UTC
+def fmt_ms(ms: int | None) -> str  # "YYYY-MM-DD HH:MM" UTC, "-" si None
 ```
 
 Frecuencias de pandas: los timeframes de duracion fija se expresan en
@@ -932,7 +939,7 @@ propaga con su traceback.
 |---|---|---|
 | `.gitignore` | `data/` pasa a `/data/` | D11. Sin esto el paquete no entra a git. |
 | `src/sr_aurum/pipeline/warmup.py` | `_TF_GRANULARITY_ORDER` se reemplaza por `from sr_aurum.data.timeframes import TIMEFRAME_ORDER`. API publica (`get_base_tf`, `calculate_candles`) intacta. | D12. |
-| `src/sr_aurum/rules/rule_classes.py` | `_align_to_base(series, base_index, timeframe)` alinea por hora de cierre: la vela superior `L` se usa en la base `t` si `L + dur <= t`, con la duracion de `data.timeframes`. Error explicito para `1M`. Reemplaza `shift(1)` por fila. Sobre frames sin huecos da lo mismo; con buckets superiores faltantes cambia, y es la correccion (`shift(1)` tomaba la fila previa existente, una vela de mas atras). | Invariante 6 (seccion 8, punto 4): con `drop_open_tail`, `shift(1)` hacia que live viera una vela superior mas atrasado que el backtest. |
+| `src/sr_aurum/rules/rule_classes.py` | `_align_to_base(series, base_index, timeframe)` alinea por hora de cierre: la vela superior `L` se usa en la base `t` si `L + dur <= t`, con la duracion de `data.timeframes`. Error explicito para `1M` (el de `timeframe_ms`: "no tiene duracion fija"; hallazgo 3 del design-reviewer). Reemplaza `shift(1)` por fila. Sobre frames sin huecos da lo mismo; con buckets superiores faltantes cambia, y es la correccion (`shift(1)` tomaba la fila previa existente, una vela de mas atras). | Invariante 6 (seccion 8, punto 4): con `drop_open_tail`, `shift(1)` hacia que live viera una vela superior mas atrasado que el backtest. |
 | `src/sr_aurum/rules/_helpers.py` | `_apply_ewm` siembra con la SMA de los primeros `period` valores (estandar y Wilder). `_calculate_true_range` devuelve NaN en la primera vela (sin cierre previo), como TA-Lib. | F1.10, deuda 1. |
 | `src/sr_aurum/rules/_adx.py` | Empate exacto de DM anula los dos. Se elimina la dependencia del orden de las dos asignaciones. | F1.10, deuda 2. |
 | `src/sr_aurum/rules/_bb.py` | `rolling().std(ddof=0)`. | Discrepancia nueva (D1). |

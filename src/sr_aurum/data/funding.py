@@ -22,7 +22,6 @@ import sqlite3
 import urllib.parse
 from collections.abc import Collection, Sequence
 from dataclasses import astuple, dataclass
-from datetime import date
 from typing import TYPE_CHECKING, Any, Final
 
 import numpy as np
@@ -30,6 +29,7 @@ import pandas as pd
 
 from sr_aurum.data.candles import CandleInvalid, InsertReport, to_scaled
 from sr_aurum.data.download import Fetcher, FetchError, SyncFailure
+from sr_aurum.data.timeframes import day_ms
 
 if TYPE_CHECKING:
     from sr_aurum.data.manifest import UniverseEntry
@@ -374,10 +374,6 @@ class FundingSyncResult:
 _SYMBOL_ERRORS: Final = (FundingResponseError, FundingConflict, FetchError)
 
 
-def _day_ms(d: date) -> int:
-    return (d - date(1970, 1, 1)).days * 86_400_000
-
-
 def sync_funding_universe(
     conn: sqlite3.Connection,
     universe: Sequence[UniverseEntry],
@@ -402,7 +398,7 @@ def sync_funding_universe(
     failures: list[SyncFailure] = []
     for e in perps:
         try:
-            rep = sync_funding(conn, e.symbol, since_ms=_day_ms(e.since), http=http, now_ms=now_ms)
+            rep = sync_funding(conn, e.symbol, since_ms=day_ms(e.since), http=http, now_ms=now_ms)
         except _SYMBOL_ERRORS as exc:
             failures.append(SyncFailure(FUNDING_VENUE, e.symbol, type(exc).__name__, str(exc)))
             continue

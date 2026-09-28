@@ -47,7 +47,7 @@ from sr_aurum.data.candles import (
     to_scaled,
     validate_candle,
 )
-from sr_aurum.data.timeframes import TIMEFRAMES
+from sr_aurum.data.timeframes import BASE_STEP_MS, TIMEFRAMES
 
 if TYPE_CHECKING:
     from sr_aurum.data.manifest import UniverseEntry
@@ -60,7 +60,7 @@ VENUE_PATH: Final = {"spot": "spot", "usdm_perp": "futures/um"}  # catalogo, no 
 _RETRY_WAITS_S: Final = (2, 4, 8, 16)
 _USER_AGENT: Final = "sr-aurum/0.1 (+data-vision-sync)"
 _US_THRESHOLD: Final = 10**14  # un ts_ms real es ~1.7e12; en microsegundos, ~1.7e15
-_KLINE_1M_SPAN_MS: Final = 60_000 - 1  # close_time - open_time de una vela de 1m
+_KLINE_1M_SPAN_MS: Final = BASE_STEP_MS - 1  # close_time - open_time de una vela de 1m
 
 
 class FetchError(RuntimeError):

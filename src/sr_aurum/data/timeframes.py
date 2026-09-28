@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from dataclasses import dataclass
+from datetime import UTC, date, datetime
 from typing import Final
 
 _MINUTE_MS: Final = 60_000
@@ -59,6 +60,14 @@ TIMEFRAME_ORDER: Final[list[str]] = list(TIMEFRAMES)
 BASE_TF: Final = "1m"
 
 
+def get_timeframe(name: str) -> Timeframe:
+    """El `Timeframe` de `name`. KeyError ante uno desconocido, con la lista de validos."""
+    try:
+        return TIMEFRAMES[name]
+    except KeyError:
+        raise KeyError(f"Timeframe desconocido: {name!r}. Validos: {TIMEFRAME_ORDER}.") from None
+
+
 def timeframe_ms(name: str) -> int:
     """
     Duracion fija en milisegundos.
@@ -66,13 +75,31 @@ def timeframe_ms(name: str) -> int:
     KeyError ante un timeframe desconocido (con la lista de validos);
     ValueError para "1M", que no tiene duracion fija.
     """
-    try:
-        tf = TIMEFRAMES[name]
-    except KeyError:
-        raise KeyError(f"Timeframe desconocido: {name!r}. Validos: {TIMEFRAME_ORDER}.") from None
+    tf = get_timeframe(name)
     if tf.ms is None:
         raise ValueError(f"El timeframe {name!r} no tiene duracion fija.")
     return tf.ms
+
+
+# Constantes y conversiones de tiempo del paquete: una sola copia.
+BASE_STEP_MS: Final = timeframe_ms(BASE_TF)  # 60_000
+DAY_MS: Final = timeframe_ms("1d")  # 86_400_000
+_EPOCH: Final = date(1970, 1, 1)
+
+
+def day_ms(d: date) -> int:
+    """Medianoche UTC del dia calendario `d`, en ms. Sin conversion de zona."""
+    return (d - _EPOCH).days * DAY_MS
+
+
+def ms_date(ms: int) -> date:
+    """El dia calendario UTC de `ms`."""
+    return date.fromordinal(_EPOCH.toordinal() + ms // DAY_MS)
+
+
+def fmt_ms(ms: int | None) -> str:
+    """`YYYY-MM-DD HH:MM` en UTC, o `-` si no hay valor."""
+    return "-" if ms is None else datetime.fromtimestamp(ms / 1000, tz=UTC).strftime("%Y-%m-%d %H:%M")
 
 
 def floor_to_bucket(ms: int, timeframes: Iterable[str]) -> int:

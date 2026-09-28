@@ -32,9 +32,7 @@ import pandas as pd
 
 from sr_aurum.data.candles import read_candles
 from sr_aurum.data.gaps import Gap, GapError, find_gaps
-from sr_aurum.data.timeframes import BASE_TF, TIMEFRAMES, Timeframe, floor_to_bucket, timeframe_ms
-
-_STEP_MS = timeframe_ms(BASE_TF)
+from sr_aurum.data.timeframes import BASE_STEP_MS, BASE_TF, Timeframe, floor_to_bucket, get_timeframe
 
 # Como se agrega cada columna conocida. Una columna desconocida es un error:
 # no hay forma segura de adivinar su agregacion.
@@ -67,7 +65,7 @@ def _check_base(df: pd.DataFrame) -> None:
     if not idx.is_monotonic_increasing or not idx.is_unique:
         raise ValueError("el indice del frame base tiene que ser creciente y sin duplicados")
     ms = _index_ms(idx)
-    if len(ms) and (ms % _STEP_MS != 0).any():
+    if len(ms) and (ms % BASE_STEP_MS != 0).any():
         raise ValueError("el frame base tiene timestamps fuera de la grilla de 1m")
     missing = [c for c in _REQUIRED if c not in df.columns]
     if missing:
@@ -78,9 +76,7 @@ def _check_base(df: pd.DataFrame) -> None:
 
 
 def _resampleable(tf: str) -> Timeframe:
-    if tf not in TIMEFRAMES:
-        raise KeyError(f"Timeframe desconocido: {tf!r}. Validos: {list(TIMEFRAMES)}.")
-    spec = TIMEFRAMES[tf]
+    spec = get_timeframe(tf)
     if not spec.resample_ok:
         raise UnsupportedTimeframe(f"resampleo a {tf!r} no verificado contra Binance (D12)")
     return spec
@@ -122,7 +118,7 @@ def resample(df_base: pd.DataFrame, tf: str) -> pd.DataFrame:
     first, last = int(ms[0]), int(ms[-1])
     if first % dur != 0:
         out = out.iloc[1:]
-    if (last + _STEP_MS) % dur != 0:
+    if (last + BASE_STEP_MS) % dur != 0:
         out = out.iloc[:-1]
     return out
 
@@ -158,7 +154,7 @@ class FrameCache:
         if self._base.empty:
             raise ValueError("FrameCache sin velas base")
         ms = _index_ms(self._base.index)
-        return int(ms[0]), int(ms[-1]) + _STEP_MS
+        return int(ms[0]), int(ms[-1]) + BASE_STEP_MS
 
 
 def load_frames(
@@ -190,7 +186,7 @@ def load_frames(
         _resampleable(tf)  # antes de alinear: un timeframe invalido falla por lo que es, no como hueco
     start_ms = floor_to_bucket(start_ms, timeframes)
     base = read_candles(conn, venue, symbol, start_ms, end_ms)
-    gaps = find_gaps(_index_ms(base.index).to_numpy(), _STEP_MS, start_ms=start_ms, end_ms=end_ms)
+    gaps = find_gaps(_index_ms(base.index).to_numpy(), BASE_STEP_MS, start_ms=start_ms, end_ms=end_ms)
     if gaps and on_gap == "raise":
         raise GapError(gaps, f"{venue} {symbol}: {len(gaps)} huecos en el rango pedido")
     cache = FrameCache(base, gaps=gaps)

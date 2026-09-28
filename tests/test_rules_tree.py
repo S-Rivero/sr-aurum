@@ -141,7 +141,7 @@ def test_alignment_with_missing_bucket_uses_the_last_closed_one():
 
 def test_alignment_rejects_month_timeframe():
     htf = pd.Series([True], index=pd.DatetimeIndex(["2024-01-01"], tz="UTC"))
-    with pytest.raises(ValueError, match="duracion es variable"):
+    with pytest.raises(ValueError, match="no tiene duracion fija"):
         _align_to_base(htf, htf.index, "1M")
 
 
