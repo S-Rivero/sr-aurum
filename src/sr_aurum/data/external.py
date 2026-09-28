@@ -34,7 +34,7 @@ import numpy as np
 import pandas as pd
 
 from sr_aurum.data.candles import CandleInvalid, InsertReport, insert_new_rows, to_scaled
-from sr_aurum.data.download import DumpFormatError, Fetcher, FetchError
+from sr_aurum.data.download import DumpFormatError, Fetcher, FetchError, SeriesFailure
 from sr_aurum.data.timeframes import DAY_MS, day_ms, ms_date
 
 if TYPE_CHECKING:
@@ -358,18 +358,10 @@ class ExternalReport:
 
 
 @dataclass(frozen=True, slots=True)
-class ExternalFailure:
-    source: str
-    symbol: str
-    error_type: str
-    message: str
-
-
-@dataclass(frozen=True, slots=True)
 class ExternalSyncResult:
     reports: list[ExternalReport]
     pending: list[str]  # archivos manuales que todavia no estan en raw_dir [SANTI]
-    failures: list[ExternalFailure]
+    failures: list[SeriesFailure]
 
 
 # Errores de datos o de red de UNA serie; cualquier otro corta la corrida
@@ -392,7 +384,7 @@ def sync_external(
 ) -> ExternalSyncResult:
     reports: list[ExternalReport] = []
     pending: list[str] = []
-    failures: list[ExternalFailure] = []
+    failures: list[SeriesFailure] = []
     for meta in manifest:
         series = f"{meta.source}:{meta.symbol}"
         try:
@@ -419,7 +411,7 @@ def sync_external(
                 rows_discarded=sel.rows_discarded,
             )
         except _SERIES_ERRORS as exc:
-            failures.append(ExternalFailure(meta.source, meta.symbol, type(exc).__name__, str(exc)))
+            failures.append(SeriesFailure(meta.source, meta.symbol, type(exc).__name__, str(exc)))
             continue
         reports.append(
             ExternalReport(

@@ -15,12 +15,11 @@ from __future__ import annotations
 import argparse
 import sys
 from collections.abc import Callable, Sequence
-from dataclasses import astuple
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TextIO
 
-from sr_aurum.data.download import Fetcher, sync_universe, urlopen_fetcher, utc_today
+from sr_aurum.data.download import Fetcher, SeriesFailure, sync_universe, urlopen_fetcher, utc_today
 from sr_aurum.data.external import sync_external
 from sr_aurum.data.funding import FUNDING_VENUE, interval_changes, select_perps, sync_funding_universe
 from sr_aurum.data.gaps import render_gap_report, summarize_gaps
@@ -43,13 +42,12 @@ def _now_utc() -> datetime:
     return datetime.now(UTC)
 
 
-def _print_failures(failures: Sequence, out: TextIO) -> None:
-    """SyncFailure y ExternalFailure: (venue o source, symbol, error_type, message)."""
+def _print_failures(failures: Sequence[SeriesFailure], out: TextIO) -> None:
     if not failures:
         return
     print(f"\nFALLAS ({len(failures)}):", file=out)
-    for where, symbol, error_type, message in map(astuple, failures):
-        print(f"  {where} {symbol}: {error_type}: {message}", file=out)
+    for f in failures:
+        print(f"  {f.where} {f.symbol}: {f.error_type}: {f.message}", file=out)
 
 
 def _write_or_print(text: str, out_path: str | None, out: TextIO) -> None:

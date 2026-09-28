@@ -28,7 +28,7 @@ import numpy as np
 import pandas as pd
 
 from sr_aurum.data.candles import CandleInvalid, InsertReport, insert_new_rows, to_scaled
-from sr_aurum.data.download import Fetcher, FetchError, SyncFailure
+from sr_aurum.data.download import Fetcher, FetchError, SeriesFailure
 from sr_aurum.data.timeframes import day_ms
 
 if TYPE_CHECKING:
@@ -361,7 +361,7 @@ class FundingSyncReport:
 class FundingSyncResult:
     reports: list[FundingSyncReport]
     infos_stored: int  # filas de funding_info guardadas (solo simbolos del universo con ajustes)
-    failures: list[SyncFailure]
+    failures: list[SeriesFailure]
 
 
 # Errores de datos o de red de UN simbolo; cualquier otro corta la corrida
@@ -404,12 +404,12 @@ def sync_funding_universe(
     if spot:
         raise ValueError(f"entradas que no son perpetuos (usar select_perps): {spot}")
     reports: list[FundingSyncReport] = []
-    failures: list[SyncFailure] = []
+    failures: list[SeriesFailure] = []
     for e in perps:
         try:
             rep = sync_funding(conn, e.symbol, since_ms=day_ms(e.since), http=http, now_ms=now_ms)
         except _SYMBOL_ERRORS as exc:
-            failures.append(SyncFailure(FUNDING_VENUE, e.symbol, type(exc).__name__, str(exc)))
+            failures.append(SeriesFailure(FUNDING_VENUE, e.symbol, type(exc).__name__, str(exc)))
             continue
         reports.append(FundingSyncReport(e.symbol, rep.inserted, rep.skipped_identical))
     stored = 0
@@ -418,7 +418,7 @@ def sync_funding_universe(
         try:
             infos = [i for i in fetch_funding_info(http=http) if i.symbol in wanted]
         except _SYMBOL_ERRORS as exc:
-            failures.append(SyncFailure(FUNDING_VENUE, "fundingInfo", type(exc).__name__, str(exc)))
+            failures.append(SeriesFailure(FUNDING_VENUE, "fundingInfo", type(exc).__name__, str(exc)))
         else:
             stored = insert_funding_info(conn, FUNDING_VENUE, infos, now_ms)
     return FundingSyncResult(reports=reports, infos_stored=stored, failures=failures)

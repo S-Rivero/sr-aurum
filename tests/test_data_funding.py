@@ -401,7 +401,7 @@ def test_universe_sync_isolates_symbol_failures(conn):
     result = sync_funding_universe(conn, [_perp("BTCUSDT"), _perp("ETHUSDT")], http=api, now_ms=_T0)
     assert [r.symbol for r in result.reports] == ["ETHUSDT"]
     (f,) = result.failures
-    assert (f.venue, f.symbol, f.error_type) == (FUNDING_VENUE, "BTCUSDT", "FundingResponseError")
+    assert (f.where, f.symbol, f.error_type) == (FUNDING_VENUE, "BTCUSDT", "FundingResponseError")
 
 
 def test_select_perps_filters_by_venue_and_symbols():

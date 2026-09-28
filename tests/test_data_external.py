@@ -648,7 +648,7 @@ def test_sync_external_isolates_each_series_error(conn, tmp_path, case, error_ty
     result = sync_external(conn, manifest, raw_dir=raw, http=_fred_http(routes), now_ms=_NOW)
     assert [r.symbol for r in result.reports] == ["VIXCLS"]
     (f,) = result.failures
-    assert (f.source, f.symbol, f.error_type) == ("fred", "DGS10", error_type)
+    assert (f.where, f.symbol, f.error_type) == ("fred", "DGS10", error_type)
     assert f.message
 
 

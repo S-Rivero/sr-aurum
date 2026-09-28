@@ -743,7 +743,7 @@ def test_series_failure_does_not_stop_the_universe(market, tmp_path):
     assert [r.symbol for r in result.reports] == ["ETHUSDT"]
     assert len(result.failures) == 1
     f = result.failures[0]
-    assert (f.venue, f.symbol, f.error_type) == ("spot", "BTCUSDT", "ChecksumMismatch")
+    assert (f.where, f.symbol, f.error_type) == ("spot", "BTCUSDT", "ChecksumMismatch")
     assert "BTCUSDT-1m-2024-03-01.zip" in f.message
 
 

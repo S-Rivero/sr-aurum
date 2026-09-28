@@ -486,13 +486,13 @@ class SyncReport:
     first_ts_ms: int | None; last_ts_ms: int | None
 
 @dataclass(frozen=True, slots=True)
-class SyncFailure:
-    venue: str; symbol: str; error_type: str; message: str
+class SeriesFailure:          # la usan los tres sync_* (hallazgo 10 del design-reviewer)
+    where: str; symbol: str; error_type: str; message: str   # where: venue o fuente externa
 
 @dataclass(frozen=True, slots=True)
 class UniverseSyncResult:
     reports: list[SyncReport]
-    failures: list[SyncFailure]
+    failures: list[SeriesFailure]
 
 def utc_today(clock: Callable[[], datetime]) -> date     # el dia UTC; rechaza un reloj sin zona
 def sync_symbol(conn, *, venue: str, symbol: str, since: date, until: date | None,
@@ -746,7 +746,7 @@ class FundingSyncReport:
 class FundingSyncResult:
     reports: list[FundingSyncReport]
     infos_stored: int                  # filas de funding_info (solo simbolos del universo con ajustes)
-    failures: list[SyncFailure]
+    failures: list[SeriesFailure]
 
 def select_perps(universe: list[UniverseEntry], symbols: Collection[str] | None = None) -> list[UniverseEntry]
 def sync_funding_universe(conn, perps: list[UniverseEntry], *, http: Fetcher, now_ms: int) -> FundingSyncResult
@@ -810,14 +810,10 @@ def read_daily(conn, source: str, symbol: str, start_ms: int, end_ms: int) -> pd
 def local_path(meta: ExternalSeries, raw_dir: Path) -> Path   # raw_dir/<source>/<symbol en minusculas>_d.csv
 
 @dataclass(frozen=True, slots=True)
-class ExternalFailure:
-    source: str; symbol: str; error_type: str; message: str
-
-@dataclass(frozen=True, slots=True)
 class ExternalSyncResult:
     reports: list[ExternalReport]      # insertadas, identicas, descartadas, primera y ultima fecha
     pending: list[str]                 # archivos manuales que faltan en raw_dir [SANTI]
-    failures: list[ExternalFailure]
+    failures: list[SeriesFailure]
 
 def sync_external(conn, manifest: list[ExternalSeries], *, raw_dir: Path, http: Fetcher,
                   now_ms: int) -> ExternalSyncResult

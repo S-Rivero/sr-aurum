@@ -553,8 +553,13 @@ def sync_symbol(
 
 
 @dataclass(frozen=True, slots=True)
-class SyncFailure:
-    venue: str
+class SeriesFailure:
+    """
+    Una serie que fallo por un error de datos o de red suyo. La usan los tres
+    `sync_*` (velas, funding y series externas).
+    """
+
+    where: str  # venue (spot, usdm_perp) o fuente externa (stooq, fred, csv)
     symbol: str
     error_type: str
     message: str
@@ -563,7 +568,7 @@ class SyncFailure:
 @dataclass(frozen=True, slots=True)
 class UniverseSyncResult:
     reports: list[SyncReport]
-    failures: list[SyncFailure]
+    failures: list[SeriesFailure]
 
 
 # Errores de datos o de red de UNA serie: hay que mirarlos a mano, pero no
@@ -582,7 +587,7 @@ def sync_universe(
 ) -> UniverseSyncResult:
     """`sync_symbol` por cada serie. Una serie que falla no emite reporte y queda en `failures`."""
     reports: list[SyncReport] = []
-    failures: list[SyncFailure] = []
+    failures: list[SeriesFailure] = []
     for e in universe:
         try:
             reports.append(
@@ -598,5 +603,5 @@ def sync_universe(
                 )
             )
         except _SERIES_ERRORS as exc:
-            failures.append(SyncFailure(e.venue, e.symbol, type(exc).__name__, str(exc)))
+            failures.append(SeriesFailure(e.venue, e.symbol, type(exc).__name__, str(exc)))
     return UniverseSyncResult(reports=reports, failures=failures)
