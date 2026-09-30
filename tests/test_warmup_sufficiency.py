@@ -158,20 +158,33 @@ def test_warmup_is_sufficient(kind, ds, data):
 # Peores inicios `s` medidos con un barrido exhaustivo (todo s en [1, n - 400)),
 # con los multiplicadores viejos y con la siembra SMA del paso 12 simulada. El
 # (adx, btcusdt_1h, 1554) es el contraejemplo del reporte original del paso 11.
+# Los que siguen a cada kind son los peores inicios re-medidos con la siembra
+# SMA ya implementada en _apply_ewm (paso 12).
 KNOWN_WORST_STARTS = [
     ("ema", "synthetic", 98),
     ("ema", "btcusdt_1h", 1555),
+    ("ema", "synthetic", 17),
+    ("ema", "btcusdt_1h", 1552),
     ("rsi", "synthetic", 6),
     ("rsi", "btcusdt_1h", 254),
+    ("rsi", "synthetic", 5),
     ("atr", "synthetic", 2),
     ("atr", "btcusdt_1h", 213),
+    ("atr", "synthetic", 13),
+    ("atr", "btcusdt_1h", 1549),
     ("macd", "synthetic", 98),
     ("macd", "btcusdt_1h", 1408),
+    ("macd", "synthetic", 94),
+    ("macd", "btcusdt_1h", 1555),
     ("srsi", "synthetic", 35),
     ("srsi", "btcusdt_1h", 185),
+    ("srsi", "synthetic", 2),
+    ("srsi", "btcusdt_1h", 211),
     ("adx", "synthetic", 6),
     ("adx", "btcusdt_1h", 253),
     ("adx", "btcusdt_1h", 1554),
+    ("adx", "synthetic", 98),
+    ("adx", "btcusdt_1h", 1555),
 ]
 
 
@@ -185,7 +198,9 @@ def test_warmup_is_sufficient_at_known_worst_starts(kind, ds, s):
     ("kind", "ds", "s", "old_warmup"),
     [
         ("rsi", "synthetic", 6, 14 * 7),
-        ("adx", "btcusdt_1h", 1554, 14 * 14),
+        # Con la siembra SMA (paso 12), s=1554 ya pasa con 14n; el peor inicio re-medido
+        # (s=1555) pide 198 velas y 14n = 196 sigue sin alcanzar.
+        ("adx", "btcusdt_1h", 1555, 14 * 14),
         ("macd", "btcusdt_1h", 1408, 35 * 4),
     ],
 )

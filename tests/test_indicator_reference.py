@@ -55,9 +55,6 @@ MIN_COMPARED = 50
 # Roles con criterio propio (D1); el resto va por test_matches_external_reference.
 SPECIAL_ROLES = {("psar", "psar"), ("psar", "trend"), ("volume", "obv"), ("volume", "vwap")}
 
-_SEED = "F1.10: siembra de EWM (TA-Lib siembra con la SMA del periodo; _apply_ewm arranca en el primer valor)"
-_SEED_TR = f"{_SEED}; ademas TR en la primera vela (TA-Lib no tiene TR sin cierre previo)"
-_SEED_MACD = f"{_SEED}. Referencia con EMA separadas, no talib.MACD (decisiones del paso 11)"
 # Paso 13. El empate exacto de DM no aparece en ninguno de los dos datasets: lo cubre un test dedicado alla.
 _SEED_ADX = "F1.10: siembra de Wilder por suma y TR de la primera vela (paso 13)"
 _DDOF = "F1.10: ddof de BB (TA-Lib usa desviacion poblacional, ddof=0; _calc_bb usa la muestral de pandas)"
@@ -66,14 +63,8 @@ _PSAR_FLIP = "F1.10: SAR acotado en la vela del flip (paso 15)"
 
 # (kind, rol, dataset) -> razon. Todo lo que no esta aca tiene que coincidir.
 XFAIL: dict[tuple[str, str, str], str] = {}
+# ema, rsi, srsi, macd y atr salieron en el paso 12 (siembra SMA de _apply_ewm y TR sin la primera vela).
 for _ds in DATASETS:
-    XFAIL[("ema", "ema", _ds)] = _SEED
-    XFAIL[("rsi", "rsi", _ds)] = _SEED
-    for _rol in ("k", "d"):
-        XFAIL[("srsi", _rol, _ds)] = f"{_SEED} (en el RSI base)"
-    for _rol in ("line", "signal", "hist"):
-        XFAIL[("macd", _rol, _ds)] = _SEED_MACD
-    XFAIL[("atr", "atr", _ds)] = _SEED_TR
     for _rol in ("adx", "di_plus", "di_minus"):
         XFAIL[("adx", _rol, _ds)] = _SEED_ADX
     for _rol in ("upper", "lower", "width", "pctb"):

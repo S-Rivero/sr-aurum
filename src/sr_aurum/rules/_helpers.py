@@ -13,22 +13,44 @@ import pandas as pd
 
 def _apply_ewm(series: pd.Series, period: int, wilder: bool = False) -> pd.Series:
     """
-    EMA estandar (wilder=False) o suavizado de Wilder (wilder=True).
+    EMA estandar (wilder=False, alpha = 2/(n+1)) o suavizado de Wilder
+    (wilder=True, alpha = 1/n), sembrados con una SMA, como TA-Lib y TradingView.
 
-    NOTA (deuda conocida): usa adjust=False y arranca la recursion en el primer
-    valor. TradingView y talib siembran el primer valor con una SMA del periodo.
-    La diferencia se diluye pero no es cero. Pendiente de verificar contra
-    referencia externa en Fase 1 — ver CLAUDE.md.
+    Siembra: el primer valor es la media simple de los primeros `period`
+    valores validos (no NaN) de la serie, y queda en el indice del ultimo de
+    ellos. Antes de ese indice, NaN. Desde ahi, la recursion
+    `ema_t = alpha * x_t + (1 - alpha) * ema_{t-1}` (`adjust=False`).
+
+    Los NaN iniciales se saltean (la linea del MACD o el delta del RSI arrancan
+    con NaN): la ventana de la siembra empieza en el primer valor valido, como
+    el wrapper de TA-Lib. Un NaN posterior a la siembra sigue la semantica de
+    `ewm(adjust=False)` de pandas, igual que antes.
+
+    Es causal: el valor en t depende solo de [0..t]. La siembra no corre el
+    primer valor valido: cae en `first + period - 1` (diseño de Fase 1,
+    seccion 10, punto 3). Por eso `min_periods` no se usa: sobre la serie
+    sembrada, la siembra es la primera observacion.
     """
-    if wilder:
-        return series.ewm(com=period - 1, min_periods=period, adjust=False).mean()
-    return series.ewm(span=period, min_periods=period, adjust=False).mean()
+    values = series.to_numpy(dtype=float)
+    valid = np.flatnonzero(~np.isnan(values))
+    seeded = np.full(len(values), np.nan)
+    if valid.size >= period:
+        seed_at = valid[period - 1]
+        seeded[seed_at] = values[valid[:period]].mean()
+        seeded[seed_at + 1 :] = values[seed_at + 1 :]
+    kwargs = {"com": period - 1} if wilder else {"span": period}
+    return pd.Series(seeded, index=series.index, name=series.name).ewm(**kwargs, adjust=False).mean()
 
 
 def _calculate_true_range(df: pd.DataFrame) -> pd.Series:
-    """True Range: max(high-low, |high-close_prev|, |low-close_prev|)."""
+    """
+    True Range: max(high-low, |high-close_prev|, |low-close_prev|).
+
+    NaN en la primera vela: sin cierre previo no hay TR, como en TA-Lib. El
+    ATR y el ADX siembran desde la segunda vela.
+    """
     prev_close = df["close"].shift(1)
-    return pd.concat(
+    tr = pd.concat(
         [
             df["high"] - df["low"],
             (df["high"] - prev_close).abs(),
@@ -36,6 +58,7 @@ def _calculate_true_range(df: pd.DataFrame) -> pd.Series:
         ],
         axis=1,
     ).max(axis=1)
+    return tr.where(prev_close.notna())
 
 
 def is_below(series: pd.Series, threshold: float) -> pd.Series:
