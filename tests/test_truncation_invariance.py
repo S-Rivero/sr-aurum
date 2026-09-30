@@ -53,8 +53,9 @@ from .conftest import INDICATOR_SPECS, PARAM_POOL, params_for
 KINDS = sorted(INDICATOR_SPECS)
 INDICATOR_RULES = sorted(name for name, rule in RULES_SINGLETONS.items() if isinstance(rule, IndicatorRule))
 
-# Arranca despues del warmup mas largo del pool (ADX: 14 * 14 = 196).
-_T_MIN = 250
+# Arranca despues del warmup mas largo del pool (SRSI: 14 * 20 + 20 = 300, y el
+# 300 fijo del PSAR). Subio de 250 con los multiplicadores del paso 11.
+_T_MIN = 300
 _T_MAX = 498  # len(ohlcv) - 2
 
 _SETTINGS = settings(

@@ -283,7 +283,7 @@ def test_warmup_takes_the_max_per_timeframe():
     }
     pipeline_acc, warmup_acc, seen = {}, {}, set()
     RULES_SINGLETONS["and"].prepare_rule_cache(tree, pipeline_acc, warmup_acc, seen)
-    assert warmup_acc["1h"] == max(14 * 7, 200 * 4)
+    assert warmup_acc["1h"] == max(14 * 15, 200 * 5)
 
 
 # ---------------------------------------------------------------------------

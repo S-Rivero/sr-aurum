@@ -75,13 +75,16 @@ def _pipeline_rsi(cfg: dict) -> list[dict]:
 
 # ---------------------------------------------------------------------------
 # 3. Warmup func
-#    Wilder (alpha = 1/n): residuo ~ e^(-k/n). k = 7n -> residuo ~ e^-7 ~ 0.09%.
+#    Wilder (alpha = 1/n): residuo ~ e^(-k/n). Con 7n (e^-7 ~ 0.09%) el RSI
+#    difiere hasta 1e-2 relativo segun donde arranque la carga. El
+#    multiplicador lo fija tests/test_warmup_sufficiency.py (rtol=1e-4): el peor
+#    inicio medido pide ~12n; 15n deja margen. Era 7n (paso 11).
 # ---------------------------------------------------------------------------
 
 
 def _warmup_rsi(cfg: dict) -> int:
-    """RSI — Wilder, 1 nivel: period * 7."""
-    return int(cfg["rsi_period"]) * 7
+    """RSI — Wilder, 1 nivel: period * 15."""
+    return int(cfg["rsi_period"]) * 15
 
 
 # ---------------------------------------------------------------------------

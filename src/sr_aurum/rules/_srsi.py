@@ -52,9 +52,16 @@ def _pipeline_srsi(cfg: dict) -> list[dict]:
 
 
 def _warmup_srsi(cfg: dict) -> int:
-    """SRSI — warmup del RSI base (Wilder x7) mas las ventanas encadenadas."""
+    """
+    SRSI — warmup del RSI base (Wilder x20) mas las ventanas encadenadas.
+
+    El RSI base pide mas que el RSI solo (x15): el estocastico divide por el
+    rango max-min del RSI en la ventana, que puede ser chico, y amplifica el
+    residuo. Fijado por tests/test_warmup_sufficiency.py (rtol=1e-4): el peor
+    inicio medido pide ~14n + ventanas; 20n deja margen. Era 7n (paso 11).
+    """
     return (
-        int(cfg["srsi_rsi_period"]) * 7
+        int(cfg["srsi_rsi_period"]) * 20
         + int(cfg["srsi_stoch_period"])
         + int(cfg["srsi_smooth_k"])
         + int(cfg["srsi_smooth_d"])

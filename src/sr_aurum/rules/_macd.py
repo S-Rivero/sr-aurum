@@ -58,13 +58,15 @@ def _pipeline_macd(cfg: dict) -> list[dict]:
 
 # ---------------------------------------------------------------------------
 # 3. Warmup func
-#    Dos niveles de EMA estandar encadenados (slow y luego signal).
+#    Dos niveles de EMA estandar encadenados (slow y luego signal). El
+#    multiplicador lo fija tests/test_warmup_sufficiency.py: el peor inicio
+#    medido pide ~5x(slow + signal); 6x deja margen. Era 4x (paso 11).
 # ---------------------------------------------------------------------------
 
 
 def _warmup_macd(cfg: dict) -> int:
-    """MACD — EMA estandar, 2 niveles: (slow + signal) * 4."""
-    return (int(cfg["macd_slow"]) + int(cfg["macd_signal"])) * 4
+    """MACD — EMA estandar, 2 niveles: (slow + signal) * 6."""
+    return (int(cfg["macd_slow"]) + int(cfg["macd_signal"])) * 6
 
 
 # ---------------------------------------------------------------------------

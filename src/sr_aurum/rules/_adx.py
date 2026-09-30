@@ -56,8 +56,13 @@ def _pipeline_adx(cfg: dict) -> list[dict]:
 
 
 def _warmup_adx(cfg: dict) -> int:
-    """ADX — Wilder, 2 niveles encadenados (DI y luego ADX): period * 14."""
-    return int(cfg["adx_period"]) * 14
+    """
+    ADX — Wilder, 2 niveles encadenados (DI y luego ADX): period * 20.
+
+    Fijado por tests/test_warmup_sufficiency.py (rtol=1e-4): el peor inicio
+    medido (BTCUSDT 1h real) pide ~16n; 20n deja margen. Era 14n (paso 11).
+    """
+    return int(cfg["adx_period"]) * 20
 
 
 def _eval_adx_strong_trend(df: pd.DataFrame, cfg: dict) -> pd.Series:

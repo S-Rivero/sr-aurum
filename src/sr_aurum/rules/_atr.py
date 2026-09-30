@@ -30,5 +30,10 @@ def _pipeline_atr(cfg: dict) -> list[dict]:
 
 
 def _warmup_atr(cfg: dict) -> int:
-    """ATR — Wilder, 1 nivel: period * 7."""
-    return int(cfg["atr_period"]) * 7
+    """
+    ATR — Wilder, 1 nivel: period * 15.
+
+    Fijado por tests/test_warmup_sufficiency.py (rtol=1e-4): el peor inicio
+    medido pide ~11n; 15n deja margen. Era 7n (paso 11).
+    """
+    return int(cfg["atr_period"]) * 15
