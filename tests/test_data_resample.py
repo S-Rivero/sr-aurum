@@ -329,6 +329,19 @@ def test_allow_returns_gaps(conn):
     assert cache.get("1h")["n_base"].tolist() == [58, 60]
 
 
+@pytest.mark.parametrize("on_gap", ["Raise", "strict", "error", ""])
+def test_load_frames_rejects_invalid_on_gap_on_a_range_with_gaps(conn, on_gap):
+    """
+    Un `on_gap` mal escrito no apaga el guard en silencio (LF6). Tiene que ser
+    sobre un rango CON huecos: sin huecos, aceptar cualquier valor devolveria
+    lo mismo y el test no distinguiria nada.
+    """
+    _store(conn, _synthetic(120, drop=[50]))
+    with pytest.raises(ValueError, match="on_gap invalido") as exc:
+        load_frames(conn, "spot", "BTCUSDT", ["1h"], _S, _S + 120 * _MIN, on_gap=on_gap)
+    assert not isinstance(exc.value, GapError)
+
+
 def test_range_wider_than_store_is_a_gap_at_head_and_tail(conn):
     """
     El store tiene los minutos 10 a 19 y se piden 0 a 29: faltan la cabeza y

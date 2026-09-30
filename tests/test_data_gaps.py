@@ -272,6 +272,66 @@ def test_render_orders_sections_and_shows_since_next_to_first_candle(conn):
     assert "sin datos" in paxg
 
 
+def _three_gaps(conn):
+    """Un dia con dos huecos sin explicar (01:40, 2 velas; 11:40, 1 vela) y uno explicado (05:00, 4 velas)."""
+    minutes = [m for m in _FULL_DAY if not (100 <= m < 102 or 300 <= m < 304 or 700 <= m < 701)]
+    _store(conn, "spot", "BTCUSDT", minutes)
+    return [_kg(_T0 + 300 * _STEP, _T0 + 304 * _STEP, reason="mantenimiento Y")]
+
+
+def test_summarize_keeps_every_unexplained_gap_of_a_series(conn):
+    (s,) = summarize_gaps(conn, [_entry("BTCUSDT", _D)], _three_gaps(conn), today=_NEXT)
+    assert [(g.start_ms, g.missing) for g in s.unexplained] == [
+        (_T0 + 100 * _STEP, 2),
+        (_T0 + 700 * _STEP, 1),
+    ]
+    assert [(g.start_ms, g.missing) for g, _ in s.explained] == [(_T0 + 300 * _STEP, 4)]
+
+
+def _section_rows(report: str, header: str) -> list[str]:
+    """Filas de datos de la tabla bajo `header`, sin encabezado ni separador."""
+    lines = report.splitlines()
+    i = lines.index(header)
+    rows = []
+    for line in lines[i + 1 :]:
+        if line.startswith("## "):
+            break
+        if line.startswith("| ") and not line.startswith("| venue "):
+            rows.append(line)
+    return rows
+
+
+def test_render_lists_every_unexplained_gap_one_row_each(conn):
+    """El reporte no esconde huecos: una fila por hueco sin explicar, con sus fechas (GP8)."""
+    summary = summarize_gaps(conn, [_entry("BTCUSDT", _D)], _three_gaps(conn), today=_NEXT)
+    report = render_gap_report(summary)
+    rows = _section_rows(report, "## Huecos sin explicar (2)")
+    assert len(rows) == sum(len(s.unexplained) for s in summary) == 2
+    assert rows == [
+        "| spot | BTCUSDT | 2024-03-15 01:40 | 2024-03-15 01:42 | 2 |",
+        "| spot | BTCUSDT | 2024-03-15 11:40 | 2024-03-15 11:41 | 1 |",
+    ]
+
+
+def test_render_headers_count_their_own_section(conn):
+    """
+    Con conteos distintos (2 sin explicar, 1 explicado) cada encabezado cuenta
+    lo suyo (GP6). El fixture de un hueco de cada tipo no lo distingue.
+    """
+    report = render_gap_report(summarize_gaps(conn, [_entry("BTCUSDT", _D)], _three_gaps(conn), today=_NEXT))
+    assert "## Huecos sin explicar (2)" in report
+    assert "## Huecos explicados (1)" in report
+    assert len(_section_rows(report, "## Huecos explicados (1)")) == 1
+
+
+def test_render_header_with_unexplained_only(conn):
+    """Dos sin explicar y ningun explicado: el encabezado dice 2, no 0 (GP6)."""
+    _store(conn, "spot", "BTCUSDT", [m for m in _FULL_DAY if not (100 <= m < 102 or 700 <= m < 701)])
+    report = render_gap_report(summarize_gaps(conn, [_entry("BTCUSDT", _D)], [], today=_NEXT))
+    assert "## Huecos sin explicar (2)" in report
+    assert "## Huecos explicados (0)" in report
+
+
 def test_render_of_an_empty_summary():
     report = render_gap_report([])
     assert "## Series sin datos (0)" in report and "## Huecos sin explicar (0)" in report
