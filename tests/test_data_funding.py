@@ -266,6 +266,25 @@ def test_reinsert_is_idempotent_and_conflict_raises(conn):
         insert_funding(conn, FUNDING_VENUE, "BTCUSDT", [FundingEvent(_T0, 10_000, 5)])
 
 
+@pytest.mark.parametrize("revised_first", [True, False], ids=["revised_first", "new_first"])
+def test_conflict_rolls_back_the_whole_batch(conn, revised_first):
+    """
+    Un lote con un evento que revisa el rate de uno guardado y uno nuevo: la
+    revision es un conflicto, no un update ni un skip; no queda nada del lote
+    y el guardado conserva su rate.
+    """
+    _store(conn, [_T0])
+    revised = FundingEvent(_T0, 99_999, None)
+    new = FundingEvent(_T0 + 8 * _H, 10_000, None)
+    batch = [revised, new] if revised_first else [new, revised]
+    with pytest.raises(FundingConflict, match=f"fundingTime={_T0}"):
+        insert_funding(conn, FUNDING_VENUE, "BTCUSDT", batch)
+    assert not conn.in_transaction
+    df = read_funding(conn, FUNDING_VENUE, "BTCUSDT", _T0, _T0 + 24 * _H)
+    assert [int(t.value // 1_000_000) for t in df.index] == [_T0]
+    assert df["rate"].tolist() == [10_000]
+
+
 def test_read_funding_is_half_open(conn):
     """
     Dos lecturas contiguas no pueden cobrar dos veces el funding del borde:
