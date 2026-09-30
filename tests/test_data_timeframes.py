@@ -6,13 +6,25 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import pandas as pd
 import pytest
 from pandas.tseries.frequencies import to_offset
 
-from sr_aurum.data.timeframes import BASE_TF, TIMEFRAME_ORDER, TIMEFRAMES, floor_to_bucket, timeframe_ms
+from sr_aurum.data import timeframes as timeframes_mod
+from sr_aurum.data.timeframes import (
+    BASE_TF,
+    DAY_MS,
+    TIMEFRAME_ORDER,
+    TIMEFRAMES,
+    day_ms,
+    floor_to_bucket,
+    fmt_ms,
+    ms_date,
+    timeframe_ms,
+)
 
 _REPO = Path(__file__).resolve().parent.parent
 
@@ -112,8 +124,59 @@ def test_floor_to_bucket_is_at_least_one_minute():
     t = 1_710_460_800_000
     assert floor_to_bucket(t + 59_999, []) == t
     assert floor_to_bucket(t + 59_999, ["1m"]) == t
+    # FL4: con un t no alineado ni a la hora, el default de la lista vacia es 1m, no 1d.
+    t_031705 = t + 3 * 3_600_000 + 17 * 60_000 + 5_000  # 2024-03-15 03:17:05
+    assert floor_to_bucket(t_031705, []) == t + 3 * 3_600_000 + 17 * 60_000  # 03:17:00
 
 
 def test_floor_to_bucket_rejects_timeframes_without_fixed_duration():
     with pytest.raises(ValueError, match="duracion fija"):
         floor_to_bucket(0, ["1M"])
+
+
+def test_day_ms_and_ms_date():
+    """TF1: `day_ms` es la medianoche UTC en ms; `ms_date` es su inversa por dia."""
+    assert day_ms(date(1970, 1, 1)) == 0
+    assert day_ms(date(1970, 1, 2)) == DAY_MS
+    assert day_ms(date(2024, 3, 15)) == 1_710_460_800_000
+    assert day_ms(date(1969, 12, 31)) == -DAY_MS
+    for d in (date(1970, 1, 1), date(2000, 2, 29), date(2024, 3, 15)):
+        assert ms_date(day_ms(d)) == d
+    # Media jornada y el ultimo ms del dia siguen siendo el mismo dia calendario.
+    assert ms_date(1_710_460_800_000 + DAY_MS // 2) == date(2024, 3, 15)
+    assert ms_date(1_710_460_800_000 + DAY_MS - 1) == date(2024, 3, 15)
+
+
+def test_fmt_ms_none_is_a_dash():
+    """TF4: una serie vacia se muestra como `-`, no como `None`."""
+    assert fmt_ms(None) == "-"
+
+
+class _LocalIsUTCMinus3(datetime):
+    """
+    `datetime` cuya "hora local" es UTC-3 sin importar la maquina: con `tz=None`,
+    `fromtimestamp` devuelve la hora de pared en UTC-3 (como el original en una
+    maquina en UTC-3); con `tz` explicita se comporta igual que el original.
+    """
+
+    @classmethod
+    def fromtimestamp(cls, t, tz=None):
+        if tz is None:
+            return datetime.fromtimestamp(t, tz=timezone(timedelta(hours=-3))).replace(tzinfo=None)
+        return datetime.fromtimestamp(t, tz=tz)
+
+
+def test_fmt_ms_is_utc_regardless_of_local_zone(monkeypatch):
+    """
+    TF3: `fmt_ms` formatea en UTC aunque la zona local no lo sea.
+
+    La zona local se fija reemplazando el `datetime` del modulo y no con `TZ` +
+    `time.tzset()`, que no existe en Windows. Asi el test es identico en el CI
+    (Linux en UTC) y en una maquina fuera de UTC: si `fmt_ms` dependiera de la
+    hora local, veria UTC-3 en las dos.
+    """
+    t = 1_710_460_800_000  # 2024-03-15 00:00 UTC; en UTC-3 seria 2024-03-14 21:00
+    assert fmt_ms(t) == "2024-03-15 00:00"
+    monkeypatch.setattr(timeframes_mod, "datetime", _LocalIsUTCMinus3)
+    assert fmt_ms(t) == "2024-03-15 00:00"
+    assert fmt_ms(t + 3 * 3_600_000 + 17 * 60_000) == "2024-03-15 03:17"

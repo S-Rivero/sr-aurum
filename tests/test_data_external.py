@@ -491,8 +491,13 @@ def test_bar_is_invisible_until_date_plus_lag(conn):
     meta = _gold_meta(daily_since=None, publication_lag_days=14)
     src, sym = _stored(conn, [_bar(_D14)], meta=meta)
     available = _D14 + 14 * _DAY
-    assert read_daily(conn, src, sym, 0, available).empty
-    assert _ms_index(read_daily(conn, src, sym, 0, available + 1)) == [available]
+    before = read_daily(conn, src, sym, 0, available)
+    assert before.empty
+    df = read_daily(conn, src, sym, 0, available + 1)
+    assert _ms_index(df) == [available]
+    # RD6: `attrs` expone el lag real de la serie, no el default. Con lag 1 no se distingue.
+    assert df.attrs["publication_lag_days"] == 14
+    assert before.attrs["publication_lag_days"] == 14
 
 
 @settings(max_examples=60, deadline=None)
