@@ -89,6 +89,29 @@ que quiere y no se compara. Los tres casos que no encajan en ese molde:
 usan desviacion poblacional (`ddof=0`). Va a fallar la referencia y hay que
 corregirlo a `ddof=0` (gana la referencia, `CLAUDE.md` seccion 4).
 
+**Decisiones del paso 11 (Santi, 2026-09-30).** Al generar la referencia
+aparecieron cuatro cosas que este diseño no preveia:
+
+- **MACD: la referencia es `talib.EMA(close, fast) - talib.EMA(close, slow)`
+  y la señal `talib.EMA(linea, signal)`, no `talib.MACD`.** `talib.MACD`
+  siembra la EMA rapida con la SMA de `close[slow-fast .. slow-1]` para
+  alinearla con la lenta; es una particularidad de TA-Lib. Las EMA separadas
+  son la definicion estandar y la de TradingView. Las dos convergen pasado el
+  warmup; solo difieren al principio.
+- **Warmup: se agrandan los multiplicadores** para que `test_warmup_is_sufficient`
+  pase con la tolerancia del diseño (Wilder de 7n a ~10n, EMA de 4n a ~5-6n;
+  el numero exacto lo fija el test). Se prefirio a aflojar la tolerancia: el
+  costo es historia al inicio del backtest, no tiempo de ejecucion, y una
+  tolerancia floja deja que backtest y live vean numeros distintos
+  (invariante 6). Los osciladores con signo (MACD) llevan ademas un `atol`,
+  porque una tolerancia relativa cerca de cero no significa nada.
+- **ADX:** TA-Lib siembra el suavizado de DM y TR con la **suma** de las
+  primeras `period - 1` velas (convencion de Wilder), no con una SMA. La
+  siembra del paso 12 no alcanza para el ADX; se agranda el paso 13.
+- **PSAR:** en la vela del flip, TA-Lib acota el SAR con los extremos de esa
+  vela y de la anterior; `_calc_psar` no. Ningun paso lo cubria; se agranda el
+  paso 15.
+
 ### D2. Fuente concreta de la serie larga de oro (F1.8)
 
 | Opcion | Por que no / por que si |
@@ -977,9 +1000,10 @@ propaga con su traceback.
 | `src/sr_aurum/pipeline/warmup.py` | `_TF_GRANULARITY_ORDER` se reemplaza por `from sr_aurum.data.timeframes import TIMEFRAME_ORDER`. API publica (`get_base_tf`, `calculate_candles`) intacta. | D12. |
 | `src/sr_aurum/rules/rule_classes.py` | `_align_to_base(series, base_index, timeframe)` alinea por hora de cierre: la vela superior `L` se usa en la base `t` si `L + dur <= t`, con la duracion de `data.timeframes`. Error explicito para `1M` (el de `timeframe_ms`: "no tiene duracion fija"; hallazgo 3 del design-reviewer). Reemplaza `shift(1)` por fila. Sobre frames sin huecos da lo mismo; con buckets superiores faltantes cambia, y es la correccion (`shift(1)` tomaba la fila previa existente, una vela de mas atras). | Invariante 6 (seccion 8, punto 4): con `drop_open_tail`, `shift(1)` hacia que live viera una vela superior mas atrasado que el backtest. |
 | `src/sr_aurum/rules/_helpers.py` | `_apply_ewm` siembra con la SMA de los primeros `period` valores (estandar y Wilder). `_calculate_true_range` devuelve NaN en la primera vela (sin cierre previo), como TA-Lib. | F1.10, deuda 1. |
-| `src/sr_aurum/rules/_adx.py` | Empate exacto de DM anula los dos. Se elimina la dependencia del orden de las dos asignaciones. | F1.10, deuda 2. |
+| `src/sr_aurum/rules/_adx.py` | Empate exacto de DM anula los dos. Se elimina la dependencia del orden de las dos asignaciones. Suavizado de DM y TR sembrado con la suma de las primeras `period - 1` velas, como TA-Lib (decisiones del paso 11). | F1.10, deuda 2. |
 | `src/sr_aurum/rules/_bb.py` | `rolling().std(ddof=0)`. | Discrepancia nueva (D1). |
-| `src/sr_aurum/rules/_psar.py` | `_warmup_psar` devuelve el numero medido, con la referencia a la medicion en el docstring. Inicializacion: opcional alinear con TA-Lib. | F1.10, deuda 3. |
+| `src/sr_aurum/rules/_{ema,macd,rsi,atr,srsi,adx}.py` | `_warmup_*` con multiplicadores mas grandes, fijados por `test_warmup_is_sufficient` (paso 11). | Invariante 6 (decisiones del paso 11). |
+| `src/sr_aurum/rules/_psar.py` | `_warmup_psar` devuelve el numero medido, con la referencia a la medicion en el docstring. En la vela del flip, el SAR se acota con los extremos de esa vela y la anterior (decisiones del paso 11). Inicializacion: opcional alinear con TA-Lib. | F1.10, deuda 3. |
 | `tests/fixtures/indicators/*.csv` | Regenerados **despues** de que cada correccion pase la referencia, un kind por commit, con el cambio anotado en el mensaje. | `CLAUDE.md` seccion 4. |
 | `tests/conftest.py` | Rutas de los fixtures nuevos (`reference/`, `binance/`, `external/`). `INDICATOR_SPECS` y `PARAM_POOL` no cambian. | |
 | `tests/test_indicator_parity.py` | Docstring: la cadena de evidencia ahora termina en TA-Lib. La logica no cambia. | |
@@ -1530,11 +1554,11 @@ Un paso, un commit, suite verde al final de cada uno. Tamaño: **S** menos de
 | 8 | `data: historico de funding con timestamps reales` | `funding.py`, fixtures JSON de tres paginas y de `fundingInfo`, tests de paginacion, intervalos derivados, campos faltantes. | M |
 | 9 | `data: series externas (oro largo y set de validacion cruzada)` | `external.py`, `ExternalSeries`, `config/data/external.yaml`, fixtures de 30 filas de Stooq y FRED. | M |
 | 10 | `data: CLI` | `cli.py`, `__main__.py`, smoke tests con fetcher falso. | S |
-| 11 | `tests: referencia externa TA-Lib con discrepancias marcadas` | `tests/fixtures/reference/` (CSV + `meta.json` + `generate.py`), `tests/fixtures/binance/BTCUSDT-1h-slice.csv`, `test_indicator_reference.py`, `test_warmup_sufficiency.py`. Cada `(kind, rol)` que hoy falla lleva `pytest.mark.xfail(strict=True, reason="F1.10: <deuda>")`. **Strict**: cuando la correccion llegue, el xfail falla y obliga a sacarlo. La suite queda verde y la deuda queda escrita como tests. | L |
+| 11 | `tests: referencia externa TA-Lib con discrepancias marcadas` | `tests/fixtures/reference/` (CSV + `meta.json` + `generate.py`), `tests/fixtures/binance/BTCUSDT-1h-reference.csv` (no `-slice`: ese nombre ya lo usa el fixture de 49 velas del paso 5), `test_indicator_reference.py`, `test_warmup_sufficiency.py`. Cada `(kind, rol)` que hoy falla lleva `pytest.mark.xfail(strict=True, reason="F1.10: <deuda>")`. **Strict**: cuando la correccion llegue, el xfail falla y obliga a sacarlo. La suite queda verde y la deuda queda escrita como tests. **Agregado (decisiones del paso 11, D1):** los `_warmup_*` de los EWM suben sus multiplicadores en el mismo commit, porque es el test de suficiencia el que los exige; `test_warmup`, `test_config_yaml` y `_T_MIN` se adaptan si hace falta. MACD contra EMA separadas. | L |
 | 12 | `rules: siembra SMA de los EWM (EMA, MACD, RSI, ATR, SRSI)` | `_apply_ewm`, `_calculate_true_range`; se sacan los xfail de esos kinds; se regeneran sus fixtures de paridad; `_T_MIN` si hace falta. Mensaje del commit: que cambio y cuanto (max abs diff por kind entre fixture viejo y nuevo). | M |
-| 13 | `rules: empate de DM en el ADX anula los dos` | `_adx.py`, xfail fuera, fixture de paridad de `adx` regenerado. | S |
+| 13 | `rules: ADX como TA-Lib (siembra de Wilder y empate de DM)` | `_adx.py`: el suavizado de DM y TR se siembra con la suma de las primeras `period - 1` velas, como TA-Lib; el empate exacto de DM anula los dos. Test dedicado con un empate construido a mano (los datasets de referencia no tienen ninguno). xfail fuera, fixture de paridad de `adx` regenerado. | M |
 | 14 | `rules: desviacion poblacional en Bollinger` | `_bb.py` `ddof=0`, xfail fuera, fixture regenerado. | S |
-| 15 | `rules: warmup del PSAR medido` | Medicion sobre la serie real (`docs/research/REFERENCIA_INDICADORES.md`, seccion PSAR, con la distribucion de rachas entre flips por timeframe), `_warmup_psar` con el numero, `test_config_yaml` adaptado, `test_psar_warmup_is_measured`, y si se alinea la inicializacion con TA-Lib, fixture regenerado. | M |
+| 15 | `rules: PSAR medido y acotado en el flip` | En la vela del flip, el SAR se acota con los extremos de esa vela y la anterior, como TA-Lib (hallazgo del paso 11); xfail de `psar.psar` sobre el tramo real fuera. Medicion sobre la serie real (`docs/research/REFERENCIA_INDICADORES.md`, seccion PSAR, con la distribucion de rachas entre flips por timeframe), `_warmup_psar` con el numero, `test_config_yaml` adaptado, `test_psar_warmup_is_measured`, y si se alinea la inicializacion con TA-Lib, fixture regenerado. | M |
 | 16 | `data: mediciones de PAXG` | `paxg.py`, tests sobre frames sinteticos, subcomando `paxg-report`. | M |
 | 17 | `docs: corrida real del universo, huecos explicados, informe PAXG y referencia` | Corrida de `sync`, `funding`, `external` en la maquina de Santi **[SANTI]**; `config/data/known_gaps.yaml` con lo encontrado; `docs/research/HUECOS.md`, `docs/research/RESULTADO_PAXG.md`, `docs/research/REFERENCIA_INDICADORES.md` con los spot-checks. Sin codigo. | M |
 | 18 | `docs: CLAUDE.md al cierre de la Fase 1` | Secciones 0, 2, 5 y 6. `docs/fases/README.md`. | S |
