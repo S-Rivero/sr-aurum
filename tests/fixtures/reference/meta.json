@@ -11,7 +11,7 @@
       "first": "2024-01-01 00:00:00",
       "last": "2024-01-21 19:00:00",
       "rows": 500,
-      "sha256": "c4341b73eef6dbcb352b821104f1647a13b7d8bd08a85f4bd0ae1fc386574b3d",
+      "sha256": "d918ad3ca76c7183f0e0486256bb4f929f1a434d48cd471486ef4b4ce23ddec1",
       "source": "tests/fixtures/indicators/ohlcv.csv"
     }
   },

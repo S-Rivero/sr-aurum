@@ -187,7 +187,9 @@ def test_reference_meta_pins_talib_version_and_call():
                 )
     for ds, info in META["datasets"].items():
         path = REFERENCE_FIXTURES.parents[2] / info["source"]
-        assert hashlib.sha256(path.read_bytes()).hexdigest() == info["sha256"], f"{ds}: la entrada cambio"
+        # CRLF normalizado a LF, como en generate.py: el hash es del contenido, no del checkout.
+        content = path.read_bytes().replace(b"\r\n", b"\n")
+        assert hashlib.sha256(content).hexdigest() == info["sha256"], f"{ds}: la entrada cambio"
         assert info["rows"] == len(_data(ds))
     assert set(META["datasets"]) == set(DATASETS)
 

@@ -145,6 +145,17 @@ def _sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def _text_sha256(path: Path) -> str:
+    """sha256 de un archivo de texto con CRLF normalizado a LF.
+
+    `.gitattributes` fija `eol=lf` para los CSV, pero una copia de trabajo vieja
+    (anterior al `.gitattributes`) puede quedar en CRLF. El hash que va a
+    `meta.json` es del contenido, no del checkout: tiene que dar lo mismo en
+    Windows, en un clone nuevo y en el CI. El test usa la misma normalizacion.
+    """
+    return _sha256(path.read_bytes().replace(b"\r\n", b"\n"))
+
+
 def _fetch(url: str) -> bytes:
     # El GET https con reintentos del propio paquete; la verificacion es de aca.
     from sr_aurum.data.download import urlopen_fetcher
@@ -407,7 +418,7 @@ def build_reference() -> None:
         arrays = _arrays(df)
         meta["datasets"][ds_name] = {
             "source": path.relative_to(REPO).as_posix(),
-            "sha256": _sha256(path.read_bytes()),
+            "sha256": _text_sha256(path),
             "rows": len(df),
             "first": str(df.index[0]),
             "last": str(df.index[-1]),
