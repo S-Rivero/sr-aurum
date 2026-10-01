@@ -283,8 +283,9 @@ ledger este bien; una invariante asertada y un property test si.
 
 Del brief, sin resolver. **No resolverlas por cuenta propia.**
 
-Ya cerradas, no volver a preguntarlas: drawdown maximo **25%** (objetivo de
-diseño en backtest 17%), universo y profundidad de historia, y hosting en VPS
+Ya cerradas, no volver a preguntarlas: drawdown maximo **70%** de la cuenta,
+mark-to-market (objetivo de diseño en backtest 47%; era 25%/17% hasta el
+2026-10-01), universo y profundidad de historia, y hosting en VPS
 pago con IPv4 estatica. Ver `docs/ROADMAP.md`.
 
 - Estrategia concreta del sleeve agresivo (sale del research).

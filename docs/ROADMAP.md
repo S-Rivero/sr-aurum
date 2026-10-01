@@ -39,12 +39,25 @@ instrumento.
 
 Con DCA, **la posicion es la escalera completa, no el primer escalon.**
 
-### Drawdown maximo: 25%
+### Drawdown maximo: 70%
 
-Decidido. Objetivo de diseño en backtest: **17%**.
+Decidido. Objetivo de diseño en backtest: **47%**. Se mide sobre el equity de
+la cuenta entera (los dos sleeves), mark-to-market, de pico a valle; no es la
+perdida de una operacion.
 
 El drawdown en vivo suele ser alrededor de 1,5 veces el del backtest, porque la
-estrategia se eligio sobre esos datos. Diseñar contra 17% para tolerar 25%.
+estrategia se eligio sobre esos datos. Diseñar contra 47% para tolerar 70%.
+
+**Cambio del 2026-10-01 (Santi): de 25% / 17% a 70% / 47%.** El limite
+anterior se habia fijado pensando en lo que se toleraria, y descartaba de
+entrada estrategias mas arriesgadas que pueden ser las mas rentables. Con 70%
+el research las considera y decide por cuanto rinden. Lo que implica, escrito
+para que conste:
+
+- Recuperar un drawdown de 70% exige ganar +233% (uno de 25% exige +33%).
+- Con un limite tan alto, "maximo CAGR sujeto a drawdown" restringe poco: el
+  optimizador va a tender a las variantes mas expuestas, y el control contra
+  eso pasa a ser la meseta y la validacion cruzada (Fase 6), no el limite.
 
 Que controla: **el riesgo por operacion y el tope de exposicion agregada.** Con
 sizing por riesgo, el drawdown sale del riesgo por operacion multiplicado por la
@@ -89,7 +102,7 @@ Si el stop queda demasiado cerca de la liquidacion, una mecha liquida la
 posicion antes de que el stop se ejecute, y se pierde el margen entero en vez de
 la perdida planificada. Con stops intradiarios de 2% o 3%, 5x queda holgado.
 
-**Interaccion con el drawdown.** El limite de 25% se mide sobre el equity total,
+**Interaccion con el drawdown.** El limite de 70% se mide sobre el equity total,
 no por operacion. El apalancamiento no lo relaja: si el sizing por riesgo esta
 bien hecho, el drawdown depende del riesgo por operacion y de la racha, no del
 apalancamiento.
