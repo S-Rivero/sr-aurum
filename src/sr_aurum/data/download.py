@@ -548,6 +548,103 @@ def sync_symbol(
 
 
 # ---------------------------------------------------------------------------
+# aggTrades: solo a disco, para las mediciones de PAXG (no entran al store)
+# ---------------------------------------------------------------------------
+
+
+def plan_agg_trades(venue: str, symbol: str, since: date, until: date) -> list[DumpRef]:
+    """
+    Dumps mensuales de aggTrades para cada mes COMPLETO dentro de `[since, until)`.
+
+    Solo mensuales, nunca diarios: un diario bajado hoy y el mensual de ese
+    mes bajado cuando cierre contienen los mismos trades, y `paxg-report`
+    falla ante esa superposicion. Un mes parcial (el del principio si `since`
+    no es dia 1, el del final si `until` no es dia 1) no se pide.
+    """
+    if since > until:
+        raise ValueError(f"since {since} posterior a until {until}")
+    d = since if since.day == 1 else _next_month(since)
+    refs: list[DumpRef] = []
+    while _next_month(d) <= until:
+        refs.append(DumpRef(venue, symbol, "aggTrades", None, d.strftime("%Y-%m"), "monthly"))
+        d = _next_month(d)
+    return refs
+
+
+@dataclass(frozen=True, slots=True)
+class AggTradesReport:
+    venue: str
+    symbol: str
+    downloaded: list[str]  # zips bajados y escritos en esta corrida
+    cached: int  # ya en disco y verificados contra su .CHECKSUM: el zip no se pidio
+    unverified: list[str]  # Binance no publica .CHECKSUM (404): guardados sin verificar
+    not_listed: int  # 404 antes del primer mes existente: el par no estaba listado
+    missing_404: list[str]  # 404 despues del primer mes existente
+
+
+def fetch_agg_trades(
+    *,
+    venue: str,
+    symbol: str,
+    since: date,
+    until: date | None,
+    raw_dir: Path,
+    http: Fetcher,
+    today: date,
+) -> AggTradesReport:
+    """
+    Baja con `fetch_dump` los aggTrades mensuales de `[since, min(until, today))`
+    al layout de `dump_path` (D10). No escribe en ninguna base: no hay
+    ingesta, asi que no hay `ingest_log`; la idempotencia es la cache de
+    `fetch_dump` (zip y `.CHECKSUM` en disco que coinciden: no va a la red).
+
+    - 404 antes del primer mes existente: normal (`not_listed`).
+    - 404 despues: `missing_404`. No se reintenta con diarios (ver
+      `plan_agg_trades`); un mensual recien cerrado puede tardar unos dias en
+      publicarse y aparece aca hasta entonces.
+    - `ChecksumMismatch`, `FetchError` y `DumpFormatError` se propagan: los
+      meses ya escritos quedan verificados en disco y la corrida siguiente
+      no los vuelve a pedir.
+    """
+    end = today if until is None else min(until, today)
+    downloaded: list[str] = []
+    unverified: list[str] = []
+    missing: list[str] = []
+    cached = not_listed = 0
+    listed = False
+    for ref in plan_agg_trades(venue, symbol, since, end):
+        asked: list[str] = []
+
+        def counting(url: str, _asked: list[str] = asked) -> bytes | None:
+            _asked.append(url)
+            return http(url)
+
+        got = fetch_dump(ref, raw_dir, http=counting)
+        if got is None:
+            if listed:
+                missing.append(ref.filename)
+            else:
+                not_listed += 1
+            continue
+        listed = True
+        if ref.url in asked:
+            downloaded.append(ref.filename)
+        else:
+            cached += 1
+        if not got.checksum_verified:
+            unverified.append(ref.filename)
+    return AggTradesReport(
+        venue=venue,
+        symbol=symbol,
+        downloaded=downloaded,
+        cached=cached,
+        unverified=unverified,
+        not_listed=not_listed,
+        missing_404=missing,
+    )
+
+
+# ---------------------------------------------------------------------------
 # Sincronizacion del universo
 # ---------------------------------------------------------------------------
 

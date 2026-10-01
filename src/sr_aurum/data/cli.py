@@ -16,16 +16,26 @@ from __future__ import annotations
 import argparse
 import sys
 from collections.abc import Callable, Sequence
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import TextIO
 
-from sr_aurum.data.download import Fetcher, SeriesFailure, sync_universe, urlopen_fetcher, utc_today
+from sr_aurum.data.download import (
+    ChecksumMismatch,
+    DumpFormatError,
+    Fetcher,
+    FetchError,
+    SeriesFailure,
+    fetch_agg_trades,
+    sync_universe,
+    urlopen_fetcher,
+    utc_today,
+)
 from sr_aurum.data.external import sync_external
 from sr_aurum.data.funding import FUNDING_VENUE, interval_changes, select_perps, sync_funding_universe
 from sr_aurum.data.gaps import render_gap_report, summarize_gaps
 from sr_aurum.data.manifest import load_external, load_known_gaps, load_universe
-from sr_aurum.data.paxg import AggTradesOverlap, paxg_report
+from sr_aurum.data.paxg import PAXG_USDT, VENUE, AggTradesOverlap, paxg_report
 from sr_aurum.data.schema import open_external_db, open_market_db
 from sr_aurum.data.timeframes import fmt_ms
 
@@ -158,6 +168,38 @@ def _cmd_external(args, parser, *, http: Fetcher, clock: Clock, out: TextIO) -> 
     return 1 if result.failures else 0
 
 
+def _cmd_paxg_aggtrades(args, parser, *, http: Fetcher, clock: Clock, out: TextIO) -> int:
+    today = utc_today(clock)
+    end = today if args.until is None else min(args.until, today)
+    if args.since > end:
+        parser.error(f"--since {args.since} posterior a {end} (--until o hoy UTC)")
+    try:
+        r = fetch_agg_trades(
+            venue=VENUE,
+            symbol=PAXG_USDT,
+            since=args.since,
+            until=args.until,
+            raw_dir=Path(args.raw),
+            http=http,
+            today=today,
+        )
+    except (ChecksumMismatch, DumpFormatError, FetchError) as e:
+        # Los meses ya escritos quedan en disco; la corrida siguiente no los vuelve a pedir.
+        _print_failures([SeriesFailure(VENUE, PAXG_USDT, type(e).__name__, str(e))], out)
+        return 1
+    print(f"aggTrades {VENUE} {PAXG_USDT}, meses completos hasta {today} (UTC, exclusivo)", file=out)
+    print(
+        f"  {len(r.downloaded)} bajados, {r.cached} ya en disco, {r.not_listed} meses previos al "
+        f"listado, {len(r.missing_404)} faltantes, {len(r.unverified)} sin .CHECKSUM publicado",
+        file=out,
+    )
+    for name in r.missing_404:
+        print(f"    faltante: {name}", file=out)
+    for name in r.unverified:
+        print(f"    sin verificar: {name}", file=out)
+    return 0
+
+
 def _cmd_paxg_report(args, parser, *, http: Fetcher, clock: Clock, out: TextIO) -> int:
     # Solo lectura y sin red: las bases las llenan sync y external.
     market = open_market_db(args.market_db, read_only=True)
@@ -212,6 +254,15 @@ def build_parser() -> argparse.ArgumentParser:
     e.add_argument("--db", default=DEFAULT_EXTERNAL_DB)
     e.add_argument("--raw", default=DEFAULT_EXTERNAL_RAW)
     e.set_defaults(handler=_cmd_external)
+
+    a = sub.add_parser(
+        "paxg-aggtrades",
+        help="aggTrades mensuales de PAXGUSDT spot a --raw, para paxg-report (no entran a la base)",
+    )
+    a.add_argument("--since", type=date.fromisoformat, required=True, help="AAAA-MM-DD; solo meses completos")
+    a.add_argument("--until", type=date.fromisoformat, default=None, help="AAAA-MM-DD, exclusivo")
+    a.add_argument("--raw", default=DEFAULT_RAW)
+    a.set_defaults(handler=_cmd_paxg_aggtrades)
 
     x = sub.add_parser("paxg-report", help="mediciones de PAXG (F1.11, F1.12), sin red")
     x.add_argument("--market-db", default=DEFAULT_MARKET_DB)

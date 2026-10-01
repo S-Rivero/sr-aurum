@@ -9,9 +9,10 @@ escalados. El informe lo lee de verdad de una `external.db` temporal.
 
 from __future__ import annotations
 
+import hashlib
 import io
 import zipfile
-from datetime import date
+from datetime import UTC, date, datetime
 
 import numpy as np
 import pandas as pd
@@ -524,3 +525,83 @@ def test_cli_paxg_report_overlap_exits_1_naming_the_files(stores):
     assert "PAXGUSDT-aggTrades-2024-01.zip" in out.getvalue()
     assert "PAXGUSDT-aggTrades-2024-01-12.zip" in out.getvalue()
     assert not out_file.exists()
+
+
+# ---------------------------------------------------------------------------
+# paxg-aggtrades: descarga por comando (fetcher falso, sin red)
+# ---------------------------------------------------------------------------
+
+_DEC = DumpRef("spot", "PAXGUSDT", "aggTrades", None, "2023-12", "monthly")
+_FEB_1 = lambda: datetime(2024, 2, 1, 3, 0, tzinfo=UTC)  # noqa: E731  hoy UTC = 2024-02-01
+
+
+def _served_agg_month(period: str, rows: list[str]) -> dict:
+    ref = DumpRef("spot", "PAXGUSDT", "aggTrades", None, period, "monthly")
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr(ref.filename.removesuffix(".zip") + ".csv", "\n".join(rows) + "\n")
+    data = buf.getvalue()
+    return {ref.url: data, ref.checksum_url: f"{hashlib.sha256(data).hexdigest()}  {ref.filename}\n".encode()}
+
+
+def test_cli_paxg_aggtrades_then_report_reads_what_was_downloaded(stores):
+    """Diciembre en 404 (antes del listado), enero bajado y verificado, febrero en curso no se pide."""
+    raw = stores["tmp"] / "raw_bajado"
+    routes = _served_agg_month("2024-01", _agg_rows("2024-01-12", 0))
+    http = FakeHttp(routes)
+    out = io.StringIO()
+    args = ["paxg-aggtrades", "--since", "2023-12-01", "--raw", str(raw)]
+    assert main(args, http=http, clock=_FEB_1, out=out) == 0
+    assert "1 bajados, 0 ya en disco, 1 meses previos al listado, 0 faltantes" in out.getvalue()
+    assert not any("2024-02" in url or "/daily/" in url for url in http.calls)
+
+    http = FakeHttp(routes)
+    out = io.StringIO()
+    assert main(args, http=http, clock=_FEB_1, out=out) == 0
+    assert "0 bajados, 1 ya en disco" in out.getvalue()
+    # Enero ya esta verificado en disco: solo se vuelve a preguntar por el mes no listado.
+    assert http.calls == [_DEC.checksum_url, _DEC.url]
+
+    out = io.StringIO()
+    report = [a if a != str(stores["raw"]) else str(raw) for a in _report_args(stores)]
+    assert main(report, http=FakeHttp({}), out=out) == 0
+    text = out.getvalue()
+    assert "Fuente: 1 archivos (`PAXGUSDT-aggTrades-2024-01.zip`" in text
+    assert "| spread por hora, bps (todas) | 1 |" in text
+
+
+def test_cli_paxg_aggtrades_bad_checksum_exits_1_and_writes_nothing(tmp_path):
+    routes = _served_agg_month("2024-01", _agg_rows("2024-01-12", 0))
+    url = next(u for u in routes if u.endswith(".zip"))
+    routes[url] += b"x"
+    out = io.StringIO()
+    code = main(
+        ["paxg-aggtrades", "--since", "2024-01-01", "--raw", str(tmp_path / "raw")],
+        http=FakeHttp(routes),
+        clock=_FEB_1,
+        out=out,
+    )
+    assert code == 1
+    assert "spot PAXGUSDT: ChecksumMismatch" in out.getvalue()
+    assert not any(p.suffix == ".zip" for p in tmp_path.rglob("*"))
+
+
+def test_cli_paxg_aggtrades_lists_missing_months(tmp_path):
+    routes = _served_agg_month("2023-11", _agg_rows("2023-11-10", 0))  # diciembre en 404
+    out = io.StringIO()
+    code = main(
+        ["paxg-aggtrades", "--since", "2023-11-01", "--raw", str(tmp_path / "raw")],
+        http=FakeHttp(routes),
+        clock=_FEB_1,
+        out=out,
+    )
+    assert code == 0
+    assert "faltante: PAXGUSDT-aggTrades-2023-12.zip" in out.getvalue()
+
+
+def test_cli_paxg_aggtrades_rejects_since_after_today(tmp_path):
+    http = FakeHttp({})
+    with pytest.raises(SystemExit) as exc:
+        main(["paxg-aggtrades", "--since", "2024-02-02", "--raw", str(tmp_path)], http=http, clock=_FEB_1)
+    assert exc.value.code == 2
+    assert http.calls == []

@@ -276,7 +276,7 @@ un archivo.
 ### D9. Punto de entrada: `python -m sr_aurum.data <subcomando>`
 
 Un `cli.py` chico con `argparse`. Subcomandos: `sync`, `funding`, `gaps`,
-`external`, `paxg-report`. Nada de logica adentro: parsea argumentos, abre
+`external`, `paxg-aggtrades`, `paxg-report`. Nada de logica adentro: parsea argumentos, abre
 conexiones, llama a la funcion del modulo, imprime el reporte que la funcion
 devuelve como texto. Regla del design-reviewer: una funcion que calcula no
 imprime.
@@ -981,6 +981,7 @@ Subcomandos y que llaman (entre corchetes, los valores por defecto):
 | `gaps [--universe ...] [--known ...] [--db data/market.db] [--out docs/research/HUECOS.md]` | `summarize_gaps` + `render_gap_report`, con la base en solo lectura y sin red | markdown |
 | `external [--manifest config/data/external.yaml] [--db data/external.db] [--raw data/external/raw]` | `sync_external` | `external_daily`, `external_meta`; reportes, pendientes manuales y fallas |
 | `paxg-report --market-db ... --external-db ... --out docs/research/RESULTADO_PAXG.md` | `paxg_report` | markdown. **Se agrega en el paso 16**, con `paxg.py` |
+| `paxg-aggtrades --since AAAA-MM-DD [--until ...] [--raw data/raw]` | `download.fetch_agg_trades` (`plan_agg_trades` + `fetch_dump`) | zips mensuales de `aggTrades` de PAXGUSDT spot y su `.CHECKSUM` en el layout de D10; nada en las bases ni en `ingest_log` (no hay ingesta). Solo meses completos: un diario y el mensual del mismo mes se superponen y `paxg-report` falla ante eso. **Agregado al cerrar el paso 16** |
 
 `external` usa `--raw data/external/raw`, no el `data/raw` de las velas: ahi
 esta el CSV bajado a mano de Stooq (D2).

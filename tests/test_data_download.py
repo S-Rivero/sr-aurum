@@ -22,9 +22,11 @@ from sr_aurum.data.download import (
     DumpRef,
     FetchError,
     dump_path,
+    fetch_agg_trades,
     fetch_dump,
     parse_agg_trades,
     parse_klines,
+    plan_agg_trades,
     plan_dumps,
     sync_symbol,
     sync_universe,
@@ -805,3 +807,135 @@ def test_cut_mid_symbol_keeps_what_was_ingested(market, tmp_path):
     assert result.failures == []
     assert http.calls == [second.checksum_url, second.url]
     assert market.execute("SELECT count(*) FROM candles").fetchone()[0] == 6
+
+
+# ---------------------------------------------------------------------------
+# aggTrades de PAXG: solo mensuales, solo a disco
+# ---------------------------------------------------------------------------
+
+
+def _agg(period: str) -> DumpRef:
+    return DumpRef("spot", "PAXGUSDT", "aggTrades", None, period, "monthly")
+
+
+def _serve_agg(routes: dict, period: str, *, checksum: bool = True) -> None:
+    ref = _agg(period)
+    t = (date.fromisoformat(period + "-01") - date(1970, 1, 1)).days * 86_400_000
+    data = _zip(ref.filename, [f"{i},2010.5,1.0,{i},{i},{t + i * 1000},false,true" for i in range(3)])
+    routes[ref.url] = data
+    routes[ref.checksum_url] = _checksum(data, ref.filename) if checksum else None
+
+
+def _fetch_agg(raw, http, *, since=date(2024, 1, 1), until=None, today=date(2024, 5, 10)):
+    return fetch_agg_trades(
+        venue="spot", symbol="PAXGUSDT", since=since, until=until, raw_dir=raw, http=http, today=today
+    )
+
+
+def test_agg_trades_plan_is_complete_months_only():
+    """Ni diarios ni meses parciales: un diario y el mensual del mismo mes se superponen."""
+    plan = plan_agg_trades("spot", "PAXGUSDT", date(2024, 1, 15), date(2024, 4, 10))
+    assert plan == [_agg("2024-02"), _agg("2024-03")]
+    assert plan_agg_trades("spot", "PAXGUSDT", date(2024, 1, 1), date(2024, 3, 1)) == [
+        _agg("2024-01"),
+        _agg("2024-02"),
+    ]
+    assert plan_agg_trades("spot", "PAXGUSDT", date(2024, 3, 1), date(2024, 3, 31)) == []
+    with pytest.raises(ValueError):
+        plan_agg_trades("spot", "PAXGUSDT", date(2024, 3, 2), date(2024, 3, 1))
+
+
+def test_agg_trades_never_requests_the_month_in_progress(tmp_path):
+    """Con hoy = 10 de mayo, mayo no se pide (ni su mensual ni sus diarios)."""
+    routes: dict = {}
+    for p in ("2024-01", "2024-02", "2024-03", "2024-04"):
+        _serve_agg(routes, p)
+    http = FakeHttp(routes)
+    rep = _fetch_agg(tmp_path / "raw", http)
+    assert rep.downloaded == [_agg(p).filename for p in ("2024-01", "2024-02", "2024-03", "2024-04")]
+    assert not any("2024-05" in url or "/daily/" in url for url in http.calls)
+    # until exclusivo y anterior a hoy: corta antes.
+    http = FakeHttp(routes)
+    rep = _fetch_agg(tmp_path / "raw2", http, until=date(2024, 3, 1))
+    assert rep.downloaded == [_agg("2024-01").filename, _agg("2024-02").filename]
+
+
+def test_agg_trades_verified_on_disk_and_idempotent(tmp_path):
+    routes: dict = {}
+    _serve_agg(routes, "2024-01")
+    _serve_agg(routes, "2024-02")
+    raw = tmp_path / "raw"
+    rep = _fetch_agg(raw, FakeHttp(routes), today=date(2024, 3, 1))
+    assert rep.downloaded == [_agg("2024-01").filename, _agg("2024-02").filename]
+    assert (rep.cached, rep.unverified, rep.missing_404, rep.not_listed) == (0, [], [], 0)
+    for p in ("2024-01", "2024-02"):
+        path = dump_path(_agg(p), raw)
+        assert path.read_bytes() == routes[_agg(p).url]
+        assert path.with_name(path.name + ".CHECKSUM").read_bytes() == routes[_agg(p).checksum_url]
+        assert len(parse_agg_trades(path)) == 3
+
+    http = FakeHttp(routes)
+    rep = _fetch_agg(raw, http, today=date(2024, 3, 1))
+    assert http.calls == []
+    assert (rep.downloaded, rep.cached) == ([], 2)
+
+
+def test_agg_trades_404_before_listing_is_normal_and_after_is_missing(tmp_path):
+    routes: dict = {}
+    _serve_agg(routes, "2024-02")
+    _serve_agg(routes, "2024-04")
+    rep = _fetch_agg(tmp_path / "raw", FakeHttp(routes))  # enero y marzo en 404
+    assert rep.not_listed == 1
+    assert rep.missing_404 == [_agg("2024-03").filename]
+    assert rep.downloaded == [_agg("2024-02").filename, _agg("2024-04").filename]
+    assert not dump_path(_agg("2024-03"), tmp_path / "raw").exists()
+
+
+def test_agg_trades_bad_checksum_raises_and_leaves_no_zip(tmp_path):
+    """Los meses anteriores quedan; el malo no se escribe; la corrida siguiente pide solo ese."""
+    routes: dict = {}
+    _serve_agg(routes, "2024-01")
+    _serve_agg(routes, "2024-02")
+    good = routes[_agg("2024-02").url]
+    routes[_agg("2024-02").url] = good + b"x"
+    raw = tmp_path / "raw"
+    with pytest.raises(ChecksumMismatch):
+        _fetch_agg(raw, FakeHttp(routes), today=date(2024, 3, 1))
+    assert dump_path(_agg("2024-01"), raw).exists()
+    assert not dump_path(_agg("2024-02"), raw).exists()
+    assert [p.name for p in dump_path(_agg("2024-02"), raw).parent.iterdir()] == [
+        _agg("2024-01").filename,
+        _agg("2024-01").filename + ".CHECKSUM",
+    ]
+
+    routes[_agg("2024-02").url] = good
+    http = FakeHttp(routes)
+    rep = _fetch_agg(raw, http, today=date(2024, 3, 1))
+    assert http.calls == [_agg("2024-02").checksum_url, _agg("2024-02").url]
+    assert (rep.downloaded, rep.cached) == ([_agg("2024-02").filename], 1)
+
+
+def test_agg_trades_network_error_propagates_and_never_degrades(tmp_path):
+    """Un error de red al pedir el .CHECKSUM no es un 404: no se baja el zip sin verificar."""
+    routes: dict = {}
+    _serve_agg(routes, "2024-01")
+    routes[_agg("2024-01").checksum_url] = FetchError("red caida")
+    http = FakeHttp(routes)
+    with pytest.raises(FetchError, match="red caida"):
+        _fetch_agg(tmp_path / "raw", http, today=date(2024, 2, 1))
+    assert http.calls == [_agg("2024-01").checksum_url]
+    assert _leftovers(tmp_path) == []
+
+
+def test_agg_trades_without_published_checksum_is_listed_unverified(tmp_path):
+    routes: dict = {}
+    _serve_agg(routes, "2024-01", checksum=False)
+    raw = tmp_path / "raw"
+    rep = _fetch_agg(raw, FakeHttp(routes), today=date(2024, 2, 1))
+    assert rep.unverified == [_agg("2024-01").filename]
+    assert rep.downloaded == [_agg("2024-01").filename]
+    # En disco y sin .CHECKSUM: se vuelve a preguntar por el .CHECKSUM, no por el zip.
+    http = FakeHttp(routes)
+    rep = _fetch_agg(raw, http, today=date(2024, 2, 1))
+    assert http.calls == [_agg("2024-01").checksum_url]
+    assert (rep.downloaded, rep.cached, rep.unverified) == ([], 1, [_agg("2024-01").filename])
