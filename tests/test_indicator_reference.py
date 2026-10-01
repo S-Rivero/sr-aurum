@@ -55,17 +55,14 @@ MIN_COMPARED = 50
 # Roles con criterio propio (D1); el resto va por test_matches_external_reference.
 SPECIAL_ROLES = {("psar", "psar"), ("psar", "trend"), ("volume", "obv"), ("volume", "vwap")}
 
-_DDOF = "F1.10: ddof de BB (TA-Lib usa desviacion poblacional, ddof=0; _calc_bb usa la muestral de pandas)"
 # TA-Lib acota el SAR del flip con los extremos de esa vela y la anterior; _calc_psar deja el ep.
 _PSAR_FLIP = "F1.10: SAR acotado en la vela del flip (paso 15)"
 
 # (kind, rol, dataset) -> razon. Todo lo que no esta aca tiene que coincidir.
 XFAIL: dict[tuple[str, str, str], str] = {}
 # ema, rsi, srsi, macd y atr salieron en el paso 12 (siembra SMA de _apply_ewm y TR sin la primera vela);
-# adx en el paso 13 (siembra de Wilder por suma y empate de DM; empate: test_adx_dm_tie_cancels_both).
-for _ds in DATASETS:
-    for _rol in ("upper", "lower", "width", "pctb"):
-        XFAIL[("bb", _rol, _ds)] = _DDOF
+# adx en el paso 13 (siembra de Wilder por suma y empate de DM; empate: test_adx_dm_tie_cancels_both);
+# bb en el paso 14 (desviacion poblacional, ddof=0; guard: test_bb_uses_population_std).
 XFAIL[("psar", "psar", "btcusdt_1h")] = _PSAR_FLIP
 
 
@@ -350,3 +347,32 @@ def test_adx_dm_tie_cancels_both():
                 assert np.isclose(got[rol][i], exp, rtol=RTOL, atol=ATOL), (
                     f"{rol}[{i}]: sr-aurum={got[rol][i]!r}, TA-Lib={exp!r}"
                 )
+
+
+# ---------------------------------------------------------------------------
+# BB: desviacion poblacional (paso 14)
+# ---------------------------------------------------------------------------
+
+
+def test_bb_uses_population_std():
+    """
+    Las bandas usan la desviacion POBLACIONAL (ddof=0), como TA-Lib y TradingView.
+
+    Ventana de 8 cierres 2 4 4 4 5 5 7 9: media 5, suma de cuadrados de los
+    desvios 32. Poblacional: sqrt(32 / 8) = 2 exacto. Muestral: sqrt(32 / 7) =
+    2.138... Con std=2: upper = 5 + 2*2 = 9, lower = 5 - 2*2 = 1, width =
+    (9 - 1) / 5 = 1.6, y el ultimo cierre (9) cae justo en la banda: pctb = 1.
+    Si alguien vuelve al default de pandas (ddof=1), upper da 9.277... y falla.
+    """
+    close = np.array([2, 4, 4, 4, 5, 5, 7, 9], dtype=float)
+    df = pd.DataFrame(
+        {"open": close, "high": close, "low": close, "close": close, "volume": 1.0},
+        index=pd.date_range("2024-01-01", periods=len(close), freq="h"),
+    )
+    got = INDICATOR_CALC_CATALOG["bb"](df, {"period": 8, "std": 2.0, "kind": "bb", "timeframe": "1h"})
+    last = {rol: float(series.iloc[-1]) for rol, series in got.items()}
+    expected = {"middle": 5.0, "upper": 9.0, "lower": 1.0, "width": 1.6, "pctb": 1.0}
+    for rol, exp in expected.items():
+        assert np.isclose(last[rol], exp, rtol=1e-12, atol=1e-12), (
+            f"bb.{rol}: sr-aurum={last[rol]!r}, poblacional={exp!r} (con ddof=1 no coincide)"
+        )
