@@ -24,6 +24,18 @@ respecto de los flips y las rachas, no de un punto fijo.
 El warmup de cada kind es el de su plugin (`_warmup_*`), traducido del spec
 del indicador a los nombres de parametro de la regla en `WARMUP_OF_KIND`.
 
+POR REGLA, NO SOLO POR KIND
+---------------------------
+`WARMUP_OF_KIND` usa un `_warmup_*` representativo por indicador, pero lo que
+carga live es el warmup de la REGLA (`calculate_candles` toma el maximo de los
+`_warmup_func` de las reglas del arbol). Varias reglas tienen su propio warmup
+(`_warmup_ema_pair`, `_warmup_bb_squeeze`, `_warmup_obv_rising`), y un warmup
+de regla corto pasaba el guard por kind (WU8 del mutation testing v0.6: el par
+de EMAs con `min` en vez de `max`). `test_rule_warmup_is_sufficient` itera las
+`IndicatorRule` registradas con su `_warmup_func(PARAM_POOL)` sobre cada
+indicador de su pipeline, con el spec que arma la regla: una regla nueva queda
+cubierta sola.
+
 OBV: es una suma acumulada, su valor absoluto depende de donde arranca la
 serie (docstring de `_volume.py`). Se compara salvo offset, como en la
 referencia (D1): `obv - obv[s + warmup]` de los dos lados.
@@ -56,9 +68,9 @@ from hypothesis import strategies as st
 
 import sr_aurum.rules  # noqa: F401  -- auto-registro
 from sr_aurum.rules import _adx, _atr, _bb, _ema, _macd, _psar, _rsi, _srsi, _volume, _williams_r
-from sr_aurum.rules.rule_classes import INDICATOR_CALC_CATALOG
+from sr_aurum.rules.rule_classes import INDICATOR_CALC_CATALOG, RULES_SINGLETONS, IndicatorRule
 
-from .conftest import INDICATOR_SPECS, load_btc_1h_reference, load_ohlcv
+from .conftest import INDICATOR_SPECS, load_btc_1h_reference, load_ohlcv, params_for
 
 RTOL = 1e-4
 # Roles con signo que cruzan el cero: atol a la escala del oscilador (ver docstring).
@@ -94,8 +106,9 @@ WARMUP_OF_KIND = {
 KINDS = sorted(INDICATOR_SPECS)
 
 
-def _spec(kind: str) -> dict:
-    return {**INDICATOR_SPECS[kind], "kind": kind, "timeframe": "1h"}
+def _spec(kind: str, params: tuple = ()) -> dict:
+    """Spec de calculo: el canonico del kind, o los `params` que arma una regla."""
+    return {**(dict(params) or INDICATOR_SPECS[kind]), "kind": kind, "timeframe": "1h"}
 
 
 @cache
@@ -104,8 +117,8 @@ def _data(ds: str) -> pd.DataFrame:
 
 
 @cache
-def _full(kind: str, ds: str) -> dict[str, np.ndarray]:
-    result = INDICATOR_CALC_CATALOG[kind](_data(ds).copy(), _spec(kind))
+def _full(kind: str, ds: str, params: tuple = ()) -> dict[str, np.ndarray]:
+    result = INDICATOR_CALC_CATALOG[kind](_data(ds).copy(), _spec(kind, params))
     return {rol: np.asarray(v, dtype=float) for rol, v in result.items()}
 
 
@@ -115,12 +128,20 @@ def _atol(kind: str, rol: str, full: np.ndarray) -> float:
     return RTOL * float(np.nanmedian(np.abs(full)))
 
 
-def assert_warmup_sufficient(kind: str, ds: str, s: int, warmup: int | None = None) -> None:
+def assert_warmup_sufficient(
+    kind: str, ds: str, s: int, warmup: int | None = None, params: tuple = (), what: str = ""
+) -> None:
+    """
+    `calc(data[s:])` coincide con `calc(data)` desde `s + warmup`.
+
+    `params` (pares ordenados) reemplaza al spec canonico del kind: es el spec
+    que arma una regla. `what` nombra a la regla en el mensaje.
+    """
     if warmup is None:
         warmup = WARMUP_OF_KIND[kind](INDICATOR_SPECS[kind])
     df = _data(ds)
-    truncated = INDICATOR_CALC_CATALOG[kind](df.iloc[s:].copy(), _spec(kind))
-    for rol, full in _full(kind, ds).items():
+    truncated = INDICATOR_CALC_CATALOG[kind](df.iloc[s:].copy(), _spec(kind, params))
+    for rol, full in _full(kind, ds, params).items():
         exp = full[s + warmup :]
         got = np.asarray(truncated[rol], dtype=float)[warmup:]
         if rol == "obv":
@@ -130,7 +151,8 @@ def assert_warmup_sufficient(kind: str, ds: str, s: int, warmup: int | None = No
             i = int(np.flatnonzero(~ok)[0])
             t = s + warmup + i
             raise AssertionError(
-                f"WARMUP INSUFICIENTE en {kind}.{rol} [{ds}]: cargando desde s={s} con warmup={warmup}, "
+                f"WARMUP INSUFICIENTE en {kind}.{rol}{what} [{ds}]: "
+                f"cargando desde s={s} con warmup={warmup}, "
                 f"en t={t} (t - s = {warmup + i}) el valor es {got[i]!r} y con toda la historia {exp[i]!r} "
                 f"(rel={abs(got[i] - exp[i]) / abs(exp[i]):.3g}, rtol={RTOL}). "
                 f"{int((~ok).sum())} puntos fuera."
@@ -195,6 +217,53 @@ KNOWN_WORST_STARTS = [
 def test_warmup_is_sufficient_at_known_worst_starts(kind, ds, s):
     """Los peores inicios conocidos, fijos: la estabilidad no depende de la suerte de hypothesis."""
     assert_warmup_sufficient(kind, ds, s)
+
+
+def _starts_of(kind: str) -> list[tuple[str, int]]:
+    """Inicios fijos por kind: los peores medidos, o s=1 en cada dataset si el kind no tiene."""
+    known = [(ds, s) for k, ds, s in KNOWN_WORST_STARTS if k == kind]
+    return known or [(ds, 1) for ds in sorted(DATASETS)]
+
+
+INDICATOR_RULES = sorted(name for name, rule in RULES_SINGLETONS.items() if isinstance(rule, IndicatorRule))
+
+
+def _rule_cases() -> list:
+    """(regla, kind, params del indicador, warmup de la regla, ds, s) por indicador del pipeline."""
+    cases = []
+    for name in INDICATOR_RULES:
+        rule = RULES_SINGLETONS[name]
+        cfg = params_for(rule)
+        warmup = int(rule._warmup_func(cfg))
+        for entry in rule._pipeline_indicators_func(cfg):
+            kind = entry["kind"]
+            params = tuple(sorted((k, v) for k, v in entry.items() if k not in ("kind", "timeframe", "cols")))
+            label = ",".join(f"{k}={v}" for k, v in params)
+            for ds, s in _starts_of(kind):
+                cases.append(
+                    pytest.param(name, kind, params, warmup, ds, s, id=f"{name}-{kind}({label})-{ds}-{s}")
+                )
+    return cases
+
+
+RULE_CASES = _rule_cases()
+
+
+def test_every_indicator_rule_is_in_the_rule_guard():
+    """Toda IndicatorRule registrada entra a test_rule_warmup_is_sufficient, con cada indicador."""
+    covered = {p.values[0] for p in RULE_CASES}
+    assert covered == set(INDICATOR_RULES)
+    assert len(INDICATOR_RULES) >= 20
+
+
+@pytest.mark.parametrize(("rule_name", "kind", "params", "warmup", "ds", "s"), RULE_CASES)
+def test_rule_warmup_is_sufficient(rule_name, kind, params, warmup, ds, s):
+    """
+    El warmup de la REGLA alcanza para cada indicador de su pipeline, con el spec
+    que arma la regla (p. ej. la EMA de `ema_slow` para `ema_cross_*`), en los
+    peores inicios conocidos del kind.
+    """
+    assert_warmup_sufficient(kind, ds, s, warmup=warmup, params=params, what=f" (regla {rule_name})")
 
 
 @pytest.mark.parametrize(
