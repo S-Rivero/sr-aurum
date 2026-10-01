@@ -43,6 +43,7 @@ import pandas as pd
 import pytest
 
 import sr_aurum.rules  # noqa: F401  -- auto-registro
+from sr_aurum.rules._helpers import _apply_ewm, _apply_wilder_sum
 from sr_aurum.rules.rule_classes import INDICATOR_CALC_CATALOG
 
 from .conftest import INDICATOR_SPECS, REFERENCE_FIXTURES, load_btc_1h_reference, load_ohlcv
@@ -574,3 +575,48 @@ def test_psar_flip_on_engulfing_candle_is_bounded_by_it(side):
         assert low[i] < low[i - 1], f"la vela {i} no es envolvente"
         assert got["psar"][i] == low[i] == 44.0, "el SAR del flip no es el minimo de la vela"
     _assert_psar_matches_talib(got, talib_signed)
+
+
+# ---------------------------------------------------------------------------
+# Siembra con exactamente `period` valores validos (EW6 del mutation testing v0.6)
+# ---------------------------------------------------------------------------
+
+
+def _seed_expected(func: str, values: np.ndarray, period: int) -> float:
+    """El valor de la siembra, escrito desde la definicion (no desde el codigo)."""
+    if func == "wilder_sum":
+        # TA-Lib: suma de los primeros period - 1, y en el siguiente S = S - S/n + x; escala de promedio.
+        prior_sum = values[: period - 1].sum()
+        return (prior_sum - prior_sum / period + values[period - 1]) / period
+    return values[:period].mean()  # SMA de los primeros `period` valores
+
+
+@pytest.mark.parametrize("lead_nan", [0, 3], ids=["sin_nan", "con_nan_iniciales"])
+@pytest.mark.parametrize("func", ["ewm", "ewm_wilder", "wilder_sum"])
+@pytest.mark.parametrize("period", [14, 21])
+def test_seed_with_exactly_period_valid_values(func, period, lead_nan):
+    """
+    Con exactamente `period` valores validos, la siembra existe: el ultimo
+    indice tiene valor (la SMA en `_apply_ewm`, la siembra por suma en
+    `_apply_wilder_sum`) y todo lo anterior es NaN. Con uno menos, todo NaN.
+
+    Es la carga minima: una regla evaluada en la primera vela posible tiene que
+    ver su valor, no NaN (EW6: `valid.size > period` en vez de `>=`). Las
+    series de la referencia son largas y no ven el borde.
+    """
+    apply = {
+        "ewm": lambda s, p: _apply_ewm(s, p),
+        "ewm_wilder": lambda s, p: _apply_ewm(s, p, wilder=True),
+        "wilder_sum": _apply_wilder_sum,
+    }[func]
+    values = np.arange(1, period + 1, dtype=float) ** 1.5  # no lineal: la SMA no es el valor del medio
+    series = pd.Series(np.concatenate([np.full(lead_nan, np.nan), values]))
+
+    got = apply(series, period).to_numpy()
+    assert np.isnan(got[:-1]).all(), f"{func}: valor antes de la siembra"
+    assert np.isclose(got[-1], _seed_expected(func, values, period), rtol=1e-12, atol=0), (
+        f"{func}: con exactamente {period} valores validos el ultimo indice da {got[-1]!r}"
+    )
+
+    short = apply(series.iloc[:-1], period).to_numpy()
+    assert np.isnan(short).all(), f"{func}: con {period - 1} valores validos no hay siembra"
