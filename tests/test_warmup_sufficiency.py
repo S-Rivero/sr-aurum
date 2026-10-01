@@ -54,6 +54,25 @@ el paso 11 hasta que este test pasa con margen (decisiones del paso 11, D1).
 `KNOWN_WORST_STARTS` fija los peores inicios medidos con un barrido exhaustivo
 de `s` sobre los dos datasets: hypothesis explora, pero la regresion en esos
 puntos no depende de que la encuentre.
+
+EL MARGEN ES UN DATO, NO UN COMENTARIO
+--------------------------------------
+"Alcanza" especifica el piso, no el valor: cualquier warmup entre la necesidad
+medida y el actual pasa el guard de suficiencia, y el margen que justifican los
+docstrings se podia comer en un refactor (REDISEÑO DE TESTS del mutation
+testing v0.6). Por eso, ademas:
+
+- Kinds recursivos (`MEASURED_NEED`): la necesidad medida en su peor `s` es
+  exacta (con `need` alcanza, con `need - 1` falla) y el warmup del plugin es
+  `>= MARGEN_MINIMO * need`. `MARGEN_MINIMO` es un literal de aca, no sale de
+  ninguna constante del plugin. Si el calculo cambia y mueve la necesidad, la
+  medicion falla y hay que volver a medir.
+- Ventanas rolling (`WINDOW_KINDS`): la necesidad es exacta por construccion,
+  `period - 1`, y no hay convergencia que proteger con un margen
+  multiplicativo. Se afirma `need == period - 1` (con `need` alcanza, con
+  `need - 1` falla) y `warmup >= need + 1`.
+
+Lo mismo por regla, para los indicadores de su pipeline con el spec canonico.
 """
 
 from __future__ import annotations
@@ -219,6 +238,75 @@ def test_warmup_is_sufficient_at_known_worst_starts(kind, ds, s):
     assert_warmup_sufficient(kind, ds, s)
 
 
+# Margen minimo del warmup sobre la necesidad medida de un kind recursivo.
+# Decision del usuario (arreglo del mutation testing v0.6). Literal a proposito:
+# no se deriva de ningun multiplicador de los plugins.
+MARGEN_MINIMO = 1.2
+
+# kind recursivo -> (dataset, peor s, velas que hacen falta desde ese s). Medido
+# con un barrido de s sobre los dos datasets (reporte v0.6, tabla del REDISEÑO)
+# y re-medido al escribir esto: con `need` alcanza y con `need - 1` falla.
+MEASURED_NEED = {
+    "ema": ("btcusdt_1h", 1552, 72),
+    "macd": ("btcusdt_1h", 1555, 173),
+    "rsi": ("btcusdt_1h", 254, 146),
+    "atr": ("btcusdt_1h", 1549, 137),
+    "srsi": ("btcusdt_1h", 211, 190),
+    "adx": ("btcusdt_1h", 1555, 198),
+    "psar": ("btcusdt_1h", 861, 153),
+}
+
+# Ventanas rolling: la necesidad es exacta, period - 1 velas antes del primer valor.
+WINDOW_KINDS = {"bb", "volume", "williams_r"}
+_WINDOW_STARTS = (1, 7, 100, 333)
+
+
+def _window_need(spec: dict) -> int:
+    return int(spec["period"]) - 1
+
+
+def test_every_kind_is_recursive_or_window():
+    """Un kind nuevo tiene que declarar como se mide su warmup: necesidad + margen, o ventana exacta."""
+    assert set(MEASURED_NEED) | WINDOW_KINDS == set(KINDS)
+    assert not set(MEASURED_NEED) & WINDOW_KINDS
+
+
+@pytest.mark.parametrize("kind", sorted(MEASURED_NEED))
+def test_recursive_warmup_need_is_measured(kind):
+    """La necesidad fijada es exacta en su peor s: con `need` alcanza, con `need - 1` no."""
+    ds, s, need = MEASURED_NEED[kind]
+    assert_warmup_sufficient(kind, ds, s, warmup=need)
+    with pytest.raises(AssertionError, match="WARMUP INSUFICIENTE"):
+        assert_warmup_sufficient(kind, ds, s, warmup=need - 1)
+
+
+@pytest.mark.parametrize("kind", sorted(MEASURED_NEED))
+def test_recursive_warmup_keeps_the_minimum_margin(kind):
+    """El warmup del plugin deja al menos MARGEN_MINIMO x la necesidad medida."""
+    _, _, need = MEASURED_NEED[kind]
+    warmup = WARMUP_OF_KIND[kind](INDICATOR_SPECS[kind])
+    assert warmup >= MARGEN_MINIMO * need, (
+        f"{kind}: warmup {warmup} < MARGEN_MINIMO ({MARGEN_MINIMO}) x necesidad medida ({need}) "
+        f"= {MARGEN_MINIMO * need:g}"
+    )
+
+
+@pytest.mark.parametrize("s", _WINDOW_STARTS)
+@pytest.mark.parametrize("ds", sorted(DATASETS))
+@pytest.mark.parametrize("kind", sorted(WINDOW_KINDS))
+def test_window_warmup_need_is_exact(kind, ds, s):
+    """
+    Ventana rolling: hacen falta exactamente period - 1 velas (con eso alcanza,
+    con una menos no), y el warmup del plugin es al menos need + 1.
+    """
+    need = _window_need(INDICATOR_SPECS[kind])
+    assert_warmup_sufficient(kind, ds, s, warmup=need)
+    with pytest.raises(AssertionError, match="WARMUP INSUFICIENTE"):
+        assert_warmup_sufficient(kind, ds, s, warmup=need - 1)
+    warmup = WARMUP_OF_KIND[kind](INDICATOR_SPECS[kind])
+    assert warmup >= need + 1, f"{kind}: warmup {warmup} < necesidad exacta {need} + 1"
+
+
 def _starts_of(kind: str) -> list[tuple[str, int]]:
     """Inicios fijos por kind: los peores medidos, o s=1 en cada dataset si el kind no tiene."""
     known = [(ds, s) for k, ds, s in KNOWN_WORST_STARTS if k == kind]
@@ -266,6 +354,48 @@ def test_rule_warmup_is_sufficient(rule_name, kind, params, warmup, ds, s):
     assert_warmup_sufficient(kind, ds, s, warmup=warmup, params=params, what=f" (regla {rule_name})")
 
 
+def _rule_margin_cases() -> list:
+    """(regla, kind, warmup) por indicador del pipeline que usa el spec canonico del kind."""
+    cases = []
+    for name in INDICATOR_RULES:
+        rule = RULES_SINGLETONS[name]
+        cfg = params_for(rule)
+        warmup = int(rule._warmup_func(cfg))
+        for entry in rule._pipeline_indicators_func(cfg):
+            kind = entry["kind"]
+            params = {k: v for k, v in entry.items() if k not in ("kind", "timeframe", "cols")}
+            if params == INDICATOR_SPECS[kind]:
+                cases.append(pytest.param(name, kind, warmup, id=f"{name}-{kind}"))
+    return cases
+
+
+RULE_MARGIN_CASES = _rule_margin_cases()
+
+
+def test_every_indicator_rule_is_in_the_rule_margin():
+    """Con PARAM_POOL, toda IndicatorRule tiene al menos un indicador con el spec canonico."""
+    assert {p.values[0] for p in RULE_MARGIN_CASES} == set(INDICATOR_RULES)
+
+
+@pytest.mark.parametrize(("rule_name", "kind", "warmup"), RULE_MARGIN_CASES)
+def test_rule_warmup_keeps_the_minimum_margin(rule_name, kind, warmup):
+    """
+    El warmup de la REGLA respeta el mismo margen que el del kind: MARGEN_MINIMO
+    x la necesidad medida (recursivos) o necesidad exacta + 1 (ventanas).
+    """
+    if kind in WINDOW_KINDS:
+        need = _window_need(INDICATOR_SPECS[kind])
+        assert warmup >= need + 1, (
+            f"regla {rule_name}: warmup {warmup} < necesidad exacta de {kind} ({need}) + 1"
+        )
+    else:
+        _, _, need = MEASURED_NEED[kind]
+        assert warmup >= MARGEN_MINIMO * need, (
+            f"regla {rule_name}: warmup {warmup} < MARGEN_MINIMO ({MARGEN_MINIMO}) x necesidad "
+            f"medida de {kind} ({need}) = {MARGEN_MINIMO * need:g}"
+        )
+
+
 @pytest.mark.parametrize(
     ("kind", "ds", "s", "old_warmup"),
     [
@@ -302,6 +432,10 @@ def test_psar_warmup_is_measured():
        doble de la racha maxima todavia falla, y hacen falta exactamente las
        velas de convergencia documentadas (153). Si el calculo cambia y la
        medicion deja de valer, esto falla y hay que volver a medir.
+    3. La constante del plugin es la medicion (`MEASURED_NEED`, escrita aca) y el
+       warmup deja al menos `MARGEN_MINIMO` sobre ella. No se compara contra
+       `_PSAR_WARMUP_MARGIN * medido`: eso es tautologico ante un cambio del
+       margen del plugin (PS14 del mutation testing v0.6).
     """
     warmup = WARMUP_OF_KIND["psar"](INDICATOR_SPECS["psar"])
     trend = _full("psar", "btcusdt_1h")["trend"]
@@ -310,8 +444,12 @@ def test_psar_warmup_is_measured():
     assert flips.size > 100, f"solo {flips.size} flips en el tramo real"
     assert longest_run < warmup, f"racha de {longest_run} velas entre flips, warmup {warmup}"
 
-    measured = _psar._PSAR_MEASURED_CONVERGENCE
-    assert warmup == _psar._PSAR_WARMUP_MARGIN * measured
+    _, worst_start, measured = MEASURED_NEED["psar"]
+    assert worst_start == _PSAR_WORST_START
+    assert _psar._PSAR_MEASURED_CONVERGENCE == measured, "la constante del plugin no es la medicion"
+    assert warmup >= MARGEN_MINIMO * measured, (
+        f"psar: warmup {warmup} < MARGEN_MINIMO ({MARGEN_MINIMO}) x {measured}"
+    )
     assert_warmup_sufficient("psar", "btcusdt_1h", _PSAR_WORST_START, warmup=measured)
     for short in (measured - 1, 2 * longest_run):
         with pytest.raises(AssertionError, match="WARMUP INSUFICIENTE"):
