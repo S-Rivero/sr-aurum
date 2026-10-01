@@ -421,10 +421,49 @@ def _load_gold(external_conn: sqlite3.Connection, usdt: pd.DataFrame) -> pd.Data
         return None
 
 
+class AggTradesOverlap(ValueError):
+    """
+    Dos dumps de `aggTrades` contienen los mismos trades (un mensual y los
+    diarios de ese mes, o una copia del mismo archivo con otro nombre).
+    Contar los dos duplicaria horas e inflaria el spread en silencio.
+    """
+
+
 def _agg_trades_dir(raw_dir: Path) -> Path:
     # El layout es el de dump_path (D10); se deriva de ahi para no duplicarlo.
     ref = DumpRef(VENUE, PAXG_USDT, "aggTrades", None, "2020-01", "monthly")
     return dump_path(ref, raw_dir).parent
+
+
+def _hourly_spread_by_file(zips: list[Path]) -> list[pd.DataFrame]:
+    """
+    `effective_spread` de cada zip, despues de verificar que ningun par de
+    archivos comparte trades. `agg_trade_id` es creciente por simbolo, asi que
+    dos dumps de periodos distintos tienen rangos de ids disjuntos; un rango
+    que se pisa con otro es el mismo periodo contado dos veces, se llame como
+    se llame el archivo. No se elige uno: se falla nombrando los dos.
+    """
+    hourly: list[pd.DataFrame] = []
+    ranges: list[tuple[int, int, str]] = []
+    for z in zips:
+        trades = parse_agg_trades(z)
+        if not trades.empty:
+            ids = trades["agg_trade_id"]
+            ranges.append((int(ids.min()), int(ids.max()), z.name))
+        hourly.append(effective_spread(trades))
+    ranges.sort()
+    pairs: list[str] = []
+    for i, (lo, hi, name) in enumerate(ranges):
+        for lo2, hi2, name2 in ranges[i + 1 :]:
+            if lo2 > hi:
+                break
+            pairs.append(f"{name} (ids {lo} a {hi}) y {name2} (ids {lo2} a {hi2})")
+    if pairs:
+        raise AggTradesOverlap(
+            "aggTrades superpuestos: el mismo periodo se contaria dos veces. Dejar uno solo de cada "
+            "par en la carpeta: " + "; ".join(pairs)
+        )
+    return hourly
 
 
 def _spread_section(raw_dir: Path) -> list[str]:
@@ -440,7 +479,7 @@ def _spread_section(raw_dir: Path) -> list[str]:
     if not zips:
         lines.append(f"**No medido**: no hay dumps `aggTrades` en `{folder}`.")
         return lines
-    hourly = pd.concat([effective_spread(parse_agg_trades(z)) for z in zips])
+    hourly = pd.concat(_hourly_spread_by_file(zips))
     measured = hourly[hourly["switches"] > 0]
     first, last = hourly.index[0], hourly.index[-1]
     lines.append(
@@ -560,7 +599,8 @@ def paxg_report(market_conn: sqlite3.Connection, external_conn: sqlite3.Connecti
     PAXGUSDC de `market_conn`, el oro de `external_conn` y los `aggTrades` de
     PAXGUSDT de `raw_dir` (layout de `dump_path`). Nunca falla por un insumo
     ausente: la seccion dice que no se midio y por que (PAXGUSDC sin velas:
-    "no comparable").
+    "no comparable"). Si falla con `AggTradesOverlap` cuando dos zips de
+    `aggTrades` comparten trades: elegir uno en silencio cambiaria el numero.
     """
     usdt = _load_1m(market_conn, PAXG_USDT)
     usdc = _load_1m(market_conn, PAXG_USDC)

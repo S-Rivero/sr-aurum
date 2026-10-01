@@ -24,6 +24,7 @@ from sr_aurum.data.external import DailyBar, insert_daily
 from sr_aurum.data.manifest import ExternalSeries
 from sr_aurum.data.paxg import (
     SPREAD_METHOD,
+    AggTradesOverlap,
     effective_spread,
     pair_comparison,
     paxg_report,
@@ -452,3 +453,74 @@ def test_paxg_report_on_empty_databases(tmp_path):
     external.close()
     assert "PAXGUSDT 1m: sin velas" in text
     assert text.count("**No medido**") >= 2
+
+
+# ---------------------------------------------------------------------------
+# aggTrades superpuestos: el mismo periodo no se cuenta dos veces
+# ---------------------------------------------------------------------------
+
+
+def _agg_rows(day: str, first_id: int, n: int = 10) -> list[str]:
+    """`n` trades alternados a las 10:00 UTC de `day`, con ids desde `first_id`."""
+    t = day_ms(date.fromisoformat(day)) + 10 * 3_600_000
+    return [
+        f"{i},{2010.25 if i % 2 else 2009.75},1.0,{i},{i},{t + (i - first_id) * 1000},"
+        f"{str(i % 2 == 0).lower()},true"
+        for i in range(first_id, first_id + n)
+    ]
+
+
+def _agg_file(raw_dir, name: str, rows: list[str]) -> None:
+    folder = dump_path(DumpRef("spot", "PAXGUSDT", "aggTrades", None, "2024-01", "monthly"), raw_dir).parent
+    folder.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(folder / name, "w") as zf:
+        zf.writestr(name.split(".zip")[0] + ".csv", "\n".join(rows) + "\n")
+
+
+def _report(stores) -> str:
+    market = open_market_db(stores["market"], read_only=True)
+    external = open_external_db(stores["external"], read_only=True)
+    try:
+        return paxg_report(market, external, raw_dir=stores["raw"])
+    finally:
+        market.close()
+        external.close()
+
+
+def test_paxg_report_rejects_a_monthly_and_a_daily_of_the_same_month(stores):
+    """El mensual de enero contiene los trades del diario del 12: contar los dos duplica horas."""
+    _agg_file(stores["raw"], "PAXGUSDT-aggTrades-2024-01.zip", _agg_rows("2024-01-12", 0))
+    with pytest.raises(AggTradesOverlap) as exc:
+        _report(stores)
+    msg = str(exc.value)
+    assert "PAXGUSDT-aggTrades-2024-01.zip" in msg
+    assert "PAXGUSDT-aggTrades-2024-01-12.zip" in msg
+
+
+def test_paxg_report_rejects_a_copy_of_the_same_daily(stores):
+    """Una copia con otro nombre (descarga repetida del navegador) es el mismo periodo dos veces."""
+    _agg_file(stores["raw"], "PAXGUSDT-aggTrades-2024-01-12 (1).zip", _agg_rows("2024-01-12", 0))
+    with pytest.raises(AggTradesOverlap) as exc:
+        _report(stores)
+    msg = str(exc.value)
+    assert "PAXGUSDT-aggTrades-2024-01-12 (1).zip" in msg
+    assert "PAXGUSDT-aggTrades-2024-01-12.zip" in msg
+
+
+def test_paxg_report_accepts_consecutive_days(stores):
+    """Ids contiguos (9 y 10) en dias distintos no son superposicion: cuentan las dos horas."""
+    _agg_file(stores["raw"], "PAXGUSDT-aggTrades-2024-01-13.zip", _agg_rows("2024-01-13", 10))
+    text = _report(stores)
+    assert "Fuente: 2 archivos" in text
+    assert "| spread por hora, bps (todas) | 2 |" in text
+
+
+def test_cli_paxg_report_overlap_exits_1_naming_the_files(stores):
+    _agg_file(stores["raw"], "PAXGUSDT-aggTrades-2024-01.zip", _agg_rows("2024-01-12", 0))
+    out_file = stores["tmp"] / "RESULTADO_PAXG.md"
+    out = io.StringIO()
+    code = main(_report_args(stores, "--out", str(out_file)), http=FakeHttp({}), out=out)
+    assert code == 1
+    assert "PAXGUSDT-aggTrades-2024-01.zip" in out.getvalue()
+    assert "PAXGUSDT-aggTrades-2024-01-12.zip" in out.getvalue()
+    assert not out_file.exists()

@@ -6,7 +6,8 @@ del modulo e imprime lo que devuelve. Las rutas por defecto son relativas a
 la raiz del repo.
 
 Codigos de salida: 0 si todo se sincronizo; 1 si alguna serie fallo (un cron
-no puede "terminar bien" con datos incompletos); 2 por argumentos invalidos.
+no puede "terminar bien" con datos incompletos) o si `paxg-report` encuentra
+aggTrades superpuestos; 2 por argumentos invalidos.
 Un error inesperado se propaga con su traceback.
 """
 
@@ -24,7 +25,7 @@ from sr_aurum.data.external import sync_external
 from sr_aurum.data.funding import FUNDING_VENUE, interval_changes, select_perps, sync_funding_universe
 from sr_aurum.data.gaps import render_gap_report, summarize_gaps
 from sr_aurum.data.manifest import load_external, load_known_gaps, load_universe
-from sr_aurum.data.paxg import paxg_report
+from sr_aurum.data.paxg import AggTradesOverlap, paxg_report
 from sr_aurum.data.schema import open_external_db, open_market_db
 from sr_aurum.data.timeframes import fmt_ms
 
@@ -166,6 +167,10 @@ def _cmd_paxg_report(args, parser, *, http: Fetcher, clock: Clock, out: TextIO) 
             text = paxg_report(market, external, raw_dir=Path(args.raw))
         finally:
             external.close()
+    except AggTradesOverlap as e:
+        # Insumo inconsistente: no se escribe un informe con horas contadas dos veces.
+        print(f"FALLA: {e}", file=out)
+        return 1
     finally:
         market.close()
     _write_or_print(text, args.out, out)
