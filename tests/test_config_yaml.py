@@ -56,8 +56,8 @@ def test_smoke_yaml_loads_and_resolves():
     assert set(strategy.warmup_reqs) == {"1h", "4h"}
     assert strategy.spec.risk.sl_pct == 0.05
     assert strategy.spec.risk.tp_pct == 0.10
-    # El PSAR domina el warmup de 4h con su heuristica fija de 300.
-    assert strategy.warmup_reqs["4h"] == 300
+    # El PSAR domina el warmup de 4h con su warmup medido (2 x 153, paso 15).
+    assert strategy.warmup_reqs["4h"] == 306
 
 
 def test_smoke_yaml_has_no_lookahead_rule():

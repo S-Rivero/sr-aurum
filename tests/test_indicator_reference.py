@@ -55,15 +55,12 @@ MIN_COMPARED = 50
 # Roles con criterio propio (D1); el resto va por test_matches_external_reference.
 SPECIAL_ROLES = {("psar", "psar"), ("psar", "trend"), ("volume", "obv"), ("volume", "vwap")}
 
-# TA-Lib acota el SAR del flip con los extremos de esa vela y la anterior; _calc_psar deja el ep.
-_PSAR_FLIP = "F1.10: SAR acotado en la vela del flip (paso 15)"
-
 # (kind, rol, dataset) -> razon. Todo lo que no esta aca tiene que coincidir.
 XFAIL: dict[tuple[str, str, str], str] = {}
 # ema, rsi, srsi, macd y atr salieron en el paso 12 (siembra SMA de _apply_ewm y TR sin la primera vela);
 # adx en el paso 13 (siembra de Wilder por suma y empate de DM; empate: test_adx_dm_tie_cancels_both);
-# bb en el paso 14 (desviacion poblacional, ddof=0; guard: test_bb_uses_population_std).
-XFAIL[("psar", "psar", "btcusdt_1h")] = _PSAR_FLIP
+# bb en el paso 14 (desviacion poblacional, ddof=0; guard: test_bb_uses_population_std);
+# psar en el paso 15 (SAR acotado en la vela del flip; flip al tocar: test_psar_flips_on_touch).
 
 
 def _reference_roles(kind: str) -> list[str]:
@@ -376,3 +373,60 @@ def test_bb_uses_population_std():
         assert np.isclose(last[rol], exp, rtol=1e-12, atol=1e-12), (
             f"bb.{rol}: sr-aurum={last[rol]!r}, poblacional={exp!r} (con ddof=1 no coincide)"
         )
+
+
+# ---------------------------------------------------------------------------
+# PSAR: flip al tocar el SAR (paso 15)
+# ---------------------------------------------------------------------------
+
+# 16 velas con precios enteros. En la vela 12 el SAR bajista queda acotado al
+# maximo de la vela 11 (49); en la vela 13 el maximo vuelve a ser 49: toca el
+# SAR sin cruzarlo. Ninguno de los dos datasets de referencia tiene ese caso.
+_TOUCH_HIGH = _ints("50 49 52 51 50 48 46 43 45 44 46 49 48 49 51 49")
+_TOUCH_LOW = _ints("48 46 50 49 47 45 43 41 42 41 44 46 45 46 48 45")
+_TOUCH = 13
+
+# talib.SAREXT(H, L, 0, 0, 0.02, 0.02, 0.2, 0.02, 0.02, 0.2) de TA-Lib 0.8.1 para
+# estas velas, copiado a mano (con signo: negativo es tendencia bajista). Desde
+# la vela 2, el primer flip comun; antes cada uno inicializa como quiere (D1).
+_TOUCH_TALIB = [
+    46.0,
+    46.0,
+    46.12,
+    -52.0,
+    -51.86,
+    -51.5056,
+    -50.875264,
+    -50.282748160000004,
+    -49.7257832704,
+    -49.202236274176,
+    -49.0,
+    41.0,
+    41.16,
+    41.553599999999996,
+]
+
+
+def test_psar_flips_on_touch():
+    """
+    TA-Lib da vuelta el SAR cuando el precio lo TOCA (`high >= sar`), no solo cuando lo cruza.
+
+    Con `high > sar` la vela 13 seguiria bajista y el flip llegaria una vela
+    tarde, con otro SAR. Ademas, desde el primer flip comun, psar y trend
+    coinciden con TA-Lib en todas las velas.
+    """
+    high, low = np.array(_TOUCH_HIGH, dtype=float), np.array(_TOUCH_LOW, dtype=float)
+    df = pd.DataFrame(
+        {"open": high, "high": high, "low": low, "close": low, "volume": 1.0},
+        index=pd.date_range("2024-01-01", periods=len(high), freq="h"),
+    )
+    spec = {**INDICATOR_SPECS["psar"], "kind": "psar", "timeframe": "1h"}
+    got = {rol: np.asarray(s, dtype=float) for rol, s in INDICATOR_CALC_CATALOG["psar"](df, spec).items()}
+
+    assert got["psar"][_TOUCH - 1] == high[_TOUCH] == 49.0, "el caso ya no es un toque exacto"
+    assert got["trend"][_TOUCH - 1] == -1 and got["trend"][_TOUCH] == 1, "no da vuelta al tocar el SAR"
+
+    expected = np.array(_TOUCH_TALIB)
+    start = len(high) - len(expected)
+    np.testing.assert_array_equal(got["trend"][start:], np.sign(expected))
+    np.testing.assert_allclose(got["psar"][start:], np.abs(expected), rtol=RTOL, atol=ATOL)

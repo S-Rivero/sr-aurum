@@ -18,6 +18,21 @@ def _calc_psar(df: pd.DataFrame, spec: dict) -> dict[str, pd.Series]:
     """
     Parabolic SAR (Wilder). Implementacion por loop de velas.
     Retorna 'psar' (valor del SAR) y 'trend' (+1 alcista, -1 bajista).
+
+    Coincide con TA-Lib (`SAREXT`/`SAR`) desde el primer flip (D1, paso 15):
+
+    - El flip se dispara cuando el precio TOCA el SAR (`low <= sar` en
+      tendencia alcista, `high >= sar` en bajista), no solo cuando lo cruza.
+      Pasa en datos reales: el SAR acotado vale exactamente un minimo o maximo
+      previo, y la vela siguiente puede repetirlo.
+    - En la vela del flip, el SAR nuevo (el `ep` de la racha que termina) se
+      acota con los extremos de esa vela y la anterior: al pasar a corto,
+      `max(ep, high[i-1], high[i])`; al pasar a largo, `min(ep, low[i-1], low[i])`.
+      Usa solo las velas i-1 e i: es causal.
+
+    La inicializacion (alcista en la primera vela) NO es la de TA-Lib, que
+    decide la direccion con las dos primeras velas. No importa despues del
+    primer flip (criterio de D1), asi que no se cambio.
     """
     af_start = float(spec["af_start"])
     af_step = float(spec["af_step"])
@@ -50,9 +65,9 @@ def _calc_psar(df: pd.DataFrame, spec: dict) -> dict[str, pd.Series]:
         if prev_trend == 1:  # tendencia alcista
             new_psar = prev_psar + prev_af * (prev_ep - prev_psar)
             new_psar = min(new_psar, low[i - 1], low[max(0, i - 2)])
-            if low[i] < new_psar:  # flip bajista
+            if low[i] <= new_psar:  # flip bajista: el minimo toca o cruza el SAR
                 trend[i] = -1
-                psar[i] = prev_ep
+                psar[i] = max(prev_ep, high[i - 1], high[i])
                 ep[i] = low[i]
                 af[i] = af_start
             else:
@@ -67,9 +82,9 @@ def _calc_psar(df: pd.DataFrame, spec: dict) -> dict[str, pd.Series]:
         else:  # tendencia bajista
             new_psar = prev_psar + prev_af * (prev_ep - prev_psar)
             new_psar = max(new_psar, high[i - 1], high[max(0, i - 2)])
-            if high[i] > new_psar:  # flip alcista
+            if high[i] >= new_psar:  # flip alcista: el maximo toca o cruza el SAR
                 trend[i] = 1
-                psar[i] = prev_ep
+                psar[i] = min(prev_ep, low[i - 1], low[i])
                 ep[i] = high[i]
                 af[i] = af_start
             else:
@@ -106,17 +121,36 @@ def _pipeline_psar(cfg: dict) -> list[dict]:
     ]
 
 
+# Medido en docs/research/REFERENCIA_INDICADORES.md, seccion PSAR (paso 15).
+# Peor caso de convergencia sobre todos los inicios del tramo real de BTCUSDT
+# (1h, y 4h y 1d resampleados): 153 velas, 1h, inicio s=861.
+_PSAR_MEASURED_CONVERGENCE = 153
+_PSAR_WARMUP_MARGIN = 2
+
+
 def _warmup_psar(cfg: dict) -> int:
     """
-    PSAR — heuristica fija de 300 velas.
+    PSAR — 2 x 153 = 306 velas, medido (docs/research/REFERENCIA_INDICADORES.md, seccion PSAR).
 
-    El SAR es recursivo desde t0 pero se reinicia en cada flip de tendencia, asi
-    que el efecto de la inicializacion desaparece tras unos pocos flips. 300 es
-    una heuristica, no un numero derivado: Aurum la fijo sin justificacion
-    escrita (su propio boceto decia 30). Pendiente de medir en Fase 1 — ver
-    CLAUDE.md.
+    El SAR es recursivo desde t0: una serie cargada desde `s` arranca con un
+    estado inventado (alcista, SAR = low[s]) y tiene que reengancharse con la
+    serie completa. Un flip no alcanza: en el flip el SAR nuevo es el extremo
+    de la racha que termina, y si esa racha empezo antes de `s` el extremo
+    puede diferir, y con el SAR distinto el flip siguiente puede caer en otra
+    vela. Lo que se midio es lo que importa: para cada inicio `s`, cuantas
+    velas tarda `calc(data[s:])` en coincidir exactamente con `calc(data)`.
+
+    Sobre el tramo real de BTCUSDT (2.000 velas 1h; 4h y 1d resampleados):
+    mediana 17-25 velas, p95 41-91, p99 43-128, maximo 153 (1h; 4h: 135,
+    1d: 44, con solo 83 velas). Las rachas entre flips son mas cortas (maximo
+    50 en 1h) y no alcanzan como criterio. Margen: x2 sobre el maximo.
+
+    Medido con los parametros canonicos (0.02, 0.02, 0.2). Con aceleraciones
+    menores las rachas se alargan (af 0.01/0.01/0.1 en 1h: racha maxima 118,
+    convergencia maxima 204): sigue debajo de 306, pero el numero no escala
+    con `af` y no se midio fuera de esos dos juegos.
     """
-    return 300
+    return _PSAR_WARMUP_MARGIN * _PSAR_MEASURED_CONVERGENCE
 
 
 _PSAR_PARAM_KEYS = ["timeframe", "psar_af_start", "psar_af_step", "psar_af_max"]

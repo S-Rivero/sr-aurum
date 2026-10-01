@@ -185,6 +185,9 @@ KNOWN_WORST_STARTS = [
     ("adx", "btcusdt_1h", 1554),
     ("adx", "synthetic", 98),
     ("adx", "btcusdt_1h", 1555),
+    # PSAR (paso 15): peores inicios de un barrido exhaustivo de s con el flip acotado.
+    ("psar", "btcusdt_1h", 861),
+    ("psar", "synthetic", 105),
 ]
 
 
@@ -213,3 +216,34 @@ def test_the_guard_catches_a_short_warmup(kind, ds, s, old_warmup):
     """
     with pytest.raises(AssertionError, match="WARMUP INSUFICIENTE"):
         assert_warmup_sufficient(kind, ds, s, warmup=old_warmup)
+
+
+# Peor inicio del barrido exhaustivo sobre el tramo real (docs/research/REFERENCIA_INDICADORES.md,
+# seccion PSAR): desde s=861 hacen falta exactamente 153 velas para reengancharse.
+_PSAR_WORST_START = 861
+
+
+def test_psar_warmup_is_measured():
+    """
+    El warmup del PSAR sale de la medicion sobre BTCUSDT real, no de una heuristica (F1.10, deuda 3).
+
+    1. El maximo de velas entre flips consecutivos del tramo real es menor que
+       `_warmup_psar` (seccion 6 del diseño): dentro del warmup siempre hay un flip.
+    2. Las rachas solas no alcanzan: desde el peor inicio medido, un warmup del
+       doble de la racha maxima todavia falla, y hacen falta exactamente las
+       velas de convergencia documentadas (153). Si el calculo cambia y la
+       medicion deja de valer, esto falla y hay que volver a medir.
+    """
+    warmup = WARMUP_OF_KIND["psar"](INDICATOR_SPECS["psar"])
+    trend = _full("psar", "btcusdt_1h")["trend"]
+    flips = np.flatnonzero(trend[1:] != trend[:-1]) + 1
+    longest_run = int(np.diff(flips).max())
+    assert flips.size > 100, f"solo {flips.size} flips en el tramo real"
+    assert longest_run < warmup, f"racha de {longest_run} velas entre flips, warmup {warmup}"
+
+    measured = _psar._PSAR_MEASURED_CONVERGENCE
+    assert warmup == _psar._PSAR_WARMUP_MARGIN * measured
+    assert_warmup_sufficient("psar", "btcusdt_1h", _PSAR_WORST_START, warmup=measured)
+    for short in (measured - 1, 2 * longest_run):
+        with pytest.raises(AssertionError, match="WARMUP INSUFICIENTE"):
+            assert_warmup_sufficient("psar", "btcusdt_1h", _PSAR_WORST_START, warmup=short)
