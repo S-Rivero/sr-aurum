@@ -1,0 +1,454 @@
+"""
+Mediciones de PAXG (F1.11, F1.12) sobre frames sinteticos. Sin red y sin
+bases reales: el informe y el CLI corren sobre bases temporales.
+
+El oro de las pruebas unitarias tiene la forma exacta de `read_daily`: indice
+por disponibilidad (`fecha + lag`), fecha de la fuente en `date`, enteros
+escalados. El informe lo lee de verdad de una `external.db` temporal.
+"""
+
+from __future__ import annotations
+
+import io
+import zipfile
+from datetime import date
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from sr_aurum.data.candles import SCALE, Candle, insert_candles
+from sr_aurum.data.cli import main
+from sr_aurum.data.download import DumpRef, dump_path
+from sr_aurum.data.external import DailyBar, insert_daily
+from sr_aurum.data.manifest import ExternalSeries
+from sr_aurum.data.paxg import (
+    SPREAD_METHOD,
+    effective_spread,
+    pair_comparison,
+    paxg_report,
+    premium_vs_gold,
+    weekend_profile,
+)
+from sr_aurum.data.schema import open_external_db, open_market_db
+from sr_aurum.data.timeframes import day_ms
+
+from .test_data_download import FakeHttp
+
+_MIN = pd.Timedelta(minutes=1)
+
+
+def _ts(text: str) -> pd.Timestamp:
+    return pd.Timestamp(text, tz="UTC")
+
+
+def _gold(bars: dict[str, tuple[float | None, float]], lag: int = 1) -> pd.DataFrame:
+    """Frame con la forma de `read_daily`: {fecha: (open, close)} en USD."""
+    dates = pd.DatetimeIndex([_ts(d) for d in bars], dtype="datetime64[ns, UTC]")
+    opens = [None if o is None else round(o * SCALE) for o, _ in bars.values()]
+    closes = [round(c * SCALE) for _, c in bars.values()]
+    df = pd.DataFrame(
+        {
+            "date": dates,
+            "open": pd.array(opens, dtype="Int64"),
+            "high": pd.array(opens, dtype="Int64"),
+            "low": pd.array(opens, dtype="Int64"),
+            "close": pd.array(closes, dtype="int64"),
+        },
+        index=pd.DatetimeIndex(dates + pd.Timedelta(days=lag), name="available_at"),
+    )
+    df.attrs["kind"] = "price"
+    df.attrs["publication_lag_days"] = lag
+    return df
+
+
+def _paxg_daily(closes: dict[str, float]) -> pd.DataFrame:
+    idx = pd.DatetimeIndex([_ts(d) for d in closes], name="ts")
+    return pd.DataFrame({"close": list(closes.values())}, index=idx)
+
+
+def _minutes(start: str, end: str, close=None, *, qvol: float = 1.0, volume: float = 1.0) -> pd.DataFrame:
+    """Velas 1m en `[start, end)`; `close(ts)` da el cierre de la vela que abre en ts."""
+    idx = pd.date_range(_ts(start), _ts(end), freq="1min", inclusive="left", name="ts")
+    c = np.array([close(t) for t in idx], dtype=float) if close else np.full(len(idx), 100.0)
+    return pd.DataFrame(
+        {
+            "open": c,
+            "high": c,
+            "low": c,
+            "close": c,
+            "volume": np.full(len(idx), volume),
+            "quote_volume": np.full(len(idx), qvol),
+            "trades": np.ones(len(idx), dtype=np.int64),
+        },
+        index=idx,
+    )
+
+
+# ---------------------------------------------------------------------------
+# premium_vs_gold
+# ---------------------------------------------------------------------------
+
+_WEEK = [f"2024-01-{d:02d}" for d in range(8, 15)]  # lunes 8 a domingo 14
+
+
+def test_premium_uses_only_common_days():
+    """
+    Sabado y domingo no hay oro: no existen en la salida. Con `ffill` del oro
+    del viernes aparecerian con un premio del 5% (2100 contra 2000).
+    """
+    paxg = _paxg_daily({d: (2100.0 if d >= "2024-01-13" else 2002.0) for d in _WEEK})
+    gold = _gold({d: (2000.0, 2000.0) for d in _WEEK[:5]})
+    out = premium_vs_gold(paxg, gold)
+    assert list(out.index) == [_ts(d) for d in _WEEK[:5]]
+    assert out["premium_pct"].to_numpy() == pytest.approx([0.1] * 5)
+    assert out["gold_close"].to_numpy() == pytest.approx([2000.0] * 5)
+    assert not (out["premium_pct"].round(6) == 5.0).any()
+
+
+def test_premium_skips_a_day_without_gold():
+    """Feriado del oro en un dia habil: el dia no existe; no se usa el oro del dia anterior."""
+    paxg = _paxg_daily({d: 2010.0 for d in _WEEK[:5]})
+    gold = _gold({"2024-01-08": (1.0, 2000.0), "2024-01-09": (1.0, 1000.0), "2024-01-11": (1.0, 2010.0)})
+    out = premium_vs_gold(paxg, gold)
+    assert list(out.index) == [_ts("2024-01-08"), _ts("2024-01-09"), _ts("2024-01-11")]
+    assert out["premium_pct"].to_numpy() == pytest.approx([0.5, 101.0, 0.0])
+
+
+@pytest.mark.parametrize("lag", [1, 3])
+def test_premium_row_is_available_only_when_both_inputs_exist(lag):
+    """
+    Se aparea por la fecha de la fuente (premio del dia d), pero la fila no
+    esta disponible antes del cierre de la vela de PAXG (d + 1) ni de la
+    disponibilidad del oro (d + lag).
+    """
+    paxg = _paxg_daily({"2024-01-08": 2000.0})
+    out = premium_vs_gold(paxg, _gold({"2024-01-08": (1.0, 2000.0)}, lag=lag))
+    assert out.index[0] == _ts("2024-01-08")
+    assert out["available_at"].iloc[0] == _ts("2024-01-08") + pd.Timedelta(days=max(1, lag))
+
+
+def test_premium_rejects_non_daily_or_non_utc_paxg_and_non_price_gold():
+    gold = _gold({"2024-01-08": (1.0, 2000.0)})
+    with pytest.raises(ValueError, match="00:00 UTC"):
+        premium_vs_gold(_paxg_daily({"2024-01-08 21:00": 2000.0}), gold)
+    local = _paxg_daily({"2024-01-08": 2000.0}).tz_convert("America/Argentina/Buenos_Aires")
+    with pytest.raises(ValueError, match="UTC"):
+        premium_vs_gold(local, gold)
+    gold.attrs["kind"] = "yield"
+    with pytest.raises(ValueError, match="kind"):
+        premium_vs_gold(_paxg_daily({"2024-01-08": 2000.0}), gold)
+
+
+# ---------------------------------------------------------------------------
+# pair_comparison
+# ---------------------------------------------------------------------------
+
+
+def test_pair_comparison_counts_volume_trades_and_empty_minutes():
+    usdt = _minutes("2024-01-08", "2024-01-10", qvol=2.0)
+    usdt = usdt.drop(usdt.index[[10, 11]])  # dos minutos sin vela el lunes
+    usdt.loc[_ts("2024-01-09 05:00"), "volume"] = 0.0  # una vela vacia el martes
+    usdc = _minutes("2024-01-09", "2024-01-10", qvol=0.5)
+    out = pair_comparison(usdt, usdc)
+    mon, tue = _ts("2024-01-08"), _ts("2024-01-09")
+    assert out.loc[mon, "usdt_quote_volume"] == pytest.approx(2.0 * 1438)
+    assert out.loc[mon, "usdt_trades"] == 1438
+    assert out.loc[mon, "usdt_missing_min"] == 2
+    assert out.loc[mon, "usdt_zero_volume_min"] == 0
+    assert out.loc[tue, "usdt_zero_volume_min"] == 1
+    assert out.loc[tue, "usdt_missing_min"] == 0
+    assert out.loc[tue, "usdc_quote_volume"] == pytest.approx(0.5 * 1440)
+    # El lunes PAXGUSDC no tiene velas: NaN, no cero.
+    assert out.loc[mon, ["usdc_quote_volume", "usdc_trades", "usdc_missing_min"]].isna().all()
+
+
+def test_pair_comparison_without_usdc_leaves_its_columns_nan():
+    """PAXGUSDC puede no existir: la comparacion no falla, sus columnas quedan NaN."""
+    usdt = _minutes("2024-01-08", "2024-01-09")
+    empty = usdt.iloc[0:0]
+    out = pair_comparison(usdt, empty)
+    assert len(out) == 1
+    assert out.filter(like="usdc_").isna().all().all()
+    assert out["usdt_trades"].iloc[0] == 1440
+
+
+# ---------------------------------------------------------------------------
+# effective_spread
+# ---------------------------------------------------------------------------
+
+
+def _trades(start: str, mids: np.ndarray, spread: float, seed: int) -> pd.DataFrame:
+    """Un trade por segundo: el comprador agresor paga mid + s/2, el vendedor cobra mid - s/2."""
+    rng = np.random.default_rng(seed)
+    seller = rng.random(len(mids)) < 0.5  # is_buyer_maker: el agresor es el vendedor
+    price = np.where(seller, mids - spread / 2, mids + spread / 2)
+    t0 = _ts(start).value // 1_000_000
+    return pd.DataFrame(
+        {
+            "agg_trade_id": np.arange(len(mids), dtype=np.int64),
+            "price": np.round(price * SCALE).astype(np.int64),
+            "qty": np.full(len(mids), SCALE, dtype=np.int64),
+            "ts_ms": t0 + 1000 * np.arange(len(mids), dtype=np.int64),
+            "is_buyer_maker": seller,
+        }
+    )
+
+
+def test_effective_spread_from_synthetic_trades():
+    """
+    Hora 1: mid fijo 2000 y spread 0,50: se recupera exacto. Hora 2: mid en
+    random walk y spread 1,00: se recupera con el ruido del movimiento. Con el
+    signo de isBuyerMaker invertido saldria negativo.
+    """
+    flat = _trades("2024-01-08 10:00", np.full(3000, 2000.0), 0.50, seed=1)
+    walk_mid = 2000.0 + np.cumsum(np.random.default_rng(2).normal(0, 0.02, 3000))
+    walk = _trades("2024-01-08 11:00", walk_mid, 1.00, seed=3)
+    walk["agg_trade_id"] += 10_000
+    out = effective_spread(pd.concat([flat, walk], ignore_index=True))
+    assert list(out.index) == [_ts("2024-01-08 10:00"), _ts("2024-01-08 11:00")]
+    h1, h2 = out.iloc[0], out.iloc[1]
+    assert h1["spread"] == pytest.approx(0.50, abs=1e-9)
+    assert h1["spread_bps"] == pytest.approx(0.50 / h1["mean_price"] * 1e4)
+    assert h1["buys"] + h1["sells"] == h1["trades"] == 3000
+    assert h1["switches"] > 1000
+    assert h2["spread"] == pytest.approx(1.00, abs=0.01)
+    assert out.attrs["method"] == SPREAD_METHOD
+
+
+def test_effective_spread_without_alternation_is_nan_and_never_crosses_hours():
+    """
+    Una hora con un solo lado no da muestra. Un vendedor a las 10:59:59 y un
+    comprador a las 11:00:00 tampoco: la muestra no cruza la ventana.
+    """
+    t = _ts("2024-01-08 10:59:59").value // 1_000_000
+    trades = pd.DataFrame(
+        {
+            "agg_trade_id": [1, 2, 3],
+            "price": [100 * SCALE, 101 * SCALE, 101 * SCALE],
+            "ts_ms": [t, t + 1000, t + 2000],
+            "is_buyer_maker": [True, False, False],
+        }
+    )
+    out = effective_spread(trades)
+    assert list(out["switches"]) == [0, 0]
+    assert out["spread"].isna().all()
+    assert list(out["trades"]) == [1, 2]
+
+
+def test_effective_spread_orders_by_time_before_pairing():
+    """Filas desordenadas dan el mismo resultado: la alternancia es en el orden de los trades."""
+    trades = _trades("2024-01-08 10:00", np.full(200, 2000.0), 0.50, seed=4)
+    shuffled = trades.sample(frac=1.0, random_state=5)
+    pd.testing.assert_frame_equal(effective_spread(shuffled), effective_spread(trades))
+
+
+# ---------------------------------------------------------------------------
+# weekend_profile
+# ---------------------------------------------------------------------------
+
+
+def _hourly_price(fri: str):
+    """Cierre = 100 + horas enteras desde la medianoche UTC del viernes: cada hora es distinta."""
+    origin = _ts(fri)
+    return lambda t: 100.0 + (t - origin) // pd.Timedelta(hours=1)
+
+
+@pytest.mark.parametrize(
+    "fri",
+    # invierno, verano, y los fines de semana de cambio de DST de EE.UU. y de la UE
+    ["2024-01-12", "2024-07-12", "2024-03-08", "2024-10-25"],
+)
+def test_weekend_window_is_utc_fri_21_to_sun_22(fri):
+    """
+    El precio de inicio es el de las 21:00 UTC del viernes (cierre de la vela
+    de 20:59, 100 + 20) y el final el de las 22:00 UTC del domingo (vela de
+    21:59, 100 + 69). Cualquier corrimiento de una hora, por DST local o por
+    leer otra zona, cambia los dos numeros.
+    """
+    f = _ts(fri)
+    paxg = _minutes(fri, str((f + pd.Timedelta(days=3)).date()), _hourly_price(fri))
+    out = weekend_profile(paxg, _gold({}))
+    assert list(out.index) == [f + pd.Timedelta(hours=21)]
+    assert out["end"].iloc[0] == f + pd.Timedelta(days=2, hours=22)
+    assert out["paxg_ret_pct"].iloc[0] == pytest.approx((169.0 / 120.0 - 1) * 100)
+
+
+def test_weekend_rejects_a_non_utc_index():
+    paxg = _minutes("2024-01-12", "2024-01-15")
+    with pytest.raises(ValueError, match="UTC"):
+        weekend_profile(paxg.tz_convert("America/New_York"), _gold({}))
+
+
+def test_weekend_gold_is_friday_close_to_monday_open():
+    """Oro: cierre del viernes a apertura del lunes. available_at espera la barra del lunes."""
+    paxg = _minutes("2024-01-12", "2024-01-15")
+    gold = _gold(
+        {
+            "2024-01-11": (1.0, 1.0),
+            "2024-01-12": (1990.0, 2000.0),
+            "2024-01-15": (2010.0, 2050.0),
+            "2024-01-16": (3000.0, 3000.0),
+        },
+        lag=1,
+    )
+    out = weekend_profile(paxg, gold)
+    assert out["gold_ret_pct"].iloc[0] == pytest.approx(0.5)
+    assert out["gap_pct"].iloc[0] == pytest.approx(0.0 - 0.5)
+    assert out["available_at"].iloc[0] == _ts("2024-01-16")
+
+
+def test_weekend_without_monday_gold_is_nan_not_tuesday():
+    """Lunes feriado: el retorno del oro queda NaN; nunca se toma el martes ni el jueves."""
+    paxg = _minutes("2024-01-12", "2024-01-15")
+    gold = _gold({"2024-01-11": (1.0, 1.0), "2024-01-12": (1.0, 2000.0), "2024-01-16": (2100.0, 2100.0)})
+    out = weekend_profile(paxg, gold)
+    assert np.isnan(out["gold_ret_pct"].iloc[0])
+    assert out["available_at"].iloc[0] == _ts("2024-01-14 22:00")
+
+
+def test_weekend_compares_against_the_previous_week():
+    """Semana: dom 22:00 a vie 21:00 UTC. Volumen por hora y volatilidad realizada de cada ventana."""
+    # Desde la vela de 21:59: su cierre es el precio del domingo a las 22:00.
+    week = _minutes("2024-01-07 21:59", "2024-01-12 21:00", qvol=6.0)
+    week["close"] = np.where(np.arange(len(week)) % 2 == 0, 100.0, 101.0)  # vaiven de 1m
+    weekend = _minutes("2024-01-12 21:00", "2024-01-15", qvol=1.0)  # quieto en 100
+    paxg = pd.concat([week, weekend])
+    out = weekend_profile(paxg, _gold({})).iloc[0]
+    # 7140 velas de semana (119 h); la de 21:59 da el precio inicial pero su volumen no entra.
+    assert out["qvol_week_h"] == pytest.approx(6.0 * 60)
+    assert out["qvol_weekend_h"] == pytest.approx(1.0 * 60)
+    assert out["rv_week_pct_h"] == pytest.approx(np.sqrt(7140 * np.log(101 / 100) ** 2 / 119) * 100)
+    assert out["rv_weekend_pct_h"] == pytest.approx(0.0)
+
+
+def test_weekend_not_covered_by_the_series_is_skipped():
+    """Serie que empieza el sabado o termina el domingo a la tarde: el fin de semana no entra."""
+    assert weekend_profile(_minutes("2024-01-13", "2024-01-15"), _gold({})).empty
+    assert weekend_profile(_minutes("2024-01-12", "2024-01-14 21:00"), _gold({})).empty
+    # Uno cubierto y la semana anterior no: sus columnas de semana quedan NaN.
+    out = weekend_profile(_minutes("2024-01-12", "2024-01-15"), _gold({}))
+    assert len(out) == 1 and np.isnan(out["rv_week_pct_h"].iloc[0])
+
+
+# ---------------------------------------------------------------------------
+# paxg_report y CLI, sobre bases temporales
+# ---------------------------------------------------------------------------
+
+
+def _store_candles(conn, symbol: str, start: str, days: int, price: float) -> None:
+    t0 = day_ms(date.fromisoformat(start))
+    p = round(price * SCALE)
+    candles = [Candle(t0 + i * 60_000, p, p, p, p, SCALE, p, 1, 0, 0) for i in range(days * 1440)]
+    insert_candles(conn, "spot", symbol, candles)
+
+
+def _store_gold(path, closes: dict[str, float]) -> None:
+    conn = open_external_db(path)
+    meta = ExternalSeries(source="stooq", symbol="XAUUSD", name="Oro", kind="price", role="gold_validation")
+    bars = [DailyBar(day_ms(date.fromisoformat(d)), *([round(c * SCALE)] * 4)) for d, c in closes.items()]
+    insert_daily(conn, bars, meta=meta, file_sha256=None, fetched_at_ms=0, rows_discarded=0)
+    conn.close()
+
+
+def _agg_zip(raw_dir, period: str, rows: list[str]) -> None:
+    ref = DumpRef("spot", "PAXGUSDT", "aggTrades", None, period, "daily")
+    path = dump_path(ref, raw_dir)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(path, "w") as zf:
+        zf.writestr(ref.filename.removesuffix(".zip") + ".csv", "\n".join(rows) + "\n")
+
+
+@pytest.fixture
+def stores(tmp_path):
+    """PAXGUSDT del jueves 11 al martes 16 de enero de 2024 a 2010; oro a 2000 de lunes a viernes."""
+    market = tmp_path / "market.db"
+    conn = open_market_db(market)
+    _store_candles(conn, "PAXGUSDT", "2024-01-11", 5, 2010.0)
+    conn.close()
+    external = tmp_path / "external.db"
+    _store_gold(external, {d: 2000.0 for d in ("2024-01-10", "2024-01-11", "2024-01-12", "2024-01-15")})
+    raw = tmp_path / "raw"
+    t = day_ms(date(2024, 1, 12)) + 10 * 3_600_000
+    _agg_zip(
+        raw,
+        "2024-01-12",
+        [
+            # impares: comprador agresor a 2010,25; pares: vendedor agresor a 2009,75
+            f"{i},{2010.25 if i % 2 else 2009.75},1.0,{i},{i},{t + i * 1000},{str(i % 2 == 0).lower()},true"
+            for i in range(10)
+        ],
+    )
+    return {"market": market, "external": external, "raw": raw, "tmp": tmp_path}
+
+
+def _report_args(stores, *extra: str) -> list[str]:
+    return [
+        "paxg-report",
+        "--market-db",
+        str(stores["market"]),
+        "--external-db",
+        str(stores["external"]),
+        "--raw",
+        str(stores["raw"]),
+        *extra,
+    ]
+
+
+def test_cli_paxg_report_smoke(stores):
+    """Bases temporales, sin red: escribe el informe, PAXGUSDC 'no comparable', codigo 0."""
+    out_file = stores["tmp"] / "docs" / "RESULTADO_PAXG.md"
+    http = FakeHttp({})
+    out = io.StringIO()
+    code = main(_report_args(stores, "--out", str(out_file)), http=http, out=out)
+    assert code == 0
+    assert http.calls == []
+    assert "reporte escrito en" in out.getvalue()
+    text = out_file.read_text(encoding="utf-8")
+    assert "# PAXG" in text
+    # Dias completos de PAXG: 11 a 15 (el 16 ya no esta). Con oro: 11, 12 y 15.
+    assert "3 dias comunes, 2024-01-11 a 2024-01-15." in text
+    assert "| premio, % | 3 | 0.500 |" in text
+    assert SPREAD_METHOD in text
+    assert "| spread por hora, bps (todas) | 1 |" in text
+    assert "**No comparable**: PAXGUSDC no tiene velas" in text
+    assert "1 fines de semana, 1 con oro del viernes y del lunes." in text
+
+
+def test_paxg_report_with_usdc_compares_the_pairs(stores):
+    conn = open_market_db(stores["market"])
+    _store_candles(conn, "PAXGUSDC", "2024-01-12", 2, 2010.0)
+    conn.close()
+    market = open_market_db(stores["market"], read_only=True)
+    external = open_external_db(stores["external"], read_only=True)
+    text = paxg_report(market, external, raw_dir=stores["raw"])
+    market.close()
+    external.close()
+    assert "No comparable" not in text
+    assert "2 dias con velas de los dos pares." in text
+    assert "| usdc trades por dia | 2 | 1440 |" in text
+
+
+def test_paxg_report_says_what_was_not_measured(tmp_path):
+    """Sin oro, sin aggTrades y sin PAXGUSDC: el informe lo dice en vez de fallar."""
+    market = open_market_db(tmp_path / "m.db")
+    _store_candles(market, "PAXGUSDT", "2024-01-11", 5, 2010.0)
+    external = open_external_db(tmp_path / "e.db")
+    text = paxg_report(market, external, raw_dir=tmp_path / "raw")
+    market.close()
+    external.close()
+    assert "la serie `stooq:XAUUSD` no esta en external.db" in text
+    assert "**No medido**: no hay dumps `aggTrades`" in text
+    assert "**No comparable**" in text
+    assert "Sin oro en external.db: solo la parte de PAXG." in text
+    assert "1 fines de semana, 0 con oro" in text
+
+
+def test_paxg_report_on_empty_databases(tmp_path):
+    market = open_market_db(tmp_path / "m.db")
+    external = open_external_db(tmp_path / "e.db")
+    text = paxg_report(market, external, raw_dir=tmp_path / "raw")
+    market.close()
+    external.close()
+    assert "PAXGUSDT 1m: sin velas" in text
+    assert text.count("**No medido**") >= 2

@@ -24,6 +24,7 @@ from sr_aurum.data.external import sync_external
 from sr_aurum.data.funding import FUNDING_VENUE, interval_changes, select_perps, sync_funding_universe
 from sr_aurum.data.gaps import render_gap_report, summarize_gaps
 from sr_aurum.data.manifest import load_external, load_known_gaps, load_universe
+from sr_aurum.data.paxg import paxg_report
 from sr_aurum.data.schema import open_external_db, open_market_db
 from sr_aurum.data.timeframes import fmt_ms
 
@@ -156,6 +157,21 @@ def _cmd_external(args, parser, *, http: Fetcher, clock: Clock, out: TextIO) -> 
     return 1 if result.failures else 0
 
 
+def _cmd_paxg_report(args, parser, *, http: Fetcher, clock: Clock, out: TextIO) -> int:
+    # Solo lectura y sin red: las bases las llenan sync y external.
+    market = open_market_db(args.market_db, read_only=True)
+    try:
+        external = open_external_db(args.external_db, read_only=True)
+        try:
+            text = paxg_report(market, external, raw_dir=Path(args.raw))
+        finally:
+            external.close()
+    finally:
+        market.close()
+    _write_or_print(text, args.out, out)
+    return 0
+
+
 # ---------------------------------------------------------------------------
 # Parser
 # ---------------------------------------------------------------------------
@@ -191,6 +207,13 @@ def build_parser() -> argparse.ArgumentParser:
     e.add_argument("--db", default=DEFAULT_EXTERNAL_DB)
     e.add_argument("--raw", default=DEFAULT_EXTERNAL_RAW)
     e.set_defaults(handler=_cmd_external)
+
+    x = sub.add_parser("paxg-report", help="mediciones de PAXG (F1.11, F1.12), sin red")
+    x.add_argument("--market-db", default=DEFAULT_MARKET_DB)
+    x.add_argument("--external-db", default=DEFAULT_EXTERNAL_DB)
+    x.add_argument("--raw", default=DEFAULT_RAW, help="zips aggTrades de PAXGUSDT (layout de dump_path)")
+    x.add_argument("--out", default=None, help="escribir el informe en este archivo")
+    x.set_defaults(handler=_cmd_paxg_report)
     return p
 
 
