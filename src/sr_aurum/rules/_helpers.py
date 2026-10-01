@@ -42,6 +42,33 @@ def _apply_ewm(series: pd.Series, period: int, wilder: bool = False) -> pd.Serie
     return pd.Series(seeded, index=series.index, name=series.name).ewm(**kwargs, adjust=False).mean()
 
 
+def _apply_wilder_sum(series: pd.Series, period: int) -> pd.Series:
+    """
+    Suavizado de Wilder sembrado con una SUMA, como el DM y el TR de TA-Lib
+    (ADX, PLUS_DI, MINUS_DI).
+
+    TA-Lib acumula la suma `S` de los primeros `period - 1` valores validos y
+    recien en el siguiente aplica la recursion de Wilder en escala de suma,
+    `S_t = S_{t-1} - S_{t-1} / n + x_t`. Aca se devuelve `S_t / n`, la misma
+    serie en escala de promedio: desde ahi es `ewm(alpha=1/n, adjust=False)`,
+    y el cociente DM/TR (que es lo que usa el DI) no depende de la escala.
+
+    Distinto de `_apply_ewm(wilder=True)`, que siembra con la SMA de `period`
+    valores: la serie empieza en el mismo indice (`first + period - 1`) pero
+    con otro valor, y la diferencia decae como `(1 - 1/n)^k`. Los NaN
+    iniciales se saltean como en `_apply_ewm`. Causal.
+    """
+    values = series.to_numpy(dtype=float)
+    valid = np.flatnonzero(~np.isnan(values))
+    seeded = np.full(len(values), np.nan)
+    if valid.size >= period:
+        seed_at = valid[period - 1]
+        prior = values[valid[: period - 1]].sum() / period
+        seeded[seed_at] = prior + (values[seed_at] - prior) / period
+        seeded[seed_at + 1 :] = values[seed_at + 1 :]
+    return pd.Series(seeded, index=series.index, name=series.name).ewm(com=period - 1, adjust=False).mean()
+
+
 def _calculate_true_range(df: pd.DataFrame) -> pd.Series:
     """
     True Range: max(high-low, |high-close_prev|, |low-close_prev|).

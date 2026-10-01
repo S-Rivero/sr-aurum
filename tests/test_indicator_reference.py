@@ -55,18 +55,15 @@ MIN_COMPARED = 50
 # Roles con criterio propio (D1); el resto va por test_matches_external_reference.
 SPECIAL_ROLES = {("psar", "psar"), ("psar", "trend"), ("volume", "obv"), ("volume", "vwap")}
 
-# Paso 13. El empate exacto de DM no aparece en ninguno de los dos datasets: lo cubre un test dedicado alla.
-_SEED_ADX = "F1.10: siembra de Wilder por suma y TR de la primera vela (paso 13)"
 _DDOF = "F1.10: ddof de BB (TA-Lib usa desviacion poblacional, ddof=0; _calc_bb usa la muestral de pandas)"
 # TA-Lib acota el SAR del flip con los extremos de esa vela y la anterior; _calc_psar deja el ep.
 _PSAR_FLIP = "F1.10: SAR acotado en la vela del flip (paso 15)"
 
 # (kind, rol, dataset) -> razon. Todo lo que no esta aca tiene que coincidir.
 XFAIL: dict[tuple[str, str, str], str] = {}
-# ema, rsi, srsi, macd y atr salieron en el paso 12 (siembra SMA de _apply_ewm y TR sin la primera vela).
+# ema, rsi, srsi, macd y atr salieron en el paso 12 (siembra SMA de _apply_ewm y TR sin la primera vela);
+# adx en el paso 13 (siembra de Wilder por suma y empate de DM; empate: test_adx_dm_tie_cancels_both).
 for _ds in DATASETS:
-    for _rol in ("adx", "di_plus", "di_minus"):
-        XFAIL[("adx", _rol, _ds)] = _SEED_ADX
     for _rol in ("upper", "lower", "width", "pctb"):
         XFAIL[("bb", _rol, _ds)] = _DDOF
 XFAIL[("psar", "psar", "btcusdt_1h")] = _PSAR_FLIP
@@ -269,3 +266,87 @@ def test_xfail_table_names_real_cases():
     cases = {(k, r, ds) for k in META["kinds"] for r in _reference_roles(k) for ds in DATASETS}
     assert set(XFAIL) <= cases, sorted(set(XFAIL) - cases)
     assert all(reason.startswith("F1.10: ") for reason in XFAIL.values())
+
+
+# ---------------------------------------------------------------------------
+# ADX: empate exacto de DM (paso 13)
+# ---------------------------------------------------------------------------
+
+
+def _ints(text: str) -> list[int]:
+    return [int(x) for x in text.split()]
+
+
+# 40 velas con precios enteros (aritmetica exacta en float). Velas normales:
+# high = close + 2, low = close - 2. En las velas 8 y 20 la vela se abre 3 de
+# cada lado respecto de la anterior: up_move == down_move == 3 > 0, el empate
+# exacto que ninguno de los dos datasets de referencia tiene. La 8 cae en la
+# siembra del suavizado, la 20 despues del primer DI.
+_TIE_CLOSE = _ints(
+    "100 102 101 104 103 106 105 103 107 108 106 109 111 110 112 111 113 112 114 116"
+    " 115 117 116 118 117 119 121 120 122 121 123 125 124 126 125 127 126 128 130 129"
+)
+_TIE_HIGH = _ints(
+    "102 104 103 106 105 108 107 105 108 110 108 111 113 112 114 113 115 114 116 118"
+    " 121 119 118 120 119 121 123 122 124 123 125 127 126 128 127 129 128 130 132 131"
+)
+_TIE_LOW = _ints(
+    "98 100 99 102 101 104 103 101 98 106 104 107 109 108 110 109 111 110 112 114"
+    " 111 115 114 116 115 117 119 118 120 119 121 123 122 124 123 125 124 126 128 127"
+)
+_TIES = (8, 20)
+
+# Valores de TA-Lib 0.8.1 para estas velas, copiados a mano (este modulo no importa talib):
+#   H, L, C = (np.array(x, dtype=float) for x in (_TIE_HIGH, _TIE_LOW, _TIE_CLOSE))
+#   talib.PLUS_DI(H, L, C, 14)[i], talib.MINUS_DI(H, L, C, 14)[i], talib.ADX(H, L, C, 14)[i]
+# (indice -> (di_plus, di_minus, adx); adx es NaN antes de la vela 27).
+_TIE_TALIB = {
+    14: (26.266195524146053, 12.249705535924617, np.nan),
+    19: (27.79302135684607, 11.374178995789658, np.nan),
+    20: (23.51561254115077, 9.623667135879801, np.nan),
+    21: (22.05354295326899, 9.025321206398067, np.nan),
+    27: (23.0895793774687, 10.128653206797807, 37.94404841659587),
+    28: (24.855309222104257, 9.46406064973341, 38.437124871416174),
+    39: (26.09874274795643, 10.509661689261893, 41.48060556121071),
+}
+
+
+def _tie_adx() -> dict[str, np.ndarray]:
+    close, high, low = (np.array(x, dtype=float) for x in (_TIE_CLOSE, _TIE_HIGH, _TIE_LOW))
+    df = pd.DataFrame(
+        {"open": close, "high": high, "low": low, "close": close, "volume": 1.0},
+        index=pd.date_range("2024-01-01", periods=len(close), freq="h"),
+    )
+    result = INDICATOR_CALC_CATALOG["adx"](df, {"period": 14, "kind": "adx", "timeframe": "1h"})
+    return {rol: np.asarray(series, dtype=float) for rol, series in result.items()}
+
+
+def test_adx_dm_tie_cancels_both():
+    """
+    Empate exacto de DM (up_move == down_move > 0): Wilder y TA-Lib anulan los dos.
+
+    En la vela del empate ningun DM suma, asi que los dos DM suavizados decaen
+    por el mismo factor y DI+ y DI- caen en la misma proporcion. Si sobreviviera
+    uno (el codigo de Aurum dejaba dm_plus), ese DI caeria menos. Ademas, los
+    tres roles coinciden con TA-Lib en las velas de `_TIE_TALIB`.
+    """
+    high, low = np.array(_TIE_HIGH), np.array(_TIE_LOW)
+    for t in _TIES:
+        assert high[t] - high[t - 1] == low[t - 1] - low[t] > 0, f"vela {t}: no es un empate"
+
+    got = _tie_adx()
+    t = _TIES[1]
+    plus_ratio = got["di_plus"][t] / got["di_plus"][t - 1]
+    minus_ratio = got["di_minus"][t] / got["di_minus"][t - 1]
+    assert np.isclose(plus_ratio, minus_ratio, rtol=1e-12, atol=0), (
+        f"vela {t}: DI+ cae x{plus_ratio!r} y DI- x{minus_ratio!r}; con el empate anulado caen igual"
+    )
+
+    for i, expected in _TIE_TALIB.items():
+        for rol, exp in zip(("di_plus", "di_minus", "adx"), expected, strict=True):
+            if np.isnan(exp):
+                assert np.isnan(got[rol][i]), f"{rol}[{i}]: TA-Lib da NaN, sr-aurum {got[rol][i]!r}"
+            else:
+                assert np.isclose(got[rol][i], exp, rtol=RTOL, atol=ATOL), (
+                    f"{rol}[{i}]: sr-aurum={got[rol][i]!r}, TA-Lib={exp!r}"
+                )

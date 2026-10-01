@@ -8,31 +8,38 @@ from __future__ import annotations
 
 import pandas as pd
 
-from sr_aurum.rules._helpers import _apply_ewm, _calculate_true_range, is_above
+from sr_aurum.rules._helpers import _apply_ewm, _apply_wilder_sum, _calculate_true_range, is_above
 from sr_aurum.rules.rule_classes import INDICATOR_CALC_CATALOG, IndicatorRule, RuleCategory
 
 
 def _calc_adx(df: pd.DataFrame, spec: dict) -> dict[str, pd.Series]:
-    """ADX de Wilder con DI+ y DI-."""
+    """
+    ADX de Wilder con DI+ y DI-, con las convenciones de TA-Lib (ADX, PLUS_DI, MINUS_DI).
+
+    - DM: `up = high - high_prev`, `down = low_prev - low`. Cuenta solo el
+      movimiento dominante y positivo: DM+ = up si up > down y up > 0; DM- =
+      down si down > up y down > 0. En un empate exacto (up == down) los dos
+      son 0. Las dos mascaras se calculan sobre los movimientos crudos, asi
+      que no hay dependencia del orden.
+    - DM y TR se suavizan con Wilder sembrado por la SUMA de las primeras
+      `period - 1` velas (`_apply_wilder_sum`); DI = 100 * DM_s / TR_s,
+      primer valor en la vela `period`.
+    - ADX: Wilder sobre DX sembrado con la media de los primeros `period` DX
+      (`_apply_ewm`), primer valor en la vela `2 * period - 1`.
+    """
     period = int(spec["period"])
     high, low = df["high"], df["low"]
 
-    dm_plus = (high - high.shift(1)).clip(lower=0)
-    dm_minus = (low.shift(1) - low).clip(lower=0)
+    up = high - high.shift(1)
+    down = low.shift(1) - low
+    # NaN en la primera vela (sin vela previa), como el TR.
+    dm_plus = up.where((up > down) & (up > 0), 0.0).where(up.notna())
+    dm_minus = down.where((down > up) & (down > 0), 0.0).where(down.notna())
 
-    # Solo cuenta el movimiento direccional dominante de cada vela.
-    # OJO: el orden importa — la segunda linea lee el dm_plus ya modificado.
-    # En un empate exacto (dm_plus == dm_minus) Wilder anula los dos; aca
-    # sobrevive dm_plus. Se mantiene el comportamiento de Aurum a proposito
-    # (el fixture de paridad lo congela); revisar contra referencia externa
-    # en Fase 1 — ver CLAUDE.md.
-    dm_plus[dm_plus < dm_minus] = 0
-    dm_minus[dm_minus <= dm_plus] = 0
+    tr_s = _apply_wilder_sum(_calculate_true_range(df), period)
 
-    atr = _apply_ewm(_calculate_true_range(df), period, wilder=True)
-
-    di_plus = 100 * _apply_ewm(dm_plus, period, wilder=True) / atr
-    di_minus = 100 * _apply_ewm(dm_minus, period, wilder=True) / atr
+    di_plus = 100 * _apply_wilder_sum(dm_plus, period) / tr_s
+    di_minus = 100 * _apply_wilder_sum(dm_minus, period) / tr_s
 
     dx = 100 * (di_plus - di_minus).abs() / (di_plus + di_minus)
     adx = _apply_ewm(dx, period, wilder=True)
@@ -60,7 +67,9 @@ def _warmup_adx(cfg: dict) -> int:
     ADX — Wilder, 2 niveles encadenados (DI y luego ADX): period * 20.
 
     Fijado por tests/test_warmup_sufficiency.py (rtol=1e-4): el peor inicio
-    medido (BTCUSDT 1h real) pide ~16n; 20n deja margen. Era 14n (paso 11).
+    medido (BTCUSDT 1h real) pedia ~16n en el paso 11; con la siembra SMA
+    (paso 12) y la de Wilder por suma (paso 13) pide 198 velas (s=1555).
+    20n deja margen. Era 14n (paso 11).
     """
     return int(cfg["adx_period"]) * 20
 
