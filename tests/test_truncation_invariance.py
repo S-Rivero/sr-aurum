@@ -26,14 +26,20 @@ velas al futuro, y sobrevivio a un port entero sin que nadie la viera. Ese modo
 de falla no lanza una excepcion: produce un backtest que se ve bien y un live
 que no se le parece.
 
-hypothesis explora t; los datos son el OHLCV congelado. El rango de t arranca
-despues del warmup mas largo para que se comparen numeros reales y no NaN
-contra NaN.
+hypothesis explora t; los datos son el OHLCV congelado. El rango de t es
+TODA la serie, desde t = 0: el truncamiento corta el final, no el principio,
+asi que no necesita warmup. Un rango que arrancara despues del warmup mas
+largo dejaria el principio de la serie (la siembra de los EWM, en
+`first + period - 1`) estructuralmente fuera del guard: con t >= 306 la serie
+truncada contiene siempre las primeras 306 velas enteras, y un look-ahead que
+viva ahi no lo muestra ningun t (H1 del mutation testing v0.6). A nivel
+calculo, ademas del sorteo, hay un barrido exhaustivo y determinista de t.
 """
 
 from __future__ import annotations
 
 import numpy as np
+import pandas as pd
 import pytest
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
@@ -53,10 +59,9 @@ from .conftest import INDICATOR_SPECS, PARAM_POOL, params_for
 KINDS = sorted(INDICATOR_SPECS)
 INDICATOR_RULES = sorted(name for name, rule in RULES_SINGLETONS.items() if isinstance(rule, IndicatorRule))
 
-# Arranca despues del warmup mas largo del pool: el PSAR medido, 2 x 153 = 306
-# (paso 15; SRSI pide 14 * 20 + 20 = 300). Subio de 250 con los multiplicadores
-# del paso 11 y de 300 con el PSAR medido.
-_T_MIN = 306
+# Desde 0: truncar corta el final, no necesita warmup. Un _T_MIN en el warmup
+# mas largo (era 306) dejaba la siembra fuera del guard (H1, v0.6).
+_T_MIN = 0
 _T_MAX = 498  # len(ohlcv) - 2
 
 _SETTINGS = settings(
@@ -125,6 +130,35 @@ def test_rule_inventory_is_not_empty():
 def _calc_series(kind: str, df):
     spec = {**INDICATOR_SPECS[kind], "kind": kind, "timeframe": "1h"}
     return INDICATOR_CALC_CATALOG[kind](df.copy(), spec)
+
+
+def assert_calc_truncation_invariant_for_every_t(calc, df, what: str) -> None:
+    """
+    Barrido exhaustivo y determinista: el prefijo [0..t] no cambia para ningun
+    t en [0, n - 2].
+
+    Recorre t de menor a mayor, asi que el primer look-ahead que encuentra es el
+    del t mas chico: una siembra que lee una vela de mas cae en el indice de la
+    semilla, no al final de la serie.
+    """
+    full = calc(df)
+    for t in range(len(df) - 1):
+        truncated = calc(df.iloc[: t + 1])
+        assert sorted(full) == sorted(truncated), f"{what}: cambiaron los roles al truncar en t={t}"
+        for rol in full:
+            assert_prefix_invariant(full[rol], truncated[rol], t, f"{what}, rol {rol}")
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_calc_is_truncation_invariant_for_every_t(kind, ohlcv):
+    """
+    Todo t, no un sorteo. El sorteo de hypothesis ve un look-ahead localizado
+    (un solo t lo delata, como una siembra o un flip del PSAR) con
+    probabilidad ~40/499; el barrido, siempre.
+    """
+    assert_calc_truncation_invariant_for_every_t(
+        lambda df: _calc_series(kind, df), ohlcv, f"el calculo de {kind}"
+    )
 
 
 @pytest.mark.parametrize("kind", KINDS)
@@ -247,3 +281,39 @@ def test_the_guard_catches_a_centered_calc(ohlcv):
 
     with pytest.raises(AssertionError, match="LOOK-AHEAD"):
         assert_prefix_invariant(full, truncated, t, "un minimo local centrado")
+
+
+def _ema_seeded_one_candle_early(df, period: int = 14) -> dict:
+    """
+    Una EMA cuya siembra lee una vela futura: la SMA de los primeros `period`
+    valores queda en el indice `period - 2`, una vela antes del ultimo de ellos.
+
+    Es la mutacion EW1 del mutation testing v0.6 sobre `_apply_ewm`. Sobre la
+    serie larga el valor es casi el mismo que el correcto, y el look-ahead vive
+    solo en el principio: un guard con t >= warmup no lo ve nunca.
+    """
+    values = df["close"].to_numpy(dtype=float)
+    seeded = np.full(len(values), np.nan)
+    if len(values) >= period - 1:
+        seed_at = period - 2
+        seeded[seed_at] = values[:period].mean()
+        seeded[seed_at + 1 :] = values[seed_at + 1 :]
+    ema = pd.Series(seeded, index=df.index).ewm(span=period, adjust=False).mean()
+    return {"ema": ema}
+
+
+def test_the_guard_catches_a_seed_that_reads_the_future(ohlcv):
+    """
+    Meta-test del barrido: una siembra que lee una vela futura cae, y cae en el
+    t de la semilla (12 con period=14), no por casualidad del sorteo.
+
+    Sin `_T_MIN = 0` y el barrido exhaustivo, este look-ahead es invisible: el
+    guard anterior empezaba en t = 306 y la serie truncada contenia la siembra
+    entera.
+    """
+    with pytest.raises(
+        AssertionError, match=r"LOOK-AHEAD en una EMA sembrada temprano, rol ema: truncando en t=12,"
+    ):
+        assert_calc_truncation_invariant_for_every_t(
+            _ema_seeded_one_candle_early, ohlcv, "una EMA sembrada temprano"
+        )
