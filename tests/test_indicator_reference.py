@@ -432,3 +432,145 @@ def test_psar_flips_on_touch():
     start = len(high) - len(expected)
     np.testing.assert_array_equal(got["trend"][start:], np.sign(expected))
     np.testing.assert_allclose(got["psar"][start:], np.abs(expected), rtol=RTOL, atol=ATOL)
+
+
+def _psar_of(high_text: str, low_text: str) -> tuple[np.ndarray, np.ndarray, dict[str, np.ndarray]]:
+    """PSAR canonico de sr-aurum sobre velas enteras (open = high, close = low: el SAR no los usa)."""
+    high, low = np.array(_ints(high_text), dtype=float), np.array(_ints(low_text), dtype=float)
+    df = pd.DataFrame(
+        {"open": high, "high": high, "low": low, "close": low, "volume": 1.0},
+        index=pd.date_range("2024-01-01", periods=len(high), freq="h"),
+    )
+    spec = {**INDICATOR_SPECS["psar"], "kind": "psar", "timeframe": "1h"}
+    got = {rol: np.asarray(s, dtype=float) for rol, s in INDICATOR_CALC_CATALOG["psar"](df, spec).items()}
+    return high, low, got
+
+
+def _assert_psar_matches_talib(got: dict[str, np.ndarray], talib_signed: list[float]) -> None:
+    """Las ultimas velas coinciden con el SAREXT con signo de TA-Lib (negativo = bajista)."""
+    expected = np.array(talib_signed)
+    start = len(got["psar"]) - len(expected)
+    np.testing.assert_array_equal(got["trend"][start:], np.sign(expected))
+    np.testing.assert_allclose(got["psar"][start:], np.abs(expected), rtol=RTOL, atol=ATOL)
+
+
+# Espejo de _TOUCH_*: en la vela 11 el SAR alcista queda acotado al minimo de la
+# vela 10 (52); en la vela 12 el minimo vuelve a ser 52: toca el SAR sin cruzarlo.
+# Velas buscadas con un paseo aleatorio de enteros, en scratch, hasta que
+# `low <= sar` y `low < sar` dieran series distintas despues del primer flip comun.
+_TOUCH_BEAR_HIGH = "51 54 55 53 54 53 57 58 58 56 55 56 54 57 57 59"
+_TOUCH_BEAR_LOW = "51 53 52 52 51 53 54 57 54 54 52 53 52 53 56 58"
+_TOUCH_BEAR = 12
+
+# talib.SAREXT(H, L, 0, 0, 0.02, 0.02, 0.2, 0.02, 0.02, 0.2) de TA-Lib 0.8.1 para
+# estas velas, desde la vela 4 (primer flip comun), copiado a mano con repr.
+_TOUCH_BEAR_TALIB = [
+    -55.0,
+    -54.92,
+    51.0,
+    51.12,
+    51.395199999999996,
+    51.659392,
+    51.91301632,
+    52.0,
+    -58.0,
+    -57.88,
+    -57.7624,
+    52.0,
+]
+
+
+def test_psar_flips_bearish_on_touch():
+    """
+    Espejo de test_psar_flips_on_touch: el flip BAJISTA se dispara cuando el
+    minimo TOCA el SAR (`low <= sar`), no solo cuando lo cruza.
+
+    Con `low < sar` (PS1 del mutation testing v0.6) la vela 12 seguiria
+    alcista y el flip llegaria tarde, con otro SAR. Desde el primer flip
+    comun, psar y trend coinciden con TA-Lib en todas las velas.
+    """
+    _, low, got = _psar_of(_TOUCH_BEAR_HIGH, _TOUCH_BEAR_LOW)
+
+    assert got["psar"][_TOUCH_BEAR - 1] == low[_TOUCH_BEAR] == 52.0, "el caso ya no es un toque exacto"
+    assert got["trend"][_TOUCH_BEAR - 1] == 1 and got["trend"][_TOUCH_BEAR] == -1, (
+        "no da vuelta al tocar el SAR"
+    )
+    _assert_psar_matches_talib(got, _TOUCH_BEAR_TALIB)
+
+
+# Flips sobre una vela envolvente: la vela que da vuelta el SAR tambien marca
+# un extremo nuevo, mas alla del `ep` de la racha que termina. El SAR nuevo es
+# ese extremo de la propia vela (la cota con `high[i]` / `low[i]`), no el `ep`.
+# Velas buscadas en scratch como _TOUCH_BEAR_*, hasta que sacar `high[i]` (o
+# `low[i]`) de la cota diera otra serie. Valores de TA-Lib: la misma llamada
+# SAREXT de 0.8.1, desde el primer flip comun, copiados con repr.
+_ENGULF_CASES = {
+    # Racha alcista desde la vela 8 con ep = 49; la vela 9 toca el SAR y hace maximo 50.
+    "bearish": (
+        "50 50 49 48 47 48 49 49 49 50 51 52 50 52 49 50",
+        "48 48 47 46 46 47 49 47 46 46 49 48 49 49 48 48",
+        9,
+        [
+            -50.0,
+            -50.0,
+            -50.0,
+            -49.76,
+            -49.5344,
+            -49.322336,
+            -49.12299584,
+            46.0,
+            -50.0,
+            46.0,
+            46.0,
+            46.24,
+            46.470400000000005,
+            46.691584000000006,
+            46.90392064,
+        ],
+    ),
+    # Racha bajista desde la vela 6 con ep = 45; la vela 8 toca el SAR y hace minimo 44.
+    "bullish": (
+        "48 47 46 46 48 48 45 47 48 44 44 44 43 40 40 39",
+        "48 46 45 45 46 46 45 45 44 44 41 42 39 38 38 39",
+        8,
+        [
+            45.0,
+            45.0,
+            -48.0,
+            -48.0,
+            44.0,
+            -48.0,
+            -48.0,
+            -47.72,
+            -47.4512,
+            -46.944128,
+            -46.22859776,
+            -45.5703099392,
+        ],
+    ),
+}
+
+
+@pytest.mark.parametrize("side", sorted(_ENGULF_CASES))
+def test_psar_flip_on_engulfing_candle_is_bounded_by_it(side):
+    """
+    En el flip sobre una vela envolvente, el SAR nuevo es el extremo de esa vela:
+    `psar[i] == high[i]` al pasar a bajista, `psar[i] == low[i]` al pasar a alcista.
+
+    Sin `high[i]` en la cota (PS4) o sin cota (PS5), el flip bajista toma el
+    `ep` de la racha; sin `low[i]` (PS8) o sin cota (PS9), el alcista. Ninguno
+    de los dos datasets de referencia tiene el flip alcista envolvente, y el
+    bajista aparece una sola vez en BTCUSDT 1h.
+    """
+    high_text, low_text, i, talib_signed = _ENGULF_CASES[side]
+    high, low, got = _psar_of(high_text, low_text)
+
+    if side == "bearish":
+        assert got["trend"][i - 1] == 1 and got["trend"][i] == -1, f"la vela {i} no es un flip bajista"
+        assert high[i] > high[i - 1], f"la vela {i} no es envolvente"
+        assert got["psar"][i] == high[i] == 50.0, "el SAR del flip no es el maximo de la vela"
+    else:
+        assert got["trend"][i - 1] == -1 and got["trend"][i] == 1, f"la vela {i} no es un flip alcista"
+        assert low[i] < low[i - 1], f"la vela {i} no es envolvente"
+        assert got["psar"][i] == low[i] == 44.0, "el SAR del flip no es el minimo de la vela"
+    _assert_psar_matches_talib(got, talib_signed)
