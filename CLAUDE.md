@@ -283,12 +283,17 @@ ledger este bien; una invariante asertada y un property test si.
 
 Del brief, sin resolver. **No resolverlas por cuenta propia.**
 
-Ya cerradas, no volver a preguntarlas: drawdown maximo **70%** de la cuenta,
-mark-to-market (objetivo de diseño en backtest 47%; era 25%/17% hasta el
-2026-10-01), universo y profundidad de historia, y hosting en VPS
+Ya cerradas, no volver a preguntarlas: drawdown maximo **por sleeve**,
+mark-to-market: **30%** el conservador y **50%** el agresivo (objetivo de diseño
+en backtest 20% y 33%; era 25%/17% de la cuenta hasta el 2026-10-01). Los
+sleeves se definen por perfil, no por activo: conservador prioriza acierto,
+agresivo prioriza profit. Universo y profundidad de historia, y hosting en VPS
 pago con IPv4 estatica. Ver `docs/ROADMAP.md`.
 
 - Estrategia concreta del sleeve agresivo (sale del research).
+- Como se formaliza el objetivo de cada sleeve: que significa "priorizar
+  acierto" sin mirar la tasa de acierto sola (ROADMAP seccion 3), y si el
+  reparto 75/25 se mantiene con la nueva definicion de sleeve.
 - Tabla de fees vigente y escenario sin la promo de 0% maker.
 - Tolerancia numerica de reconciliacion, por activo.
 - Politica de cuantizacion del ledger: `Decimal` con `quantize` a la precision
