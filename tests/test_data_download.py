@@ -9,6 +9,7 @@ import hashlib
 import io
 import urllib.error
 import zipfile
+import zlib
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
@@ -386,6 +387,70 @@ def test_parse_rejects_a_csv_over_the_uncompressed_cap(tmp_path, monkeypatch):
         parse_klines(p)
     monkeypatch.setattr(dl, "MAX_CSV_BYTES", {"klines": size, "aggTrades": 2 << 30})
     assert len(parse_klines(p)) == 3  # justo en el tope, pasa
+
+
+def _lie_about_file_size(data: bytes, file_size: int) -> bytes:
+    """Reescribe el tamaño descomprimido en el header local y en el central directory."""
+    out = bytearray(data)
+    local, central = out.find(b"PK\x03\x04"), out.find(b"PK\x01\x02")
+    assert local >= 0 and central > local
+    out[local + 22 : local + 26] = file_size.to_bytes(4, "little")
+    out[central + 24 : central + 28] = file_size.to_bytes(4, "little")
+    return bytes(out)
+
+
+def test_a_lying_file_size_does_not_decompress_past_the_cap(tmp_path, monkeypatch):
+    """
+    B2: un zip (verificado contra su .CHECKSUM, que viene del mismo host) que
+    declara un file_size chico pasa el rechazo temprano. La lectura tiene que
+    quedar acotada igual: `ZipFile.read` descomprimia TODO antes de recortar.
+    """
+    cap = 64 << 10
+    monkeypatch.setattr(dl, "MAX_CSV_BYTES", {"klines": cap, "aggTrades": 2 << 30})
+    csv_text = "\n".join(_kline_row(i) for i in range(45_000)) + "\n"  # ~6,8 MB, mas de 100 veces el tope
+    assert len(csv_text) > 100 * cap
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("BTCUSDT-1m-2024-03-14.csv", csv_text)
+    p = tmp_path / "BTCUSDT-1m-2024-03-14.zip"
+    p.write_bytes(_lie_about_file_size(buf.getvalue(), 100))
+    assert zipfile.ZipFile(p).infolist()[0].file_size == 100
+
+    produced: list[int] = []
+    real_decompressobj = zlib.decompressobj
+
+    class _Spy:
+        def __init__(self, inner):
+            self._inner = inner
+
+        def decompress(self, data, max_length=0):
+            out = self._inner.decompress(data, max_length)
+            produced.append(len(out))
+            return out
+
+        def flush(self, *args):
+            out = self._inner.flush(*args)
+            produced.append(len(out))
+            return out
+
+        def __getattr__(self, name):
+            return getattr(self._inner, name)
+
+    monkeypatch.setattr(zlib, "decompressobj", lambda *a, **k: _Spy(real_decompressobj(*a, **k)))
+    with pytest.raises(DumpFormatError):
+        parse_klines(p)
+    assert produced, "el espia no vio la descompresion"
+    assert sum(produced) <= cap + 1
+
+
+def test_the_bounded_read_rejects_a_csv_over_the_cap_whatever_file_size_says(tmp_path, monkeypatch):
+    """B2: la lectura acotada rechaza por si sola, sin depender del rechazo temprano."""
+    p = _write_zip(tmp_path, [_kline_row(i) for i in range(3)])
+    size = zipfile.ZipFile(p).infolist()[0].file_size
+    monkeypatch.setattr(dl, "MAX_CSV_BYTES", {"klines": size - 1, "aggTrades": 2 << 30})
+    monkeypatch.setattr(dl, "_csv_member", lambda zf, name, dataset: zf.infolist()[0].filename)
+    with pytest.raises(DumpFormatError, match="tope"):
+        parse_klines(p)
 
 
 @pytest.mark.parametrize("body", [b"<html>502 Bad Gateway</html>", None], ids=["html", "truncado"])

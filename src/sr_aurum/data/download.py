@@ -417,7 +417,10 @@ def _csv_member(zf: zipfile.ZipFile, name: str, dataset: str) -> str:
     members = [i for i in zf.infolist() if not i.filename.endswith("/")]
     if len(members) != 1 or not members[0].filename.endswith(".csv"):
         raise DumpFormatError(f"{name}: se espera un solo CSV adentro, hay {[i.filename for i in members]}")
-    # file_size es un tope duro: zipfile no entrega mas bytes que los declarados.
+    # Rechazo temprano, NO el tope: file_size lo declara el zip y puede mentir.
+    # zipfile no entrega mas bytes que los declarados, pero `ZipFile.read`
+    # descomprime todo antes de recortar (B2 del security-reviewer v0.2). Lo que
+    # acota la memoria es la lectura acotada de `_read_rows`.
     if members[0].file_size > MAX_CSV_BYTES[dataset]:
         raise DumpFormatError(
             f"{name}: el CSV descomprimido mide {members[0].file_size} bytes, "
@@ -439,11 +442,18 @@ def _check_zip_integrity(data: bytes, ref: DumpRef) -> None:
 
 
 def _read_rows(zip_path: Path, dataset: str) -> list[list[str]]:
+    # Lectura acotada (B2): `ZipExtFile.read(n)` pasa `n` como `max_length` a zlib,
+    # asi que se descomprimen a lo sumo ~cap + 1 bytes aunque `file_size` mienta.
+    # Si miente hacia abajo, zipfile corta en el largo declarado y el CRC falla.
+    cap = MAX_CSV_BYTES[dataset]
     try:
-        with zipfile.ZipFile(zip_path) as zf:
-            text = zf.read(_csv_member(zf, zip_path.name, dataset)).decode("utf-8")
+        with zipfile.ZipFile(zip_path) as zf, zf.open(_csv_member(zf, zip_path.name, dataset)) as f:
+            raw = f.read(cap + 1)
     except _ZIP_ERRORS as e:
         raise DumpFormatError(f"{zip_path.name}: zip ilegible: {e}") from e
+    if len(raw) > cap:
+        raise DumpFormatError(f"{zip_path.name}: el CSV descomprimido pasa el tope de {cap} bytes, {dataset}")
+    text = raw.decode("utf-8")
     rows = [r for r in csv.reader(io.StringIO(text)) if r]
     if rows and not rows[0][0].strip().lstrip("-").isdigit():
         rows = rows[1:]  # cabecera: el primer campo no es numerico

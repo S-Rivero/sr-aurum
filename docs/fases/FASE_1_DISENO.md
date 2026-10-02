@@ -589,8 +589,14 @@ def sync_universe(conn, universe: list[UniverseEntry], *, raw_dir: Path,
     zip ilegible es `DumpFormatError` (error de serie), no `BadZipFile`.
   - **Topes de tamaño (A5).** `MAX_RESPONSE_BYTES` (1 GiB) sobre
     `Content-Length` y sobre lo leido; `MAX_CSV_BYTES` por dataset (klines
-    64 MiB, aggTrades 2 GiB) sobre `ZipInfo.file_size`. El porque de cada
+    64 MiB, aggTrades 2 GiB) sobre lo descomprimido. El porque de cada
     numero esta junto a la constante en `download.py`.
+    `ZipInfo.file_size` es solo un rechazo temprano: lo declara el zip y
+    puede mentir, y `ZipFile.read` descomprime todo antes de recortar al
+    largo declarado (B2 del security-reviewer v0.2). El tope que acota la
+    memoria es la lectura: `zf.open(...).read(cap + 1)`, que pasa el largo
+    como `max_length` a zlib, y `DumpFormatError` si se leyo mas que `cap`.
+    Un `file_size` que miente hacia abajo corta la lectura y falla el CRC.
 - `parse_klines`: detecta cabecera (primer campo no numerico), detecta unidad
   de timestamp por magnitud (`> 10**14` es microsegundos; spot desde
   2025-01-01, confirmado en la documentacion de Binance) y convierte a ms
@@ -989,6 +995,15 @@ tienen nombre de dump de aggTrades de PAXGUSDT
 (`PAXGUSDT-aggTrades-AAAA-MM[-DD].zip`); el resto se lista como ignorado. El
 informe dice cuantos tienen al lado un `.CHECKSUM` que coincide y nombra los
 que no (sin `.CHECKSUM` o que no coincide), sin dejarlos afuera.
+
+**Memoria (A15 del security-reviewer v0.2).** `paxg-aggtrades` y
+`paxg-report` pueden ocupar **varios GB de memoria** con un mes pico de
+aggTrades: el tope de 2 GiB de CSV no es el pico, porque se suman los bytes,
+el texto decodificado y la lista de filas de `csv.reader` antes del
+DataFrame. Por eso **se corren en la maquina de Santi, no en el VPS del bot**
+(que en la Fase 5 comparte maquina con el bot, y un OOM kill no elige
+proceso). Si alguna vez hiciera falta correrlos en el VPS, primero se parsea
+en streaming.
 
 ### `data/cli.py` y `data/__main__.py`
 
