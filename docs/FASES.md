@@ -194,11 +194,17 @@ publicos. Detalle en `docs/reportes_agentes/security-reviewer/`.
   trailers. Todo proceso que corra desatendido nace con tope externo
   (`timeout` en el cron o `RuntimeMaxSec=` en systemd). Hasta entonces, las
   corridas manuales se cortan con Ctrl-C.
-- **A23 (v0.4).** `testzip` abre todas las entradas del zip, y una entrada de
-  directorio con bzip2/lzma descomprime sin tope (solo camino sin `.CHECKSUM`).
-  Exigir una sola entrada en el zip.
-- **A24 (v0.4).** Un miembro cifrado sale como `RuntimeError` y corta todo el
-  `sync`: convertirlo en `DumpFormatError`.
+- **A23 (v0.4), cerrado con otra regla.** `testzip` abre todas las entradas
+  del zip, y una entrada de directorio con bzip2/lzma descomprimia sin tope
+  (solo camino sin `.CHECKSUM`). Proponia exigir una sola entrada, pero un zip
+  real verificado (`PAXGUSDT-aggTrades-2021-12.zip`) trae el mismo CSV dos
+  veces. Regla: `_csv_member` mira metodo (solo deflate o stored), cifrado y
+  tope de tamaño en TODAS las entradas antes de abrir ninguna, y las
+  entradas de directorio ya no se ignoran. Se acepta un solo CSV o varias
+  copias identicas del CSV esperado (mismo nombre base, `file_size` y CRC);
+  se lee la primera. Eso cierra el riesgo de entradas extra no deflate/stored.
+- **A24 (v0.4), cerrado.** Una entrada cifrada salia como `RuntimeError` y
+  cortaba todo el `sync`: `_csv_member` la rechaza con `DumpFormatError`.
 - **A25 (v0.4).** El mensaje de rechazo de URL puede dejar ver parte de un
   password con `/`, `?` o `#`: mostrar solo el host.
 - **Cuarentena A4.** El motivo de cuarentena se arma con texto crudo de la

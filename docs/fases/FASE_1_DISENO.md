@@ -664,7 +664,8 @@ def sync_universe(conn, universe: list[UniverseEntry], *, raw_dir: Path,
     Zip en disco que no coincide con su `.CHECKSUM`: se borra y se baja de
     nuevo.
   - **Zip sin verificar integro (A6 del security-reviewer v0.1).** Sin
-    `.CHECKSUM`, el zip tiene que abrir, tener un solo CSV y pasar el CRC
+    `.CHECKSUM`, el zip tiene que abrir, tener un solo CSV (o copias
+    identicas, ver B3) y pasar el CRC
     (`testzip`) antes de escribirse; uno roto en disco se borra y se baja de
     nuevo. Si un zip sin verificar no parsea en `sync_symbol`, se borra. Un
     zip ilegible es `DumpFormatError` (error de serie), no `BadZipFile`.
@@ -686,6 +687,11 @@ def sync_universe(conn, universe: list[UniverseEntry], *, raw_dir: Path,
     cualquier otro `compress_type` con `DumpFormatError` antes de abrir el
     miembro, asi que cubre `_read_rows` y `testzip`. Los dumps reales de
     `data/raw/` son todos deflate.
+    **Copias identicas (A23, paso 17).** Metodo, cifrado (A24) y tope se miran
+    en todas las entradas; se acepta un solo CSV o varias copias del CSV
+    esperado con el mismo nombre base, `file_size` y CRC (caso real:
+    `PAXGUSDT-aggTrades-2021-12.zip`, verificado, con una copia bajo
+    `fsx-data/...`), y se lee la primera; directorios y archivos ajenos fallan.
 - `parse_klines`: detecta cabecera (primer campo no numerico), detecta unidad
   de timestamp por magnitud (`> 10**14` es microsegundos; spot desde
   2025-01-01, confirmado en la documentacion de Binance) y convierte a ms

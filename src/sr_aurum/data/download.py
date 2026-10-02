@@ -505,32 +505,63 @@ _ZIP_ERRORS: Final = (zipfile.BadZipFile, zlib.error, EOFError)
 
 
 def _csv_member(zf: zipfile.ZipFile, name: str, dataset: str) -> str:
-    """El unico miembro `.csv`, si su tamaño declarado no pasa `MAX_CSV_BYTES[dataset]`."""
-    members = [i for i in zf.infolist() if not i.filename.endswith("/")]
-    if len(members) != 1 or not members[0].filename.endswith(".csv"):
-        raise DumpFormatError(f"{name}: se espera un solo CSV adentro, hay {[i.filename for i in members]}")
-    # Solo deflate o stored (B3 del security-reviewer v0.3): en zipfile solo la
-    # rama deflate respeta el `n` de `read(n)` como `max_length`; bzip2 y lzma
-    # descomprimen todo el bloque y recien despues recortan. Se rechaza antes de
-    # abrir el miembro, asi que vale para `_read_rows` y para `testzip`.
-    if members[0].compress_type not in (zipfile.ZIP_DEFLATED, zipfile.ZIP_STORED):
-        raise DumpFormatError(
-            f"{name}: metodo de compresion {members[0].compress_type} no soportado (solo deflate o stored)"
-        )
-    # Rechazo temprano, NO el tope: file_size lo declara el zip y puede mentir.
-    # zipfile no entrega mas bytes que los declarados, pero `ZipFile.read`
-    # descomprime todo antes de recortar (B2 del security-reviewer v0.2). Lo que
-    # acota la memoria es la lectura acotada de `_read_rows`.
-    if members[0].file_size > MAX_CSV_BYTES[dataset]:
-        raise DumpFormatError(
-            f"{name}: el CSV descomprimido mide {members[0].file_size} bytes, "
-            f"tope {MAX_CSV_BYTES[dataset]} para {dataset}"
-        )
-    return members[0].filename
+    """
+    El miembro `.csv` a leer, si su tamaño declarado no pasa `MAX_CSV_BYTES[dataset]`.
+
+    Un solo miembro `.csv`, o varias copias identicas del CSV esperado
+    (`<name sin .zip>.csv`, con o sin carpeta delante): mismo `file_size` y
+    mismo CRC. Es el caso real de `PAXGUSDT-aggTrades-2021-12.zip`, que paso su
+    `.CHECKSUM` publicado con el mismo CSV dos veces, uno bajo
+    `fsx-data/collector_data/...`: un error de empaquetado de Binance. Se lee la
+    primera. Cualquier otra combinacion (nombres distintos, tamaño o CRC
+    distinto, un CSV mas un archivo ajeno, una entrada de directorio) falla.
+
+    Las entradas de directorio ya no se ignoran: ningun zip real las trae (922
+    revisados) y `testzip` las abre igual (A23 del security-reviewer v0.4).
+    """
+    entries = zf.infolist()
+    # Metodo, cifrado y tamaño se miran en TODAS las entradas, antes de abrir
+    # ninguna: `testzip` las abre todas, no solo la que se lee.
+    for info in entries:
+        # Solo deflate o stored (B3 del security-reviewer v0.3): en zipfile solo
+        # la rama deflate respeta el `n` de `read(n)` como `max_length`; bzip2 y
+        # lzma descomprimen todo el bloque y recien despues recortan.
+        if info.compress_type not in (zipfile.ZIP_DEFLATED, zipfile.ZIP_STORED):
+            raise DumpFormatError(
+                f"{name}: metodo de compresion {info.compress_type} no soportado (solo deflate o stored)"
+            )
+        # Cifrado: zipfile lo rechaza al abrir con RuntimeError, que no es
+        # error de serie y cortaria el sync entero (A24 del security-reviewer v0.4).
+        if info.flag_bits & 0x1:
+            raise DumpFormatError(f"{name}: entrada cifrada {info.filename!r}")
+        # Rechazo temprano, NO el tope: file_size lo declara el zip y puede
+        # mentir. zipfile no entrega mas bytes que los declarados, pero
+        # `ZipFile.read` descomprime todo antes de recortar (B2 del
+        # security-reviewer v0.2). Lo que acota la memoria es la lectura acotada
+        # de `_read_rows`, y en `testzip` la lectura por bloques con deflate.
+        if info.file_size > MAX_CSV_BYTES[dataset]:
+            raise DumpFormatError(
+                f"{name}: el CSV descomprimido mide {info.file_size} bytes, "
+                f"tope {MAX_CSV_BYTES[dataset]} para {dataset}"
+            )
+    first = entries[0] if entries else None
+    if len(entries) == 1 and first is not None and first.filename.endswith(".csv"):
+        return first.filename
+    expected = name.removesuffix(".zip") + ".csv"
+    if (
+        first is not None
+        and all(i.filename.rsplit("/", 1)[-1] == expected for i in entries)
+        and all((i.file_size, i.CRC) == (first.file_size, first.CRC) for i in entries)
+    ):
+        return first.filename
+    raise DumpFormatError(
+        f"{name}: se espera un solo CSV adentro (o copias identicas de {expected}), "
+        f"hay {[i.filename for i in entries]}"
+    )
 
 
 def _check_zip_integrity(data: bytes, ref: DumpRef) -> None:
-    """Zip legible, un solo CSV bajo el tope, CRC correcto. Para zips sin `.CHECKSUM`."""
+    """Zip legible, el CSV de `_csv_member` bajo el tope, CRC correcto. Para zips sin `.CHECKSUM`."""
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as zf:
             _csv_member(zf, ref.filename, ref.dataset)

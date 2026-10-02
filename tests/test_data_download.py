@@ -420,6 +420,142 @@ def test_parse_rejects_zip_with_several_files(tmp_path):
         parse_klines(p)
 
 
+_FSX = "fsx-data/collector_data/data/spot/monthly/aggTrades/PAXGUSDT/"
+
+
+def _multi_zip(entries: list[tuple[str, str, int]]) -> bytes:
+    """Zip con varias entradas (nombre, contenido, metodo), en ese orden."""
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        for arcname, text, method in entries:
+            zf.writestr(arcname, text, compress_type=method)
+    return buf.getvalue()
+
+
+_DEFL, _STOR = zipfile.ZIP_DEFLATED, zipfile.ZIP_STORED
+
+
+@pytest.mark.parametrize("second", [_DEFL, _STOR], ids=["deflate", "stored"])
+def test_identical_duplicate_entries_are_read_once(tmp_path, second):
+    """
+    Caso real: PAXGUSDT-aggTrades-2021-12.zip trae el mismo CSV dos veces, el
+    segundo bajo una carpeta `fsx-data/...` (empaquetado de Binance; el zip
+    pasa su .CHECKSUM). Mismo nombre base, tamaño y CRC: se lee una sola copia.
+    """
+    agg_name = "PAXGUSDT-aggTrades-2021-12.zip"
+    agg_csv = "\n".join(f"{i},1800.5,2,{i},{i},{_T0 + i},true" for i in range(1, 4)) + "\n"
+    agg = _multi_zip(
+        [
+            ("PAXGUSDT-aggTrades-2021-12.csv", agg_csv, _DEFL),
+            (_FSX + "PAXGUSDT-aggTrades-2021-12.csv", agg_csv, second),
+        ]
+    )
+    p = tmp_path / agg_name
+    p.write_bytes(agg)
+    assert parse_agg_trades(p)["agg_trade_id"].tolist() == [1, 2, 3]
+    agg_ref = DumpRef("spot", "PAXGUSDT", "aggTrades", None, "2021-12", "monthly")
+    assert agg_ref.filename == agg_name
+    dl._check_zip_integrity(agg, agg_ref)  # testzip sobre las dos entradas
+
+    kl_csv = "\n".join(_kline_row(i) for i in range(3)) + "\n"
+    kl = _multi_zip(
+        [(_FSX + "BTCUSDT-1m-2024-03-14.csv", kl_csv, second), ("BTCUSDT-1m-2024-03-14.csv", kl_csv, _DEFL)]
+    )
+    p = tmp_path / _REF.filename
+    p.write_bytes(kl)
+    assert len(parse_klines(p).candles) == 3
+    dl._check_zip_integrity(kl, _REF)
+
+
+_ROW0, _ROW1 = _kline_row(0) + "\n", _kline_row(1) + "\n"
+
+
+@pytest.mark.parametrize(
+    ("entries", "match"),
+    [
+        # nombre base distinto del CSV esperado, aunque el contenido sea igual
+        ([("BTCUSDT-1m-2024-03-14.csv", _ROW0, _DEFL), (_FSX + "OTRO.csv", _ROW0, _DEFL)], "un solo CSV"),
+        ([("x.csv", _ROW0, _DEFL), (_FSX + "x.csv", _ROW0, _DEFL)], "un solo CSV"),
+        # mismo nombre, contenido distinto: tamaño igual y CRC distinto
+        (
+            [("BTCUSDT-1m-2024-03-14.csv", _ROW0, _DEFL), (_FSX + "BTCUSDT-1m-2024-03-14.csv", _ROW1, _DEFL)],
+            "un solo CSV",
+        ),
+        # mismo nombre, tamaño distinto
+        (
+            [
+                ("BTCUSDT-1m-2024-03-14.csv", _ROW0, _DEFL),
+                (_FSX + "BTCUSDT-1m-2024-03-14.csv", _ROW0 + _ROW1, _DEFL),
+            ],
+            "un solo CSV",
+        ),
+        # el CSV mas un archivo ajeno
+        ([("BTCUSDT-1m-2024-03-14.csv", _ROW0, _DEFL), ("LEEME.txt", "hola", _DEFL)], "un solo CSV"),
+        # una entrada de directorio ya no se ignora
+        ([("fsx-data/", "", _STOR), ("BTCUSDT-1m-2024-03-14.csv", _ROW0, _DEFL)], "un solo CSV"),
+        # copia identica, pero con bzip2: el metodo se mira en TODAS las entradas
+        (
+            [
+                ("BTCUSDT-1m-2024-03-14.csv", _ROW0, _DEFL),
+                (_FSX + "BTCUSDT-1m-2024-03-14.csv", _ROW0, zipfile.ZIP_BZIP2),
+            ],
+            "deflate o stored",
+        ),
+        # entrada de directorio con lzma (A23)
+        (
+            [("fsx-data/", "", zipfile.ZIP_LZMA), ("BTCUSDT-1m-2024-03-14.csv", _ROW0, _DEFL)],
+            "deflate o stored",
+        ),
+    ],
+    ids=[
+        "otro-nombre",
+        "no-es-el-esperado",
+        "otro-crc",
+        "otro-tamano",
+        "archivo-ajeno",
+        "directorio",
+        "bzip2",
+        "dir-lzma",
+    ],
+)
+def test_entries_that_are_not_identical_copies_are_rejected(tmp_path, entries, match):
+    data = _multi_zip(entries)
+    p = tmp_path / _REF.filename
+    p.write_bytes(data)
+    with pytest.raises(DumpFormatError, match=match):
+        parse_klines(p)
+    with pytest.raises(DumpFormatError, match=match):
+        dl._check_zip_integrity(data, _REF)
+
+
+def _set_encrypted_flag(data: bytes, index: int) -> bytes:
+    """Prende el bit de cifrado de la entrada `index` en el central directory."""
+    out = bytearray(data)
+    pos = -1
+    for _ in range(index + 1):
+        pos = out.find(b"PK\x01\x02", pos + 1)
+    assert pos >= 0
+    out[pos + 8] |= 0x1
+    return bytes(out)
+
+
+@pytest.mark.parametrize("index", [0, 1], ids=["la-que-se-lee", "la-copia"])
+def test_an_encrypted_entry_is_a_dump_format_error(tmp_path, index):
+    """A24: zipfile rechaza una entrada cifrada con RuntimeError, que no es error de serie."""
+    data = _set_encrypted_flag(
+        _multi_zip(
+            [("BTCUSDT-1m-2024-03-14.csv", _ROW0, _DEFL), (_FSX + "BTCUSDT-1m-2024-03-14.csv", _ROW0, _DEFL)]
+        ),
+        index,
+    )
+    p = tmp_path / _REF.filename
+    p.write_bytes(data)
+    with pytest.raises(DumpFormatError, match="cifrada"):
+        parse_klines(p)
+    with pytest.raises(DumpFormatError, match="cifrada"):
+        dl._check_zip_integrity(data, _REF)
+
+
 def test_parse_rejects_a_csv_over_the_uncompressed_cap(tmp_path, monkeypatch):
     """A5: el tope se mira en ZipInfo.file_size, antes de descomprimir."""
     p = _write_zip(tmp_path, [_kline_row(i) for i in range(3)])
