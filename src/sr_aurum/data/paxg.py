@@ -33,6 +33,7 @@ enteros y se dividen una sola vez.
 
 from __future__ import annotations
 
+import re
 import sqlite3
 from pathlib import Path
 from typing import Final
@@ -41,7 +42,7 @@ import numpy as np
 import pandas as pd
 
 from sr_aurum.data.candles import SCALE, read_candles, series_bounds
-from sr_aurum.data.download import DumpRef, dump_path, parse_agg_trades
+from sr_aurum.data.download import DumpRef, dump_path, local_checksum_state, parse_agg_trades
 from sr_aurum.data.external import read_daily
 from sr_aurum.data.resample import resample
 from sr_aurum.data.timeframes import BASE_STEP_MS, DAY_MS, fmt_ms
@@ -429,6 +430,13 @@ class AggTradesOverlap(ValueError):
     """
 
 
+# Nombre de un dump de aggTrades de PAXGUSDT (`DumpRef.filename`, mensual o
+# diario). Un zip con otro nombre (una copia a mano, el "(1)" del navegador) no
+# entra al informe: se lista como ignorado (A8 del security-reviewer v0.1).
+_AGG_NAME_RE: Final = re.compile(rf"{PAXG_USDT}-aggTrades-\d{{4}}-\d{{2}}(?:-\d{{2}})?\.zip")
+_AGG_NAME_PATTERN: Final = f"{PAXG_USDT}-aggTrades-AAAA-MM[-DD].zip"
+
+
 def _agg_trades_dir(raw_dir: Path) -> Path:
     # El layout es el de dump_path (D10); se deriva de ahi para no duplicarlo.
     ref = DumpRef(VENUE, PAXG_USDT, "aggTrades", None, "2020-01", "monthly")
@@ -468,7 +476,9 @@ def _hourly_spread_by_file(zips: list[Path]) -> list[pd.DataFrame]:
 
 def _spread_section(raw_dir: Path) -> list[str]:
     folder = _agg_trades_dir(raw_dir)
-    zips = sorted(folder.glob("*.zip")) if folder.is_dir() else []
+    found = sorted(folder.glob("*.zip")) if folder.is_dir() else []
+    zips = [z for z in found if _AGG_NAME_RE.fullmatch(z.name)]
+    ignored = [z.name for z in found if not _AGG_NAME_RE.fullmatch(z.name)]
     lines = ["## Spread de PAXGUSDT", "", f"Metodo: {SPREAD_METHOD}.", ""]
     lines.append(
         "No es el spread cotizado: los klines no lo traen y Data Vision no publica `bookTicker` "
@@ -476,6 +486,9 @@ def _spread_section(raw_dir: Path) -> list[str]:
         "se reporta aparte declarando su metodo."
     )
     lines.append("")
+    if ignored:
+        names = ", ".join(f"`{n}`" for n in ignored)
+        lines += [f"Ignorados ({len(ignored)}), nombre fuera de `{_AGG_NAME_PATTERN}`: {names}.", ""]
     if not zips:
         lines.append(f"**No medido**: no hay dumps `aggTrades` en `{folder}`.")
         return lines
@@ -487,6 +500,14 @@ def _spread_section(raw_dir: Path) -> list[str]:
         f"{len(hourly)} horas con trades entre {first:%Y-%m-%d %H:%M} y {last:%Y-%m-%d %H:%M} UTC, "
         f"{len(measured)} con al menos una alternancia."
     )
+    lines.append("")
+    # Un zip sin .CHECKSUM al lado, o que no coincide, entra igual, pero se dice (A8).
+    states = {z.name: local_checksum_state(z) for z in zips}
+    bad = {name: state for name, state in states.items() if state != "ok"}
+    lines.append(f"Verificacion: {len(zips) - len(bad)} de {len(zips)} con `.CHECKSUM` que coincide.")
+    if bad:
+        lines.append("")
+        lines += [f"- **Sin verificar**: `{name}` ({state})" for name, state in bad.items()]
     lines.append("")
     weekend = measured.index.dayofweek >= 5
     lines += [

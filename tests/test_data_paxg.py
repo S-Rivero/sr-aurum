@@ -498,14 +498,52 @@ def test_paxg_report_rejects_a_monthly_and_a_daily_of_the_same_month(stores):
     assert "PAXGUSDT-aggTrades-2024-01-12.zip" in msg
 
 
-def test_paxg_report_rejects_a_copy_of_the_same_daily(stores):
-    """Una copia con otro nombre (descarga repetida del navegador) es el mismo periodo dos veces."""
-    _agg_file(stores["raw"], "PAXGUSDT-aggTrades-2024-01-12 (1).zip", _agg_rows("2024-01-12", 0))
+def test_paxg_report_rejects_the_same_trades_under_another_valid_name(stores):
+    """Un archivo con nombre valido pero con los trades de otro dia es el mismo periodo dos veces."""
+    _agg_file(stores["raw"], "PAXGUSDT-aggTrades-2024-01-13.zip", _agg_rows("2024-01-12", 0))
     with pytest.raises(AggTradesOverlap) as exc:
         _report(stores)
     msg = str(exc.value)
-    assert "PAXGUSDT-aggTrades-2024-01-12 (1).zip" in msg
+    assert "PAXGUSDT-aggTrades-2024-01-13.zip" in msg
     assert "PAXGUSDT-aggTrades-2024-01-12.zip" in msg
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "PAXGUSDT-aggTrades-2024-01-12 (1).zip",  # descarga repetida del navegador
+        "copia.zip",
+        "PAXGUSDC-aggTrades-2024-01-12.zip",
+        "PAXGUSDT-1m-2024-01-12.zip",
+        "PAXGUSDT-aggTrades-2024-1-12.zip",
+    ],
+)
+def test_paxg_report_ignores_zips_outside_the_name_pattern_and_lists_them(stores, name):
+    """A8: solo entran los zips con nombre de dump de aggTrades de PAXGUSDT; el resto se lista."""
+    _agg_file(stores["raw"], name, _agg_rows("2024-01-12", 0))
+    text = _report(stores)
+    assert "Fuente: 1 archivos (`PAXGUSDT-aggTrades-2024-01-12.zip`" in text
+    assert f"Ignorados (1), nombre fuera de `PAXGUSDT-aggTrades-AAAA-MM[-DD].zip`: `{name}`." in text
+
+
+def _agg_checksum(raw_dir, name: str, *, sha: str | None = None) -> None:
+    folder = dump_path(DumpRef("spot", "PAXGUSDT", "aggTrades", None, "2024-01", "monthly"), raw_dir).parent
+    zip_path = folder / name
+    digest = hashlib.sha256(zip_path.read_bytes()).hexdigest() if sha is None else sha
+    (folder / (name + ".CHECKSUM")).write_text(f"{digest}  {name}\n", encoding="utf-8")
+
+
+def test_paxg_report_says_which_zips_are_not_verified(stores):
+    """A8: sin .CHECKSUM al lado, o uno que no coincide, el informe lo dice por archivo."""
+    _agg_file(stores["raw"], "PAXGUSDT-aggTrades-2024-01-13.zip", _agg_rows("2024-01-13", 10))
+    _agg_file(stores["raw"], "PAXGUSDT-aggTrades-2024-01-14.zip", _agg_rows("2024-01-14", 20))
+    _agg_checksum(stores["raw"], "PAXGUSDT-aggTrades-2024-01-13.zip")
+    _agg_checksum(stores["raw"], "PAXGUSDT-aggTrades-2024-01-14.zip", sha="0" * 64)
+    text = _report(stores)
+    assert "Verificacion: 1 de 3 con `.CHECKSUM` que coincide." in text
+    assert "- **Sin verificar**: `PAXGUSDT-aggTrades-2024-01-12.zip` (sin .CHECKSUM)" in text
+    assert "- **Sin verificar**: `PAXGUSDT-aggTrades-2024-01-14.zip` (no coincide)" in text
+    assert "`PAXGUSDT-aggTrades-2024-01-13.zip` (" not in text
 
 
 def test_paxg_report_accepts_consecutive_days(stores):
@@ -567,6 +605,7 @@ def test_cli_paxg_aggtrades_then_report_reads_what_was_downloaded(stores):
     assert main(report, http=FakeHttp({}), out=out) == 0
     text = out.getvalue()
     assert "Fuente: 1 archivos (`PAXGUSDT-aggTrades-2024-01.zip`" in text
+    assert "Verificacion: 1 de 1 con `.CHECKSUM` que coincide." in text
     assert "| spread por hora, bps (todas) | 1 |" in text
 
 

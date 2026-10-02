@@ -315,6 +315,19 @@ def _parse_checksum(text: str, ref: DumpRef) -> str:
     return parts[0]
 
 
+def local_checksum_state(zip_path: Path) -> Literal["ok", "sin .CHECKSUM", "no coincide"]:
+    """
+    Estado del `.CHECKSUM` guardado al lado de un zip en disco, sin red. "no
+    coincide" cubre tambien un `.CHECKSUM` con otro formato o que nombra otro archivo.
+    """
+    chk = zip_path.with_name(zip_path.name + ".CHECKSUM")
+    if not chk.exists():
+        return "sin .CHECKSUM"
+    parts = chk.read_text(encoding="utf-8").split()
+    ok = len(parts) == 2 and parts[1] == zip_path.name and parts[0] == _sha256(zip_path.read_bytes())
+    return "ok" if ok else "no coincide"
+
+
 def _atomic_write(dest: Path, data: bytes) -> None:
     """Temporal en la misma carpeta y `os.replace` (atomico, y en Windows pisa el destino)."""
     dest.parent.mkdir(parents=True, exist_ok=True)

@@ -984,6 +984,12 @@ codigo del sistema, una semana de muestreo en vivo de `bookTicker` que Santi
 puede correr con un script de una pantalla. El informe declara cual de los
 dos metodos produjo cada numero.
 
+Los zips que lee el informe (A8 del security-reviewer v0.1): solo los que
+tienen nombre de dump de aggTrades de PAXGUSDT
+(`PAXGUSDT-aggTrades-AAAA-MM[-DD].zip`); el resto se lista como ignorado. El
+informe dice cuantos tienen al lado un `.CHECKSUM` que coincide y nombra los
+que no (sin `.CHECKSUM` o que no coincide), sin dejarlos afuera.
+
 ### `data/cli.py` y `data/__main__.py`
 
 ```python
