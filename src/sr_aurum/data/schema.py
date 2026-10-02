@@ -1,7 +1,7 @@
 """
 Esquema de las dos bases de datos de mercado.
 
-- `market.db`: Binance. Velas 1m, funding y log de ingesta.
+- `market.db`: Binance. Velas 1m, funding, log de ingesta y cuarentena de velas.
 - `external.db`: series diarias externas (oro largo, validacion cruzada).
 
 Distinta fuente, cadencia, ciclo de vida y licencia: no comparten archivo
@@ -132,7 +132,50 @@ CREATE TABLE external_meta (
 );
 """
 
-MARKET_MIGRATIONS: Final[list[Migration]] = [(1, DDL_MARKET_V1)]
+# Migracion 2 (2026-10-02, decision de Santi): cuarentena de velas. La 1 ya
+# corrio en la base real (paso 17) y no se edita (seccion 4.3 del diseño).
+#
+# Una fila de un dump con estructura valida y valores imposibles (close_time
+# que no es open_time + 59.999 ms, OHLC incoherente, volumen negativo,
+# taker_buy_volume > volume) no entra a `candles`: queda aca, con el archivo,
+# la fila y la fila cruda tal como vino. No se corrige nada; el minuto queda
+# como hueco de una vela (D5).
+#
+# - `row_num` es la fila de datos, contando desde 1 despues de la cabecera:
+#   la misma numeracion de los mensajes de `parse_klines`.
+# - `raw_row` es la fila del CSV unida por comas. Los dumps de Binance no
+#   llevan comillas, asi que es la linea original.
+# - La clave es la fila del archivo, no el minuto: dos archivos (el mensual y
+#   un diario) pueden traer el mismo minuto roto, y los dos se registran.
+# - Se escribe en la misma transaccion que la fila de `ingest_log` del
+#   archivo: hay cuarentena de un archivo si y solo si el archivo figura como
+#   ingerido. Por eso el INSERT no lleva ON CONFLICT: un duplicado es un bug.
+DDL_MARKET_V2: Final = """
+CREATE TABLE candle_quarantine (
+    venue              TEXT    NOT NULL CHECK (venue IN ('spot', 'usdm_perp')),
+    symbol             TEXT    NOT NULL CHECK (symbol = upper(symbol)
+                                               AND length(symbol) BETWEEN 5 AND 20),
+    timeframe          TEXT    NOT NULL CHECK (timeframe = '1m'),
+    -- open_time de la fila, ya en ms: en la grilla y en rango, como en candles.
+    -- Una fila fuera de grilla o de rango no es una vela imposible: es un
+    -- archivo roto, y falla entero.
+    ts_ms              INTEGER NOT NULL CHECK (ts_ms % 60000 = 0
+                                               AND ts_ms >= 1500000000000
+                                               AND ts_ms <  4102444800000),
+    dataset            TEXT    NOT NULL,          -- 'klines-1m', como en ingest_log
+    filename           TEXT    NOT NULL,
+    row_num            INTEGER NOT NULL CHECK (row_num >= 1),
+    reason             TEXT    NOT NULL CHECK (length(reason) > 0),
+    raw_row            TEXT    NOT NULL CHECK (length(raw_row) > 0),
+    quarantined_at_ms  INTEGER NOT NULL,
+    PRIMARY KEY (venue, symbol, dataset, filename, row_num)
+) WITHOUT ROWID;
+
+-- El reporte de huecos pregunta por serie y rango, como en candles.
+CREATE INDEX candle_quarantine_by_series ON candle_quarantine (venue, symbol, timeframe, ts_ms);
+"""
+
+MARKET_MIGRATIONS: Final[list[Migration]] = [(1, DDL_MARKET_V1), (2, DDL_MARKET_V2)]
 EXTERNAL_MIGRATIONS: Final[list[Migration]] = [(1, DDL_EXTERNAL_V1)]
 MARKET_SCHEMA_VERSION: Final = max(v for v, _ in MARKET_MIGRATIONS)
 EXTERNAL_SCHEMA_VERSION: Final = max(v for v, _ in EXTERNAL_MIGRATIONS)

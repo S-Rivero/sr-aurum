@@ -381,9 +381,9 @@ Habilitar uno exige escribir su frecuencia verificada contra un dump:
 ### `data/schema.py`
 
 ```python
-MARKET_SCHEMA_VERSION: Final = 1
+MARKET_SCHEMA_VERSION: Final = 2     # 2: cuarentena de velas (2026-10-02)
 EXTERNAL_SCHEMA_VERSION: Final = 1
-MARKET_MIGRATIONS: list[Migration]      # [(1, DDL_MARKET_V1)]
+MARKET_MIGRATIONS: list[Migration]      # [(1, DDL_MARKET_V1), (2, DDL_MARKET_V2)]
 EXTERNAL_MIGRATIONS: list[Migration]    # [(1, DDL_EXTERNAL_V1)]
 
 def open_market_db(path: str | Path, *, read_only: bool = False) -> sqlite3.Connection
@@ -1167,14 +1167,42 @@ CREATE TABLE funding_info (
     rate_floor      INTEGER,
     PRIMARY KEY (venue, symbol, fetched_at_ms)
 ) WITHOUT ROWID;
+
+-- migracion 2 (2026-10-02, decision de Santi): cuarentena (D5, punto 6)
+CREATE TABLE candle_quarantine (
+    venue              TEXT    NOT NULL CHECK (venue IN ('spot', 'usdm_perp')),
+    symbol             TEXT    NOT NULL CHECK (symbol = upper(symbol) AND length(symbol) BETWEEN 5 AND 20),
+    timeframe          TEXT    NOT NULL CHECK (timeframe = '1m'),
+    ts_ms              INTEGER NOT NULL CHECK (ts_ms % 60000 = 0             -- open_time, ya en ms
+                                               AND ts_ms >= 1500000000000
+                                               AND ts_ms <  4102444800000),
+    dataset            TEXT    NOT NULL,          -- 'klines-1m', como en ingest_log
+    filename           TEXT    NOT NULL,
+    row_num            INTEGER NOT NULL CHECK (row_num >= 1),    -- fila de datos, 1 = primera despues de la cabecera
+    reason             TEXT    NOT NULL CHECK (length(reason) > 0),
+    raw_row            TEXT    NOT NULL CHECK (length(raw_row) > 0),  -- la fila del CSV unida por comas
+    quarantined_at_ms  INTEGER NOT NULL,
+    PRIMARY KEY (venue, symbol, dataset, filename, row_num)
+) WITHOUT ROWID;
+CREATE INDEX candle_quarantine_by_series ON candle_quarantine (venue, symbol, timeframe, ts_ms);
 ```
+
+**`candle_quarantine`.** La clave es la fila del archivo, no el minuto: el
+mensual y un diario pueden traer el mismo minuto roto y se registran los dos.
+Se escribe en la misma transaccion que la fila de `ingest_log` del archivo:
+hay cuarentena de un archivo si y solo si el archivo figura como ingerido, y
+por eso el `INSERT` no lleva `ON CONFLICT` (un duplicado es un bug, no un
+reintento). `raw_row` es la fila unida por comas; los dumps de Binance no
+llevan comillas, asi que es la linea original.
 
 **Indices.** Solo las claves primarias. Toda consulta del proyecto es
 "una serie, un rango": prefijo `(venue, symbol, timeframe)` mas rango de
 `ts_ms`, que sobre una tabla `WITHOUT ROWID` es un barrido contiguo del
 B-tree. Un indice secundario sobre `ts_ms` solo serviria para "todas las
 series en este minuto", consulta que nadie hace, y duplicaria el tamaño. Si
-la Fase 4 la necesita, es una migracion de una linea.
+la Fase 4 la necesita, es una migracion de una linea. La excepcion es
+`candle_quarantine_by_series` (migracion 2): la clave de la cuarentena es la
+fila del archivo, y el reporte de huecos pregunta por serie y minuto.
 
 **Por que los `CHECK`.** No son decorativos: el de `ts_ms` es el que
 convierte un dump en microsegundos mal parseado en un error ruidoso en vez de
@@ -1235,7 +1263,7 @@ la serie no pueda ignorarlo.
 
 ### 4.3 Migraciones
 
-`MARKET_MIGRATIONS = [(1, DDL_MARKET_V1)]`, `EXTERNAL_MIGRATIONS = [(1, DDL_EXTERNAL_V1)]`,
+`MARKET_MIGRATIONS = [(1, DDL_MARKET_V1), (2, DDL_MARKET_V2)]`, `EXTERNAL_MIGRATIONS = [(1, DDL_EXTERNAL_V1)]`,
 aplicadas con `persistence.migrate` (una transaccion por migracion, ya
 testeado). No hay migracion 0 a 1 "desde Aurum": la base de Aurum no se
 importa (`CLAUDE.md` seccion 7, ultimo punto).
@@ -1247,6 +1275,15 @@ primer `sync`, `funding` o `external` real (paso 17), cualquier cambio de
 esquema va en una migracion nueva** (`(2, DDL_..._V2)`), nunca editando una
 que ya corrio: una base creada con la version vieja no la volveria a aplicar
 y quedaria con otro esquema bajo el mismo `user_version`.
+
+**Migracion 2 de `market.db` (2026-10-02, decision de Santi): cuarentena de
+velas.** Es la primera que se agrega sobre una base real. Crea
+`candle_quarantine` y su indice (DDL en 4.1) y no toca ninguna tabla de la
+migracion 1: `test_migration_2_applies_over_a_v1_base_with_data_without_touching_it`
+crea una base con la migracion 1 y datos, la abre con el codigo nuevo y
+compara las tablas fila por fila. Consecuencia operativa: `gaps` y
+`paxg-report` abren en solo lectura y sobre una base en version 1 lanzan
+`SchemaOutdated`; el primer `sync` (o `funding`) con el codigo nuevo la migra.
 
 ### 4.4 Estimacion de tamaño
 

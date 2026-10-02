@@ -15,13 +15,14 @@ import sys
 import pytest
 
 from sr_aurum.data.schema import (
+    DDL_MARKET_V1,
     EXTERNAL_SCHEMA_VERSION,
     MARKET_SCHEMA_VERSION,
     SchemaOutdated,
     open_external_db,
     open_market_db,
 )
-from sr_aurum.persistence import connect, schema_version
+from sr_aurum.persistence import connect, migrate, schema_version
 
 # 2024-03-15 00:00 UTC
 _TS = 1_710_460_800_000
@@ -91,12 +92,19 @@ def _insert_daily(conn, **over):
 
 
 def test_new_databases_are_migrated(market, external):
-    assert schema_version(market) == MARKET_SCHEMA_VERSION == 1
+    assert schema_version(market) == MARKET_SCHEMA_VERSION == 2
     assert schema_version(external) == EXTERNAL_SCHEMA_VERSION == 1
     market_tables = {
         r[0] for r in market.execute("SELECT name FROM sqlite_master WHERE type IN ('table','view')")
     }
-    assert {"candles", "candles_h", "ingest_log", "funding", "funding_info"} <= market_tables
+    assert {
+        "candles",
+        "candles_h",
+        "ingest_log",
+        "funding",
+        "funding_info",
+        "candle_quarantine",
+    } <= market_tables
     ext_tables = {r[0] for r in external.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
     assert {"external_daily", "external_meta"} <= ext_tables
 
@@ -313,6 +321,115 @@ def test_ingest_log_checksum_verified_is_boolean(market):
             "INSERT INTO ingest_log (venue, symbol, dataset, filename, sha256, checksum_verified, rows,"
             " ingested_at_ms) VALUES ('spot', 'BTCUSDT', 'klines-1m', 'f.zip', 'ab', 2, 10, 0)"
         )
+
+
+def _dump(conn) -> dict[str, list[tuple]]:
+    """Contenido de cada tabla de la migracion 1, ordenado: para comparar antes y despues."""
+    return {
+        t: [tuple(r) for r in conn.execute(f"SELECT * FROM {t} ORDER BY 1, 2, 3")]
+        for t in ("candles", "ingest_log", "funding", "funding_info")
+    }
+
+
+def test_migration_2_applies_over_a_v1_base_with_data_without_touching_it(tmp_path):
+    """
+    El caso de la base real: market.db creada con la migracion 1 (paso 17),
+    con velas, log y funding. Abrirla con el codigo nuevo agrega la tabla de
+    cuarentena y no cambia ni una fila de lo que habia.
+    """
+    path = tmp_path / "market.db"
+    old = connect(path)
+    assert migrate(old, [(1, DDL_MARKET_V1)]) == 1
+    _insert_candle(old)
+    _insert_candle(old, ts_ms=_TS + 60_000, close=95)
+    old.execute(
+        "INSERT INTO ingest_log (venue, symbol, dataset, filename, sha256, checksum_verified, rows,"
+        " first_ts_ms, last_ts_ms, ingested_at_ms)"
+        " VALUES ('spot', 'BTCUSDT', 'klines-1m', 'f.zip', 'ab', 1, 2, ?, ?, 7)",
+        (_TS, _TS + 60_000),
+    )
+    old.execute(
+        "INSERT INTO funding (venue, symbol, funding_time_ms, rate, mark_price)"
+        " VALUES ('usdm_perp', 'BTCUSDT', ?, -5, 9)",
+        (_TS + 17,),
+    )
+    old.commit()
+    before = _dump(old)
+    old.close()
+
+    new = open_market_db(path)
+    try:
+        assert schema_version(new) == 2
+        assert _dump(new) == before
+        assert new.execute("SELECT count(*) FROM candle_quarantine").fetchone()[0] == 0
+    finally:
+        new.close()
+
+
+def test_read_only_rejects_a_v1_base(tmp_path):
+    """`gaps` y `paxg-report` abren en solo lectura: sobre una base en version 1 piden migrar."""
+    old = connect(tmp_path / "market.db")
+    migrate(old, [(1, DDL_MARKET_V1)])
+    old.close()
+    with pytest.raises(SchemaOutdated, match="version 1, se espera 2"):
+        open_market_db(tmp_path / "market.db", read_only=True)
+
+
+def _quarantine(**over):
+    row = {
+        "venue": "spot",
+        "symbol": "BTCUSDT",
+        "timeframe": "1m",
+        "ts_ms": _TS,
+        "dataset": "klines-1m",
+        "filename": "BTCUSDT-1m-2024-03.zip",
+        "row_num": 7,
+        "reason": "OHLC incoherente",
+        "raw_row": "1,2,3",
+        "quarantined_at_ms": 0,
+    }
+    row.update(over)
+    return row
+
+
+def _insert_quarantine(conn, **over):
+    row = _quarantine(**over)
+    cols = ", ".join(row)
+    marks = ", ".join("?" for _ in row)
+    conn.execute(f"INSERT INTO candle_quarantine ({cols}) VALUES ({marks})", list(row.values()))
+
+
+def test_quarantine_accepts_a_valid_row_and_is_unique_per_file_row(market):
+    _insert_quarantine(market)
+    _insert_quarantine(market, filename="BTCUSDT-1m-2024-03-15.zip")  # el mismo minuto, otro archivo
+    with pytest.raises(sqlite3.IntegrityError, match="UNIQUE|PRIMARY"):
+        _insert_quarantine(market)
+
+
+@pytest.mark.parametrize(
+    "over",
+    [
+        {"ts_ms": _TS + 1},  # fuera de grilla
+        {"ts_ms": _TS * 1000},  # microsegundos
+        {"ts_ms": 1_499_999_940_000},  # antes de Binance
+        {"timeframe": "1h"},
+        {"venue": "coinm"},
+        {"symbol": "btcusdt"},
+        {"row_num": 0},
+        {"reason": ""},
+        {"raw_row": ""},
+    ],
+    ids=["grid", "us", "pre", "tf", "venue", "symbol", "row0", "reason", "raw"],
+)
+def test_quarantine_checks(market, over):
+    with pytest.raises(sqlite3.IntegrityError, match="CHECK"):
+        _insert_quarantine(market, **over)
+
+
+@pytest.mark.parametrize("col", ["reason", "raw_row", "filename", "dataset", "quarantined_at_ms"])
+def test_quarantine_columns_are_not_null(market, col):
+    with pytest.raises(sqlite3.IntegrityError, match="NOT NULL"):
+        _insert_quarantine(market, **{col: None})
 
 
 # ---------------------------------------------------------------------------
