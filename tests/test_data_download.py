@@ -556,6 +556,32 @@ def test_an_encrypted_entry_is_a_dump_format_error(tmp_path, index):
         dl._check_zip_integrity(data, _REF)
 
 
+def test_a_csv_that_is_not_utf8_is_a_dump_format_error(tmp_path):
+    """UnicodeDecodeError no es error de serie: cortaba el sync entero con un traceback."""
+    p = tmp_path / _REF.filename
+    with zipfile.ZipFile(p, "w") as zf:
+        zf.writestr("BTCUSDT-1m-2024-03-14.csv", _kline_row(0).encode() + b"\xff\n")
+    with pytest.raises(DumpFormatError, match="no es UTF-8"):
+        parse_klines(p)
+    agg = tmp_path / "X-aggTrades-2024-03.zip"
+    with zipfile.ZipFile(agg, "w") as zf:
+        zf.writestr("X-aggTrades-2024-03.csv", f"1,100.5,2,1,1,{_T0},true\xff\n".encode("latin-1"))
+    with pytest.raises(DumpFormatError, match="no es UTF-8"):
+        parse_agg_trades(agg)
+
+
+def test_a_checksum_that_is_not_utf8_is_a_dump_format_error(tmp_path):
+    """Publicado o en disco, un .CHECKSUM que no es UTF-8 falla la serie, no el sync."""
+    http = FakeHttp({_REF.url: _zip(_REF.filename, [_kline_row(0)]), _REF.checksum_url: b"\xff\xfe"})
+    with pytest.raises(DumpFormatError, match="CHECKSUM: no es UTF-8"):
+        fetch_dump(_REF, tmp_path, http=http)
+    chk = dump_path(_REF, tmp_path).with_name(_REF.filename + ".CHECKSUM")
+    chk.parent.mkdir(parents=True, exist_ok=True)
+    chk.write_bytes(b"\xff\xfe")
+    with pytest.raises(DumpFormatError, match="CHECKSUM: no es UTF-8"):
+        fetch_dump(_REF, tmp_path, http=FakeHttp({}))
+
+
 def test_parse_rejects_a_csv_over_the_uncompressed_cap(tmp_path, monkeypatch):
     """A5: el tope se mira en ZipInfo.file_size, antes de descomprimir."""
     p = _write_zip(tmp_path, [_kline_row(i) for i in range(3)])

@@ -7,7 +7,7 @@ la raiz del repo.
 
 Codigos de salida: 0 si todo se sincronizo; 1 si alguna serie fallo (un cron
 no puede "terminar bien" con datos incompletos) o si `paxg-report` encuentra
-aggTrades superpuestos; 2 por argumentos invalidos.
+aggTrades superpuestos o un dump ilegible; 2 por argumentos invalidos.
 Un error inesperado se propaga con su traceback.
 """
 
@@ -227,9 +227,10 @@ def _cmd_paxg_report(args, parser, *, http: Fetcher, clock: Clock, out: TextIO) 
             text = paxg_report(market, external, raw_dir=Path(args.raw))
         finally:
             external.close()
-    except AggTradesOverlap as e:
-        # Insumo inconsistente: no se escribe un informe con horas contadas dos veces.
-        print(f"FALLA: {e}", file=out)
+    except (AggTradesOverlap, DumpFormatError) as e:
+        # Insumo inconsistente (horas contadas dos veces) o un zip de --raw que
+        # no se puede leer: no se escribe un informe incompleto.
+        print(f"FALLA: {redact_urls(str(e))}", file=out)
         return 1
     finally:
         market.close()

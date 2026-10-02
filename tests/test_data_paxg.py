@@ -565,6 +565,45 @@ def test_cli_paxg_report_overlap_exits_1_naming_the_files(stores):
     assert not out_file.exists()
 
 
+def _bad_agg_zip(raw_dir, name: str, kind: str) -> None:
+    folder = dump_path(DumpRef("spot", "PAXGUSDT", "aggTrades", None, "2024-01", "monthly"), raw_dir).parent
+    folder.mkdir(parents=True, exist_ok=True)
+    csv_name = name.removesuffix(".zip") + ".csv"
+    with zipfile.ZipFile(folder / name, "w") as zf:
+        if kind == "dos-csv":  # nombres distintos: no son copias identicas
+            zf.writestr(csv_name, "\n".join(_agg_rows("2024-01-13", 10)) + "\n")
+            zf.writestr("otro.csv", "\n".join(_agg_rows("2024-01-13", 10)) + "\n")
+        elif kind == "no-utf8":
+            zf.writestr(csv_name, b"10,2010.25,1.0,10,10,1705140000000,\xff\xfe,true\n")
+        else:  # columnas de mas
+            zf.writestr(csv_name, "1,2,3\n")
+
+
+@pytest.mark.parametrize("kind", ["dos-csv", "no-utf8", "columnas"])
+def test_cli_paxg_report_bad_zip_exits_1_without_traceback(stores, kind):
+    """
+    Corrida real del paso 17: un DumpFormatError en un zip de --raw salia como
+    traceback. Tiene que ser FALLA y codigo 1, como el solapamiento, sin informe.
+    """
+    _bad_agg_zip(stores["raw"], "PAXGUSDT-aggTrades-2024-01-13.zip", kind)
+    out_file = stores["tmp"] / "RESULTADO_PAXG.md"
+    out = io.StringIO()
+    code = main(_report_args(stores, "--out", str(out_file)), http=FakeHttp({}), out=out)
+    assert code == 1
+    assert out.getvalue().startswith("FALLA: PAXGUSDT-aggTrades-2024-01-13.zip")
+    assert not out_file.exists()
+
+
+def test_paxg_report_counts_an_undecodable_checksum_as_not_matching(stores):
+    """Un .CHECKSUM que no es UTF-8 no es un traceback: el zip queda "no coincide"."""
+    folder = dump_path(
+        DumpRef("spot", "PAXGUSDT", "aggTrades", None, "2024-01", "monthly"), stores["raw"]
+    ).parent
+    (folder / "PAXGUSDT-aggTrades-2024-01-12.zip.CHECKSUM").write_bytes(b"\xff\xfe  x\n")
+    text = _report(stores)
+    assert "- **Sin verificar**: `PAXGUSDT-aggTrades-2024-01-12.zip` (no coincide)" in text
+
+
 # ---------------------------------------------------------------------------
 # paxg-aggtrades: descarga por comando (fetcher falso, sin red)
 # ---------------------------------------------------------------------------

@@ -644,6 +644,7 @@ def _conflicting_payload(conn):
     [
         ("frecuencia", "ExternalFrequencyError"),
         ("formato", "DumpFormatError"),
+        ("no-utf8", "DumpFormatError"),
         ("404", "FetchError"),
         ("red", "FetchError"),
         ("conflicto", "ExternalConflict"),
@@ -659,6 +660,8 @@ def test_sync_external_isolates_each_series_error(conn, tmp_path, case, error_ty
         routes["DGS10"] = _fred("DGS10", "2024-01-01,4.1", "2024-03-15,4.3").encode()
     elif case == "formato":
         routes["DGS10"] = b"observation_date,OTRA\n2024-03-15,1\n"
+    elif case == "no-utf8":
+        routes["DGS10"] = b"observation_date,DGS10\n2024-03-15,4.3\xff\n"
     elif case == "404":
         routes["DGS10"] = None
     elif case == "red":
@@ -670,6 +673,18 @@ def test_sync_external_isolates_each_series_error(conn, tmp_path, case, error_ty
     (f,) = result.failures
     assert (f.where, f.symbol, f.error_type) == ("fred", "DGS10", error_type)
     assert f.message
+
+
+def test_sync_external_stooq_file_not_utf8_is_a_series_failure(conn, tmp_path):
+    """Un CSV de Stooq que no es UTF-8 falla esa serie; antes cortaba todo con UnicodeDecodeError."""
+    gold = _gold_meta()
+    path = local_path(gold, tmp_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"Date,Open,High,Low,Close\n1968-04-01,37.7,37.7,37.7,37.7\xff\n")
+    result = sync_external(conn, [gold], raw_dir=tmp_path, http=_fred_http({}), now_ms=_NOW)
+    assert result.reports == []
+    (f,) = result.failures
+    assert f.error_type == "DumpFormatError" and "no es UTF-8" in f.message
 
 
 def test_sync_external_unexpected_error_propagates(conn, tmp_path):

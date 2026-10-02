@@ -383,6 +383,18 @@ def _sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def decode_utf8(data: bytes, *, where: str) -> str:
+    """
+    Texto de un archivo bajado o en disco. Un archivo que no es UTF-8 es un
+    archivo roto: `DumpFormatError` (error de serie), no `UnicodeDecodeError`,
+    que no lo es y cortaria el sync entero o el informe con un traceback.
+    """
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError as e:
+        raise DumpFormatError(f"{where}: no es UTF-8 ({e.reason} en el byte {e.start})") from None
+
+
 def _parse_checksum(text: str, ref: DumpRef) -> str:
     """`"<sha256>  <nombre>"`. El nombre tiene que ser el del zip."""
     parts = text.split()
@@ -401,7 +413,10 @@ def local_checksum_state(zip_path: Path) -> Literal["ok", "sin .CHECKSUM", "no c
     chk = zip_path.with_name(zip_path.name + ".CHECKSUM")
     if not chk.exists():
         return "sin .CHECKSUM"
-    parts = chk.read_text(encoding="utf-8").split()
+    try:
+        parts = chk.read_text(encoding="utf-8").split()
+    except UnicodeDecodeError:
+        return "no coincide"
     ok = len(parts) == 2 and parts[1] == zip_path.name and parts[0] == _sha256(zip_path.read_bytes())
     return "ok" if ok else "no coincide"
 
@@ -430,7 +445,7 @@ def fetch_dump(ref: DumpRef, raw_dir: Path, *, http: Fetcher) -> FetchedDump | N
 
     expected: str | None
     if chk_path.exists():
-        expected = _parse_checksum(chk_path.read_text(encoding="utf-8"), ref)
+        expected = _parse_checksum(decode_utf8(chk_path.read_bytes(), where=chk_path.name), ref)
         if zip_path.exists():
             got = _sha256(zip_path.read_bytes())
             if got == expected:
@@ -439,7 +454,7 @@ def fetch_dump(ref: DumpRef, raw_dir: Path, *, http: Fetcher) -> FetchedDump | N
         chk_text = None
     else:
         raw_chk = http(ref.checksum_url)  # error de red o 5xx: propaga, nunca degrada
-        chk_text = None if raw_chk is None else raw_chk.decode("utf-8")
+        chk_text = None if raw_chk is None else decode_utf8(raw_chk, where=f"{ref.filename}.CHECKSUM")
         expected = None if chk_text is None else _parse_checksum(chk_text, ref)
 
     if expected is None:
@@ -586,7 +601,7 @@ def _read_rows(zip_path: Path, dataset: str) -> list[list[str]]:
         raise DumpFormatError(f"{zip_path.name}: zip ilegible: {e}") from e
     if len(raw) > cap:
         raise DumpFormatError(f"{zip_path.name}: el CSV descomprimido pasa el tope de {cap} bytes, {dataset}")
-    text = raw.decode("utf-8")
+    text = decode_utf8(raw, where=zip_path.name)
     rows = [r for r in csv.reader(io.StringIO(text)) if r]
     if rows and not rows[0][0].strip().lstrip("-").isdigit():
         rows = rows[1:]  # cabecera: el primer campo no es numerico
@@ -815,7 +830,7 @@ def _reverify(
     raw_chk = http(ref.checksum_url)  # error de red o 5xx: propaga
     if raw_chk is None:
         return False
-    chk_text = raw_chk.decode("utf-8")
+    chk_text = decode_utf8(raw_chk, where=f"{ref.filename}.CHECKSUM")
     expected = _parse_checksum(chk_text, ref)
     if expected != logged_sha:
         raise ChecksumMismatch(

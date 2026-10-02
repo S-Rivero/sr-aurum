@@ -34,7 +34,7 @@ import numpy as np
 import pandas as pd
 
 from sr_aurum.data.candles import CandleInvalid, InsertReport, insert_new_rows, to_scaled
-from sr_aurum.data.download import DumpFormatError, Fetcher, FetchError, SeriesFailure
+from sr_aurum.data.download import DumpFormatError, Fetcher, FetchError, SeriesFailure, decode_utf8
 from sr_aurum.data.timeframes import DAY_MS, day_ms, ms_date
 
 if TYPE_CHECKING:
@@ -216,7 +216,9 @@ def fetch_fred(series_id: str, *, http: Fetcher) -> tuple[list[DailyBar], str]:
     payload = http(fred_url(series_id))
     if payload is None:
         raise FetchError(f"fred {series_id}: 404")
-    return parse_fred_csv(payload.decode("utf-8"), series_id=series_id), hashlib.sha256(payload).hexdigest()
+    return parse_fred_csv(
+        decode_utf8(payload, where=f"fred {series_id}"), series_id=series_id
+    ), hashlib.sha256(payload).hexdigest()
 
 
 # ---------------------------------------------------------------------------
@@ -400,7 +402,7 @@ def sync_external(
                     continue
                 data = path.read_bytes()
                 sha = hashlib.sha256(data).hexdigest()
-                bars = parse_stooq_csv(data.decode("utf-8"), name=series)
+                bars = parse_stooq_csv(decode_utf8(data, where=path.name), name=series)
             sel = select_daily(
                 bars, series=series, daily_since=meta.daily_since, max_gap_days=meta.max_gap_days
             )

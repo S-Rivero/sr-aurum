@@ -1104,6 +1104,10 @@ tienen nombre de dump de aggTrades de PAXGUSDT
 (`PAXGUSDT-aggTrades-AAAA-MM[-DD].zip`); el resto se lista como ignorado. El
 informe dice cuantos tienen al lado un `.CHECKSUM` que coincide y nombra los
 que no (sin `.CHECKSUM` o que no coincide), sin dejarlos afuera.
+Un zip de `--raw` que no se puede leer (`DumpFormatError`, incluido un CSV que
+no es UTF-8) hace que `paxg-report` imprima `FALLA: <mensaje redactado>` y
+salga con 1 sin escribir el informe, igual que el solapamiento; un `.CHECKSUM`
+que no es UTF-8 cuenta como "no coincide" (paso 17: antes era un traceback).
 
 **Memoria (A15 del security-reviewer v0.2).** `paxg-aggtrades` y
 `paxg-report` pueden ocupar **varios GB de memoria** con un mes pico de
