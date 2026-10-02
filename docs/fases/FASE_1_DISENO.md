@@ -551,8 +551,23 @@ def sync_universe(conn, universe: list[UniverseEntry], *, raw_dir: Path,
   los headers al host nuevo), y la URL final tiene que ser la pedida. Los
   mensajes de error no llevan query string (`redact_urls`). Es solo para GET
   idempotentes: la capa de ordenes de la Fase 2 no lo reusa (invariante 5).
-  A1, A2 y A3 del security-reviewer v0.1. `urlopen` y `sleep` son atributos
-  del modulo para que los tests los reemplacen; la firma no cambia.
+  A1, A2 y A3 del security-reviewer v0.1. `urlopen`, `sleep` y `monotonic`
+  son atributos del modulo para que los tests los reemplacen; la firma no
+  cambia.
+  - **URL (A13 del security-reviewer v0.2).** Prefijo literal `https://` en
+    minusculas y toda la URL en ASCII imprimible sin espacios: `urlsplit`
+    pasa el esquema a minusculas (y "HTTPS://" escapaba de la redaccion), y
+    un espacio corta la redaccion. `redact_urls` ignora mayusculas como red
+    de seguridad. `http.client.InvalidURL` es determinista: `FetchError` sin
+    reintento y sin encadenar su mensaje, que trae el selector con el query.
+  - **Lectura (A14, A16).** El cuerpo se lee con `read1` en bloques de
+    1 MiB hasta EOF o `MAX_RESPONSE_BYTES + 1`: sin `Content-Length`,
+    `read(MAX + 1)` reservaba 1 GiB. `MAX_DOWNLOAD_SECONDS` (1 hora,
+    contando reintentos) es el tope total por descarga, mirado en cada
+    bloque: el `timeout` es por operacion de socket y un servidor que gotea
+    la mantenia viva sin limite. Pasarlo es `FetchError` sin reintento.
+    `read1` hace a lo sumo una lectura del socket por bloque; `read(n)`
+    esperaria hasta juntar `n` bytes y el deadline no se miraria.
 - `plan_dumps` no recibe intervalo y `DumpRef` rechaza klines de otro
   intervalo que 1m (hallazgo 8 del design-reviewer): el store guarda solo 1m
   y `parse_klines` rechaza el resto, asi que pedir 1h bajaba zips que no se

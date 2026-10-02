@@ -93,6 +93,17 @@ _KLINE_1M_SPAN_MS: Final = BASE_STEP_MS - 1  # close_time - open_time de una vel
 MAX_RESPONSE_BYTES: Final = 1 << 30  # 1 GiB
 MAX_CSV_BYTES: Final = {"klines": 64 << 20, "aggTrades": 2 << 30}  # 64 MiB y 2 GiB
 
+# Tope de tiempo total por descarga (A16 del security-reviewer v0.2). El
+# `timeout` de `urlopen_fetcher` es por operacion de socket: un servidor que
+# gotea un byte cada 59 s mantiene viva la descarga sin limite, y el cron diario
+# se superpone con el siguiente. El zip mas grande esperado es el de aggTrades
+# de un mes pico (~700 MB, ver arriba), con techo en MAX_RESPONSE_BYTES (1 GiB).
+# Una hora alcanza para 1 GiB a ~0,3 MB/s (2,4 Mbit/s), muy por debajo de
+# cualquier conexion de la maquina de Santi o del VPS; mas lento que eso la
+# descarga no es viable igual. Un zip de klines mensual (~2,3 MB) tarda segundos.
+MAX_DOWNLOAD_SECONDS: Final = 3600.0
+_READ_CHUNK_BYTES: Final = 1 << 20  # 1 MiB por lectura (A14)
+
 
 class FetchError(RuntimeError):
     """Error de red o HTTP distinto de 404, despues de los reintentos que correspondan."""
@@ -116,7 +127,11 @@ class DumpFormatError(ValueError):
 ALLOWED_HOSTS: Final = frozenset({"data.binance.vision", "fapi.binance.com", "fred.stlouisfed.org"})
 
 # Ya redactada no se vuelve a tocar: el CLI redacta mensajes que el fetcher ya redacto.
-_QUERY_RE: Final = re.compile(r"(https?://[^\s?#'\"]*)[?#](?!<redactado>)[^\s'\"]*")
+# IGNORECASE: red de seguridad para "HTTPS://", que _check_url ya rechaza (A13).
+_QUERY_RE: Final = re.compile(r"(https?://[^\s?#'\"]*)[?#](?!<redactado>)[^\s'\"]*", re.IGNORECASE)
+# ASCII imprimible sin espacio: un espacio o un control cortan la redaccion de
+# _QUERY_RE y http.client los rechaza con el selector (y la firma) en el mensaje.
+_URL_CHARS_RE: Final = re.compile(r"[\x21-\x7e]+")
 
 
 def redact_urls(text: str) -> str:
@@ -128,11 +143,26 @@ def redact_urls(text: str) -> str:
     return _QUERY_RE.sub(r"\1?<redactado>", text)
 
 
+def _without_query(url: str) -> str:
+    """La URL hasta el primer `?` o `#`, para mensajes sobre URLs que no pasaron `_check_url`."""
+    return re.split(r"[?#]", url, maxsplit=1)[0]
+
+
 def _check_url(url: str) -> None:
-    """https y un host de `ALLOWED_HOSTS`, sin usuario ni puerto."""
+    """
+    `https://` literal en minusculas, ASCII imprimible sin espacios, y un host de
+    `ALLOWED_HOSTS` sin usuario ni puerto. `urlsplit` pasa el esquema a
+    minusculas, y "HTTPS://" escapaba de `redact_urls` (A13). El mensaje de
+    rechazo no lleva el query: con un espacio adentro, `redact_urls` no lo corta.
+    """
+    if not url.startswith("https://") or not _URL_CHARS_RE.fullmatch(url):
+        raise ValueError(
+            f"URL fuera de la lista (https:// en minusculas, ASCII sin espacios ni controles): "
+            f"{_without_query(url)!r}"
+        )
     parts = urllib.parse.urlsplit(url)
     if parts.scheme != "https" or parts.netloc not in ALLOWED_HOSTS:
-        raise ValueError(f"URL fuera de la lista (https y {sorted(ALLOWED_HOSTS)}): {redact_urls(url)!r}")
+        raise ValueError(f"URL fuera de la lista (https y {sorted(ALLOWED_HOSTS)}): {_without_query(url)!r}")
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -151,20 +181,37 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 # El opener conserva el manejo de proxy (HTTPS_PROXY) y la verificacion TLS por defecto.
 _urlopen = urllib.request.build_opener(_NoRedirect).open
 _sleep = time.sleep
+_monotonic = time.monotonic
 
 
-def _read_capped(resp, safe_url: str) -> bytes:
-    """El cuerpo, o `FetchError` si `Content-Length` o lo leido pasa `MAX_RESPONSE_BYTES`."""
+def _read_capped(resp, safe_url: str, deadline: float) -> bytes:
+    """
+    El cuerpo, o `FetchError` si `Content-Length` o lo leido pasa
+    `MAX_RESPONSE_BYTES`, o si `_monotonic()` pasa `deadline`.
+
+    Lee en bloques de `_READ_CHUNK_BYTES` (A14): sin `Content-Length`,
+    `resp.read(MAX + 1)` reservaba 1 GiB de entrada. Con `read1`, cada bloque es
+    a lo sumo una lectura del socket, asi que el deadline se mira cada, como
+    mucho, un `timeout` de socket; `read(n)` esperaria hasta juntar `n` bytes (A16).
+    """
     declared = resp.headers.get("Content-Length")
     if declared is not None:
         if not declared.strip().isdigit():
             raise FetchError(f"{safe_url}: Content-Length invalido: {declared!r}")
         if int(declared) > MAX_RESPONSE_BYTES:
             raise FetchError(f"{safe_url}: Content-Length {declared} > tope {MAX_RESPONSE_BYTES} bytes")
-    body = resp.read(MAX_RESPONSE_BYTES + 1)
-    if len(body) > MAX_RESPONSE_BYTES:
-        raise FetchError(f"{safe_url}: la respuesta pasa el tope de {MAX_RESPONSE_BYTES} bytes")
-    return body
+    chunks: list[bytes] = []
+    total = 0
+    while True:
+        if _monotonic() > deadline:
+            raise FetchError(f"{safe_url}: la descarga pasa el tope de {MAX_DOWNLOAD_SECONDS:.0f} s")
+        chunk = resp.read1(min(_READ_CHUNK_BYTES, MAX_RESPONSE_BYTES + 1 - total))
+        if not chunk:
+            return b"".join(chunks)
+        chunks.append(chunk)
+        total += len(chunk)
+        if total > MAX_RESPONSE_BYTES:
+            raise FetchError(f"{safe_url}: la respuesta pasa el tope de {MAX_RESPONSE_BYTES} bytes")
 
 
 def urlopen_fetcher(url: str, *, timeout: float = 60.0) -> bytes | None:
@@ -175,11 +222,13 @@ def urlopen_fetcher(url: str, *, timeout: float = 60.0) -> bytes | None:
     Reintenta hasta 4 veces (esperas de 2, 4, 8 y 16 s) solo ante errores de
     red o 5xx; un 4xx distinto de 404 falla de inmediato. Solo https y solo
     hosts de `ALLOWED_HOSTS`; una redireccion es error. Una respuesta de mas
-    de `MAX_RESPONSE_BYTES` es `FetchError`. Los mensajes de error no llevan
-    el query string de la URL.
+    de `MAX_RESPONSE_BYTES` es `FetchError`, y tambien una descarga que pasa
+    `MAX_DOWNLOAD_SECONDS` en total, contando los reintentos (sin reintentar).
+    Los mensajes de error no llevan el query string de la URL.
     """
     _check_url(url)
     safe = redact_urls(url)
+    deadline = _monotonic() + MAX_DOWNLOAD_SECONDS
     request = urllib.request.Request(url, headers={"User-Agent": _USER_AGENT})
     last: BaseException | None = None
     for attempt in range(len(_RETRY_WAITS_S) + 1):
@@ -188,7 +237,11 @@ def urlopen_fetcher(url: str, *, timeout: float = 60.0) -> bytes | None:
                 final = resp.geturl()
                 if final != url:
                     raise FetchError(f"{safe}: la respuesta viene de otra URL: {redact_urls(final)!r}")
-                return _read_capped(resp, safe)
+                return _read_capped(resp, safe, deadline)
+        except http.client.InvalidURL:
+            # Determinista: no se reintenta (A13). Su mensaje trae el selector sin
+            # esquema, query incluido, que redact_urls no reconoce: no se encadena.
+            raise FetchError(f"{safe}: URL invalida para http.client") from None
         except urllib.error.HTTPError as e:
             if e.code == 404:
                 return None

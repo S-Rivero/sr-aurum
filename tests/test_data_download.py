@@ -556,9 +556,13 @@ def test_parse_agg_trades_rejects_bad_boolean(tmp_path):
 
 
 class _Resp:
+    """Respuesta falsa. Consume el cuerpo y registra el tamaño pedido en cada lectura."""
+
     def __init__(self, body: bytes, final_url: str, headers: dict | None = None) -> None:
         self.body, self.final_url = body, final_url
         self.headers = {} if headers is None else headers
+        self.pos = 0
+        self.requested: list[int] = []
 
     def __enter__(self):
         return self
@@ -570,7 +574,13 @@ class _Resp:
         return self.final_url
 
     def read(self, n: int = -1):
-        return self.body if n < 0 else self.body[:n]
+        self.requested.append(n)
+        end = len(self.body) if n < 0 else self.pos + n
+        out, self.pos = self.body[self.pos : end], min(end, len(self.body))
+        return out
+
+    def read1(self, n: int = -1):
+        return self.read(n)
 
 
 def _http_error(code: int) -> urllib.error.HTTPError:
@@ -722,6 +732,151 @@ def test_fetcher_caps_the_bytes_read_without_content_length(scripted, monkeypatc
     scripted["script"] = [_Resp(b"x" * 11, _URL)]
     with pytest.raises(FetchError, match="tope"):
         urlopen_fetcher(_URL)
+
+
+def test_fetcher_reads_in_bounded_blocks_without_content_length(scripted):
+    """
+    A14: sin Content-Length, `read(MAX + 1)` reservaba 1 GiB de entrada aunque
+    el cuerpo fuera de 15 bytes. Ninguna lectura pide mas de un bloque de 1 MiB.
+    """
+    small, big = _Resp(b"funding de 15 b", _URL), _Resp(b"x" * (3 * dl._READ_CHUNK_BYTES + 7), _URL)
+    scripted["script"] = [small, big]
+    assert urlopen_fetcher(_URL) == b"funding de 15 b"
+    assert len(urlopen_fetcher(_URL)) == 3 * dl._READ_CHUNK_BYTES + 7
+    for resp in (small, big):
+        assert resp.requested and all(0 < n <= dl._READ_CHUNK_BYTES for n in resp.requested)
+
+
+_PROXY_VARS = ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy", "ALL_PROXY", "all_proxy")
+
+
+def _bypass_proxies(monkeypatch) -> None:
+    """
+    Un request a loopback no puede salir por un proxy del entorno (A18). El
+    opener del modulo copio los proxies al importarse, asi que lo que decide es
+    NO_PROXY, que urllib mira en cada request; sacar las variables cubre al resto.
+    """
+    for var in _PROXY_VARS:
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1,localhost")
+    monkeypatch.setenv("no_proxy", "127.0.0.1,localhost")
+
+
+def test_real_response_without_content_length_is_read_in_blocks(monkeypatch):
+    """
+    A14 con http.client de verdad: HTTP/1.0 sin Content-Length, servidor en
+    loopback. `resp.read(MAX + 1)` reservaba 1 GiB; la lectura por bloques, no.
+    """
+    import http.server
+    import threading
+    import tracemalloc
+
+    _bypass_proxies(monkeypatch)
+    body = b"funding de 15 b"
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.0"
+
+        def do_GET(self):
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with dl._urlopen(f"http://127.0.0.1:{server.server_port}/f", timeout=5) as resp:
+            assert resp.headers.get("Content-Length") is None
+            tracemalloc.start()
+            try:
+                got = dl._read_capped(resp, "loopback", float("inf"))
+                peak = tracemalloc.get_traced_memory()[1]
+            finally:
+                tracemalloc.stop()
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert got == body
+    assert peak < 4 * dl._READ_CHUNK_BYTES
+
+
+class _Drip(_Resp):
+    """Gotea un byte por lectura, 10.000 lecturas: con 59 s cada una, mucho mas que el deadline."""
+
+    def read(self, n: int = -1):
+        self.requested.append(n)
+        return b"x" if len(self.requested) <= 10_000 else b""
+
+
+def test_fetcher_gives_up_on_a_download_past_the_deadline_without_retry(scripted, monkeypatch):
+    """
+    A16: el timeout de urlopen es por operacion de socket; un servidor que gotea
+    mantiene la descarga viva sin limite. Reloj falso: cada lectura "tarda" 59 s.
+    """
+    clock = {"t": 1000.0}
+
+    def fake_monotonic():
+        clock["t"] += 59.0
+        return clock["t"]
+
+    monkeypatch.setattr(dl, "_monotonic", fake_monotonic)
+    drip = _Drip(b"", _URL)
+    scripted["script"] = [drip]
+    with pytest.raises(FetchError, match="tope de 3600 s"):
+        urlopen_fetcher(_URL)
+    assert (scripted["calls"], scripted["waits"]) == (1, [])
+    assert 0 < len(drip.requested) <= dl.MAX_DOWNLOAD_SECONDS / 59 + 1
+
+
+def test_download_deadline_is_the_documented_number():
+    """Cambiar el tope es a proposito: el porque esta junto a la constante."""
+    assert dl.MAX_DOWNLOAD_SECONDS == 3600.0
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "HTTPS://fapi.binance.com/fapi/v1/order?symbol=BTCUSDT&signature=deadbeef",
+        "Https://data.binance.vision/data/x.zip?signature=deadbeef",
+        "https://fapi.binance.com/fapi/v1/order?a=b c&signature=deadbeef",
+        "https://fapi.binance.com/fapi/v1/order?a=b	c&signature=deadbeef",
+        "https://fapi.binance.com/fapi/v1/order?a=bc&signature=deadbeef",
+        "https://fapi.binance.com/fapi/v1/order?a=ñ&signature=deadbeef",
+    ],
+    ids=["mayusculas", "mixto", "espacio", "tab", "del", "no-ascii"],
+)
+def test_fetcher_rejects_urls_that_escape_redaction_before_any_request(scripted, url):
+    """
+    A13: urlsplit pasa el esquema a minusculas y _QUERY_RE no veia "HTTPS://"; un
+    espacio cortaba la redaccion y http.client imprimia el selector con la firma.
+    """
+    with pytest.raises(ValueError) as exc:
+        urlopen_fetcher(url)
+    assert scripted["calls"] == 0
+    assert "signature" not in str(exc.value) and "deadbeef" not in str(exc.value)
+
+
+def test_redaction_ignores_the_case_of_the_scheme():
+    assert dl.redact_urls("fallo HTTPS://data.binance.vision/x?signature=dead") == (
+        "fallo HTTPS://data.binance.vision/x?<redactado>"
+    )
+
+
+def test_invalid_url_from_http_client_is_not_retried_and_not_echoed(scripted):
+    """A13: InvalidURL es determinista (no se reintenta) y su mensaje trae el selector con la firma."""
+    import http.client
+
+    error = http.client.InvalidURL("URL can't contain control characters. '/x?a=b c&signature=dead'")
+    scripted["script"] = [error]
+    with pytest.raises(FetchError) as exc:
+        urlopen_fetcher(_SIGNED)
+    assert (scripted["calls"], scripted["waits"]) == (1, [])
+    assert "signature" not in str(exc.value) and "dead" not in str(exc.value)
+    assert exc.value.__cause__ is None
 
 
 def test_size_caps_are_the_documented_numbers():
