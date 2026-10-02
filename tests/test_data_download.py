@@ -131,9 +131,16 @@ def test_dump_ref_rejects_inconsistent_fields(args):
         DumpRef(*args)
 
 
-@pytest.mark.parametrize("symbol", ["../../x", "../../../BTCUSDT", "BTC/USDT", "btcusdt", "ＢＴＣＵＳＤＴ"])
+@pytest.mark.parametrize(
+    "symbol",
+    ["../../x", "../../../BTCUSDT", "BTC/USDT", "btcusdt", "ＢＴＣＵＳＤＴ", "BTCUSDT/../../x", "BTCUSDT\n"],
+)
 def test_dump_ref_rejects_symbols_that_could_escape_raw_dir(symbol):
-    """A4: el simbolo arma dump_path y la URL; DumpRef lo valida aunque el caller no lo haga."""
+    """
+    A4: el simbolo arma dump_path y la URL; DumpRef lo valida aunque el caller no
+    lo haga. Los dos ultimos empiezan con un simbolo valido: fijan `fullmatch`
+    (con `match` pasarian y el primero escaparia de raw_dir, A17).
+    """
     with pytest.raises(ValueError, match="simbolo invalido"):
         DumpRef("spot", symbol, "klines", "1m", "2024-01", "monthly")
 
@@ -678,13 +685,16 @@ def test_fetcher_rejects_a_response_from_another_host(scripted):
         urlopen_fetcher(_URL)
 
 
-def test_real_opener_does_not_follow_redirects():
+def test_real_opener_does_not_follow_redirects(monkeypatch):
     """
     A1: el opener del modulo no sigue una 3xx (urllib reenviaria los headers al
     host nuevo). Servidor en loopback, sin red real: /a redirige a /b y /b no se pide.
+    Sin proxy del entorno de por medio (A18).
     """
     import http.server
     import threading
+
+    _bypass_proxies(monkeypatch)
 
     hits: list[str] = []
 
@@ -843,9 +853,9 @@ def test_download_deadline_is_the_documented_number():
         "HTTPS://fapi.binance.com/fapi/v1/order?symbol=BTCUSDT&signature=deadbeef",
         "Https://data.binance.vision/data/x.zip?signature=deadbeef",
         "https://fapi.binance.com/fapi/v1/order?a=b c&signature=deadbeef",
-        "https://fapi.binance.com/fapi/v1/order?a=b	c&signature=deadbeef",
-        "https://fapi.binance.com/fapi/v1/order?a=bc&signature=deadbeef",
-        "https://fapi.binance.com/fapi/v1/order?a=ñ&signature=deadbeef",
+        "https://fapi.binance.com/fapi/v1/order?a=b\tc&signature=deadbeef",
+        "https://fapi.binance.com/fapi/v1/order?a=b\x7fc&signature=deadbeef",
+        "https://fapi.binance.com/fapi/v1/order?a=\u00f1&signature=deadbeef",
     ],
     ids=["mayusculas", "mixto", "espacio", "tab", "del", "no-ascii"],
 )
