@@ -38,6 +38,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
+import zlib
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
@@ -70,6 +71,26 @@ _RETRY_WAITS_S: Final = (2, 4, 8, 16)
 _USER_AGENT: Final = "sr-aurum/0.1 (+data-vision-sync)"
 _US_THRESHOLD: Final = 10**14  # un ts_ms real es ~1.7e12; en microsegundos, ~1.7e15
 _KLINE_1M_SPAN_MS: Final = BASE_STEP_MS - 1  # close_time - open_time de una vela de 1m
+
+# Topes de tamaño (A5 del security-reviewer v0.1). Un zip que se descomprime a
+# varios GB (bomba, o un dump legitimo de un par liquido) agota la memoria del
+# VPS, que en la Fase 5 comparte maquina con el bot; el checksum no protege,
+# viene del mismo host. Los numeros salen de dumps medidos, con margen:
+#
+# - CSV de klines 1m: un diario de BTCUSDT spot de 2024 mide 220 KB (1440
+#   filas); un mensual de 31 dias, ~6,8 MB, y con timestamps en µs (spot desde
+#   2025) ~5% mas. El tamaño no depende de la liquidez: son 44.640 filas como
+#   maximo. Tope 64 MiB: ~9 veces el mensual mas grande posible.
+# - CSV de aggTrades: solo PAXGUSDT (F1.11). Una fila de spot mide ~80 bytes.
+#   Estimacion alta, no medida: 300.000 aggTrades por dia en un mes de pico
+#   (el rally del oro de 2025) dan ~9,3 M filas y ~750 MB. Tope 2 GiB: ~2,7
+#   veces esa estimacion. Si un mes real lo supera, falla con DumpFormatError
+#   nombrando el tamaño, y se sube el tope a proposito.
+# - Respuesta HTTP: el zip de aggTrades comprime ~3:1, asi que el mas grande
+#   bajo el tope de 2 GiB de CSV pesa ~700 MB. Tope 1 GiB. Un zip de klines
+#   mensual pesa ~2,3 MB; funding y FRED, kilobytes.
+MAX_RESPONSE_BYTES: Final = 1 << 30  # 1 GiB
+MAX_CSV_BYTES: Final = {"klines": 64 << 20, "aggTrades": 2 << 30}  # 64 MiB y 2 GiB
 
 
 class FetchError(RuntimeError):
@@ -131,6 +152,20 @@ _urlopen = urllib.request.build_opener(_NoRedirect).open
 _sleep = time.sleep
 
 
+def _read_capped(resp, safe_url: str) -> bytes:
+    """El cuerpo, o `FetchError` si `Content-Length` o lo leido pasa `MAX_RESPONSE_BYTES`."""
+    declared = resp.headers.get("Content-Length")
+    if declared is not None:
+        if not declared.strip().isdigit():
+            raise FetchError(f"{safe_url}: Content-Length invalido: {declared!r}")
+        if int(declared) > MAX_RESPONSE_BYTES:
+            raise FetchError(f"{safe_url}: Content-Length {declared} > tope {MAX_RESPONSE_BYTES} bytes")
+    body = resp.read(MAX_RESPONSE_BYTES + 1)
+    if len(body) > MAX_RESPONSE_BYTES:
+        raise FetchError(f"{safe_url}: la respuesta pasa el tope de {MAX_RESPONSE_BYTES} bytes")
+    return body
+
+
 def urlopen_fetcher(url: str, *, timeout: float = 60.0) -> bytes | None:
     """
     GET con `urllib`. Devuelve None ante 404. SOLO para GET idempotentes: la
@@ -138,8 +173,9 @@ def urlopen_fetcher(url: str, *, timeout: float = 60.0) -> bytes | None:
 
     Reintenta hasta 4 veces (esperas de 2, 4, 8 y 16 s) solo ante errores de
     red o 5xx; un 4xx distinto de 404 falla de inmediato. Solo https y solo
-    hosts de `ALLOWED_HOSTS`; una redireccion es error. Los mensajes de error
-    no llevan el query string de la URL.
+    hosts de `ALLOWED_HOSTS`; una redireccion es error. Una respuesta de mas
+    de `MAX_RESPONSE_BYTES` es `FetchError`. Los mensajes de error no llevan
+    el query string de la URL.
     """
     _check_url(url)
     safe = redact_urls(url)
@@ -151,7 +187,7 @@ def urlopen_fetcher(url: str, *, timeout: float = 60.0) -> bytes | None:
                 final = resp.geturl()
                 if final != url:
                     raise FetchError(f"{safe}: la respuesta viene de otra URL: {redact_urls(final)!r}")
-                return resp.read()
+                return _read_capped(resp, safe)
         except urllib.error.HTTPError as e:
             if e.code == 404:
                 return None
@@ -312,11 +348,19 @@ def fetch_dump(ref: DumpRef, raw_dir: Path, *, http: Fetcher) -> FetchedDump | N
 
     if expected is None:
         # Unico caso sin verificacion: Binance no publica .CHECKSUM para este archivo.
+        # Sin checksum, al menos tiene que ser un zip integro (CRC de cada miembro):
+        # una pagina HTML con 200 o un zip truncado no se guarda ni queda como cache (A6).
         if zip_path.exists():
-            return FetchedDump(zip_path, _sha256(zip_path.read_bytes()), False)
+            cached = zip_path.read_bytes()
+            try:
+                _check_zip_integrity(cached, ref)
+                return FetchedDump(zip_path, _sha256(cached), False)
+            except DumpFormatError:
+                zip_path.unlink()  # roto en disco: se vuelve a bajar
         data = http(ref.url)
         if data is None:
             return None
+        _check_zip_integrity(data, ref)
         _atomic_write(zip_path, data)
         return FetchedDump(zip_path, _sha256(data), False)
 
@@ -345,12 +389,43 @@ _KLINE_COLS: Final = 12
 _AGG_COLS: Final = (7, 8)  # futuros: 7; spot agrega is_best_match
 
 
-def _read_rows(zip_path: Path) -> list[list[str]]:
-    with zipfile.ZipFile(zip_path) as zf:
-        names = [n for n in zf.namelist() if not n.endswith("/")]
-        if len(names) != 1 or not names[0].endswith(".csv"):
-            raise DumpFormatError(f"{zip_path.name}: se espera un solo CSV adentro, hay {names}")
-        text = zf.read(names[0]).decode("utf-8")
+# Un zip roto (pagina HTML con 200, transferencia truncada, CRC distinto) es un
+# error de datos de la serie, no un bug: DumpFormatError entra en _SERIES_ERRORS (A6).
+_ZIP_ERRORS: Final = (zipfile.BadZipFile, zlib.error, EOFError)
+
+
+def _csv_member(zf: zipfile.ZipFile, name: str, dataset: str) -> str:
+    """El unico miembro `.csv`, si su tamaño declarado no pasa `MAX_CSV_BYTES[dataset]`."""
+    members = [i for i in zf.infolist() if not i.filename.endswith("/")]
+    if len(members) != 1 or not members[0].filename.endswith(".csv"):
+        raise DumpFormatError(f"{name}: se espera un solo CSV adentro, hay {[i.filename for i in members]}")
+    # file_size es un tope duro: zipfile no entrega mas bytes que los declarados.
+    if members[0].file_size > MAX_CSV_BYTES[dataset]:
+        raise DumpFormatError(
+            f"{name}: el CSV descomprimido mide {members[0].file_size} bytes, "
+            f"tope {MAX_CSV_BYTES[dataset]} para {dataset}"
+        )
+    return members[0].filename
+
+
+def _check_zip_integrity(data: bytes, ref: DumpRef) -> None:
+    """Zip legible, un solo CSV bajo el tope, CRC correcto. Para zips sin `.CHECKSUM`."""
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as zf:
+            _csv_member(zf, ref.filename, ref.dataset)
+            bad = zf.testzip()
+    except _ZIP_ERRORS as e:
+        raise DumpFormatError(f"{ref.filename}: zip ilegible: {e}") from e
+    if bad is not None:
+        raise DumpFormatError(f"{ref.filename}: CRC distinto en {bad!r}")
+
+
+def _read_rows(zip_path: Path, dataset: str) -> list[list[str]]:
+    try:
+        with zipfile.ZipFile(zip_path) as zf:
+            text = zf.read(_csv_member(zf, zip_path.name, dataset)).decode("utf-8")
+    except _ZIP_ERRORS as e:
+        raise DumpFormatError(f"{zip_path.name}: zip ilegible: {e}") from e
     rows = [r for r in csv.reader(io.StringIO(text)) if r]
     if rows and not rows[0][0].strip().lstrip("-").isdigit():
         rows = rows[1:]  # cabecera: el primer campo no es numerico
@@ -380,7 +455,7 @@ def parse_klines(zip_path: Path) -> list[Candle]:
     Descarta `close_time` e `ignore` despues de esa verificacion.
     """
     out: list[Candle] = []
-    for i, r in enumerate(_read_rows(zip_path), start=1):
+    for i, r in enumerate(_read_rows(zip_path, "klines"), start=1):
         where = f"{zip_path.name} fila {i}"
         if len(r) != _KLINE_COLS:
             raise DumpFormatError(f"{where}: {len(r)} columnas, se esperan {_KLINE_COLS}")
@@ -425,7 +500,7 @@ def parse_agg_trades(zip_path: Path) -> pd.DataFrame:
     Precio y cantidad en enteros escalados (unidades 1e-8), igual que el
     store: quien necesite float divide en su borde.
     """
-    rows = _read_rows(zip_path)
+    rows = _read_rows(zip_path, "aggTrades")
     cols: dict[str, list] = {k: [] for k in ("agg_trade_id", "price", "qty", "first_trade_id",
                                               "last_trade_id", "ts_ms", "is_buyer_maker")}  # fmt: skip
     for i, r in enumerate(rows, start=1):
@@ -621,7 +696,14 @@ def sync_symbol(
         listed = True
         if not got.checksum_verified:
             unverified.append(ref.filename)
-        candles = parse_klines(got.path)
+        try:
+            candles = parse_klines(got.path)
+        except DumpFormatError:
+            # Sin .CHECKSUM nada dice que ese zip sea el publicado: no queda como
+            # cache para la corrida siguiente, que lo vuelve a bajar (A6).
+            if not got.checksum_verified:
+                got.path.unlink()
+            raise
         try:
             rep = insert_candles(conn, venue, symbol, candles)
         except CandleConflict as exc:

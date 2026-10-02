@@ -370,6 +370,52 @@ def test_parse_rejects_zip_with_several_files(tmp_path):
         parse_klines(p)
 
 
+def test_parse_rejects_a_csv_over_the_uncompressed_cap(tmp_path, monkeypatch):
+    """A5: el tope se mira en ZipInfo.file_size, antes de descomprimir."""
+    p = _write_zip(tmp_path, [_kline_row(i) for i in range(3)])
+    size = zipfile.ZipFile(p).infolist()[0].file_size
+    monkeypatch.setattr(dl, "MAX_CSV_BYTES", {"klines": size - 1, "aggTrades": 2 << 30})
+    with pytest.raises(DumpFormatError, match="tope"):
+        parse_klines(p)
+    monkeypatch.setattr(dl, "MAX_CSV_BYTES", {"klines": size, "aggTrades": 2 << 30})
+    assert len(parse_klines(p)) == 3  # justo en el tope, pasa
+
+
+@pytest.mark.parametrize("body", [b"<html>502 Bad Gateway</html>", None], ids=["html", "truncado"])
+def test_unreadable_zip_is_a_dump_format_error(tmp_path, body):
+    """A6: zipfile.BadZipFile no es error de serie; DumpFormatError si."""
+    good = _zip("x.zip", [_kline_row(0)])
+    p = tmp_path / "x.zip"
+    p.write_bytes(good[: len(good) // 2] if body is None else body)
+    with pytest.raises(DumpFormatError, match="zip ilegible"):
+        parse_klines(p)
+    with pytest.raises(DumpFormatError, match="zip ilegible"):
+        parse_agg_trades(p)
+
+
+def test_unverified_zip_with_bad_crc_is_not_written(tmp_path):
+    """A6: sin .CHECKSUM, un zip con el CRC roto no se guarda (ni queda como cache)."""
+    data = bytearray(_zip(_REF.filename, [_kline_row(i) for i in range(50)]))
+    data[60] ^= 0xFF  # un byte del contenido comprimido
+    http = FakeHttp({_REF.url: bytes(data), _REF.checksum_url: None})
+    with pytest.raises(DumpFormatError):
+        fetch_dump(_REF, tmp_path, http=http)
+    assert _leftovers(tmp_path) == []
+
+
+def test_broken_unverified_zip_on_disk_is_downloaded_again(tmp_path):
+    good, routes = _served()
+    routes[_REF.checksum_url] = None
+    zip_path = dump_path(_REF, tmp_path)
+    zip_path.parent.mkdir(parents=True)
+    zip_path.write_bytes(b"<html>no es un zip</html>")
+    http = FakeHttp(routes)
+    got = fetch_dump(_REF, tmp_path, http=http)
+    assert got is not None and not got.checksum_verified
+    assert _REF.url in http.calls
+    assert zip_path.read_bytes() == good
+
+
 # ---------------------------------------------------------------------------
 # parse_agg_trades
 # ---------------------------------------------------------------------------
@@ -438,8 +484,9 @@ def test_parse_agg_trades_rejects_bad_boolean(tmp_path):
 
 
 class _Resp:
-    def __init__(self, body: bytes, final_url: str) -> None:
+    def __init__(self, body: bytes, final_url: str, headers: dict | None = None) -> None:
         self.body, self.final_url = body, final_url
+        self.headers = {} if headers is None else headers
 
     def __enter__(self):
         return self
@@ -450,8 +497,8 @@ class _Resp:
     def geturl(self):
         return self.final_url
 
-    def read(self):
-        return self.body
+    def read(self, n: int = -1):
+        return self.body if n < 0 else self.body[:n]
 
 
 def _http_error(code: int) -> urllib.error.HTTPError:
@@ -586,6 +633,29 @@ def test_real_opener_does_not_follow_redirects():
         server.shutdown()
         server.server_close()
     assert hits == ["/a"]
+
+
+def test_fetcher_rejects_a_declared_content_length_over_the_cap(scripted):
+    """A5: no se lee el cuerpo si el Content-Length ya pasa el tope; sin reintento."""
+    scripted["script"] = [_Resp(b"ok", _URL, {"Content-Length": str(dl.MAX_RESPONSE_BYTES + 1)})]
+    with pytest.raises(FetchError, match="Content-Length"):
+        urlopen_fetcher(_URL)
+    assert (scripted["calls"], scripted["waits"]) == (1, [])
+
+
+def test_fetcher_caps_the_bytes_read_without_content_length(scripted, monkeypatch):
+    monkeypatch.setattr(dl, "MAX_RESPONSE_BYTES", 10)
+    scripted["script"] = [_Resp(b"x" * 10, _URL)]
+    assert urlopen_fetcher(_URL) == b"x" * 10
+    scripted["script"] = [_Resp(b"x" * 11, _URL)]
+    with pytest.raises(FetchError, match="tope"):
+        urlopen_fetcher(_URL)
+
+
+def test_size_caps_are_the_documented_numbers():
+    """Cambiar un tope es a proposito: el porque esta escrito junto a la constante."""
+    assert dl.MAX_RESPONSE_BYTES == 1 << 30
+    assert dl.MAX_CSV_BYTES == {"klines": 64 << 20, "aggTrades": 2 << 30}
 
 
 _SIGNED = "https://fapi.binance.com/fapi/v1/order?symbol=BTCUSDT&timestamp=1&signature=deadbeef"
@@ -908,6 +978,41 @@ def test_series_failure_does_not_stop_the_universe(market, tmp_path):
     f = result.failures[0]
     assert (f.where, f.symbol, f.error_type) == ("spot", "BTCUSDT", "ChecksumMismatch")
     assert "BTCUSDT-1m-2024-03-01.zip" in f.message
+
+
+def test_unverified_html_instead_of_zip_isolates_the_series_and_is_not_cached(market, tmp_path):
+    """
+    A6: .CHECKSUM en 404 y una pagina HTML con 200 en lugar del zip. Antes:
+    BadZipFile cortaba todo el sync y el archivo quedaba en disco para siempre.
+    """
+    routes: dict = {}
+    for sym in ("BTCUSDT", "ETHUSDT"):
+        for day in ("2024-03-01", "2024-03-02"):
+            _serve(routes, _day_ref(sym, day))
+    bad = _day_ref("BTCUSDT", "2024-03-01")
+    routes[bad.checksum_url] = None
+    routes[bad.url] = b"<html>502 Bad Gateway</html>"
+    raw = tmp_path / "raw"
+    result = _sync_universe(market, raw, FakeHttp(routes), ["BTCUSDT", "ETHUSDT"])
+    assert [r.symbol for r in result.reports] == ["ETHUSDT"]
+    assert [(f.symbol, f.error_type) for f in result.failures] == [("BTCUSDT", "DumpFormatError")]
+    assert not dump_path(bad, raw).exists()
+    _serve(routes, bad, checksum=False)  # en la corrida siguiente llega bien
+    http = FakeHttp(routes)
+    result = _sync_universe(market, raw, http, ["BTCUSDT", "ETHUSDT"])
+    assert result.failures == [] and bad.url in http.calls
+
+
+def test_unverified_zip_that_does_not_parse_is_removed(market, tmp_path):
+    """A6: zip integro pero con un CSV que no parsea: sin .CHECKSUM no queda en disco."""
+    ref = _d("2024-03-01")
+    routes: dict = {}
+    data = _zip(ref.filename, ["1709251200000,1,2"])  # 3 columnas
+    routes[ref.url], routes[ref.checksum_url] = data, None
+    raw = tmp_path / "raw"
+    with pytest.raises(DumpFormatError):
+        _sync(market, raw, FakeHttp(routes), since=date(2024, 3, 1), today=date(2024, 3, 2))
+    assert not dump_path(ref, raw).exists()
 
 
 def test_conflict_is_a_series_failure_naming_the_file(market, tmp_path):
