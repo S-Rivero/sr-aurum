@@ -74,7 +74,6 @@ VENUE_PATH: Final = {"spot": "spot", "usdm_perp": "futures/um"}  # catalogo, no 
 _RETRY_WAITS_S: Final = (2, 4, 8, 16)
 _USER_AGENT: Final = "sr-aurum/0.1 (+data-vision-sync)"
 _US_THRESHOLD: Final = 10**14  # un ts_ms real es ~1.7e12; en microsegundos, ~1.7e15
-_KLINE_1M_SPAN_MS: Final = BASE_STEP_MS - 1  # close_time - open_time de una vela de 1m
 
 # Topes de tamaño (A5 del security-reviewer v0.1). Un zip que se descomprime a
 # varios GB (bomba, o un dump legitimo de un par liquido) agota la memoria del
@@ -595,12 +594,16 @@ def parse_klines(zip_path: Path) -> ParsedKlines:
 
     - **Estructura** (cantidad de columnas, un numero que no parsea, mas de 8
       decimales, open_time fuera de la grilla o del rango, open y close en
-      unidades distintas): `DumpFormatError`, el archivo entero falla.
+      unidades distintas, `close_time - open_time` de exactamente k minutos
+      menos un tick con k > 1, que es una vela de otro intervalo):
+      `DumpFormatError`, el archivo entero falla.
     - **Valores** con la estructura valida (`close_time` que no es
-      `open_time + 59.999 ms`, OHLC incoherente, volumen o conteo negativo,
-      `taker_buy_volume > volume`): la fila va a `quarantined` tal como vino y
-      el resto del archivo sigue. Mas de `MAX_QUARANTINE_PER_FILE` filas asi
-      es `DumpFormatError`: un archivo roto, no velas sueltas.
+      `open_time + 59.999 ms` ni el de otro intervalo, OHLC incoherente,
+      volumen o conteo negativo, `taker_buy_volume > volume`): la fila va a
+      `quarantined` tal como vino y el resto del archivo sigue. Mas de
+      `MAX_QUARANTINE_PER_FILE` filas asi, o ninguna vela valida con al menos
+      una en cuarentena, es `DumpFormatError`: un archivo roto, no velas
+      sueltas.
 
     Una fila en cuarentena con el mismo minuto que una valida del mismo
     archivo no la tapa: la valida entra y la otra queda registrada.
@@ -635,8 +638,18 @@ def parse_klines(zip_path: Path) -> ParsedKlines:
         except (CandleInvalid, ValueError) as e:
             raise DumpFormatError(f"{where}: {e}") from e
         reasons: list[str] = []
-        expected_span = (_KLINE_1M_SPAN_MS + 1) * 1000 - 1 if open_us else _KLINE_1M_SPAN_MS
-        if close_raw - int(r[0]) != expected_span:
+        step = BASE_STEP_MS * 1000 if open_us else BASE_STEP_MS  # 1 minuto en la unidad del archivo
+        span = close_raw - int(r[0])
+        # Un span de exactamente k minutos menos un tick (k > 1) es una vela
+        # bien formada de otro intervalo (1h, 4h, 1d, 1w...): el dump entero
+        # es de otro intervalo. Estructura, no valor: nunca cuarentena (A1).
+        minutes, rest = divmod(span + 1, step)
+        if rest == 0 and minutes > 1:
+            raise DumpFormatError(
+                f"{where}: open/close {r[0]}/{r[6]} es una vela de {minutes} minutos: "
+                "dump de otro intervalo, no de 1m"
+            )
+        if span != step - 1:
             reasons.append(f"open/close {r[0]}/{r[6]} no es una vela de 1m")
         try:
             validate_candle(candle)
@@ -654,6 +667,15 @@ def parse_klines(zip_path: Path) -> ParsedKlines:
             f"{zip_path.name}: {len(quarantined)} filas con valores imposibles, tope "
             f"{MAX_QUARANTINE_PER_FILE} por archivo: archivo roto, no velas sueltas "
             f"(primera: fila {first.row}: {first.reason})"
+        )
+    if quarantined and not candles:
+        # Ninguna vela valida: no son velas sueltas rotas sino un archivo que no
+        # es lo que dice ser. Ingerirlo dejaria 0 velas marcadas como hechas
+        # para siempre (A1).
+        first = quarantined[0]
+        raise DumpFormatError(
+            f"{zip_path.name}: 0 velas validas y {len(quarantined)} en cuarentena: "
+            f"archivo roto, no velas sueltas (primera: fila {first.row}: {first.reason})"
         )
     return ParsedKlines(candles=candles, quarantined=quarantined)
 

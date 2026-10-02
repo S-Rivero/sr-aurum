@@ -229,6 +229,11 @@ Elegido: **las tres, en capas distintas, y ninguna rellena.**
      sueltas, y falla entero. En la corrida real cada archivo roto tenia una
      sola fila; un mensual tiene hasta 44.640 (10 es el 0,02%), y una falla
      sistematica rompe todas (un diario de 1h: 24 filas).
+   - **Otro intervalo es estructura (2026-10-02, revision de seguridad A1).**
+     Un `close_time - open_time` de exactamente k minutos menos un tick con
+     k > 1 (1h, 4h, 1d, 1w...) falla el archivo desde la primera fila, y un
+     archivo con 0 velas validas y alguna en cuarentena tambien falla entero:
+     un dump de 1d (una fila) no puede quedar ingerido con 0 velas.
    - **Mismo minuto, una fila valida y una imposible en el mismo archivo:**
      la valida entra y la otra queda en cuarentena. El minuto no es hueco
      (Binance publico una vela valida para el) y la fila rota queda

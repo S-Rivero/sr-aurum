@@ -312,15 +312,34 @@ def test_parse_rejects_non_multiple_of_1000_microseconds(tmp_path):
         parse_klines(_write_zip(tmp_path, [",".join(row)]))
 
 
-def test_parse_rejects_other_interval(tmp_path):
+@pytest.mark.parametrize("us", [False, True], ids=["ms", "us"])
+@pytest.mark.parametrize(
+    ("minutes", "n_rows"),
+    [(60, 24), (240, 1), (240, 6), (1_440, 1), (10_080, 1), (3, 2)],
+    ids=["1h-x24", "4h-x1", "4h-x6", "1d-x1", "1w-x1", "3m-x2"],
+)
+def test_parse_rejects_other_interval(tmp_path, us, minutes, n_rows):
     """
-    Un dump de 1h tiene timestamps en la grilla de 1m: lo ve close_time, no la
-    grilla. Cada fila sola seria cuarentena; todas juntas pasan el tope y el
-    archivo falla entero (un diario de 1h tiene 24 filas).
+    Un dump de otro intervalo tiene timestamps en la grilla de 1m: lo ve
+    close_time, no la grilla. Un span de exactamente k minutos menos un tick
+    (k > 1) es estructura, no valor: el archivo falla entero desde la primera
+    fila, aunque tenga una sola (un diario de 1d), y nunca queda ingerido como
+    "todo en cuarentena" con 0 velas (A1).
     """
-    rows = [_kline_row(60 * h, span_ms=3_599_999) for h in range(24)]
-    with pytest.raises(DumpFormatError, match=r"24 filas con valores imposibles.*vela de 1m"):
+    rows = [_kline_row(minutes * h, us=us, span_ms=minutes * 60_000 - 1) for h in range(n_rows)]
+    expected = rf"fila 1: .*vela de {minutes} minutos: dump de otro intervalo"
+    with pytest.raises(DumpFormatError, match=expected):
         parse_klines(_write_zip(tmp_path, rows))
+
+
+def test_a_file_with_only_quarantined_rows_fails(tmp_path):
+    """A1: 0 velas validas y al menos una en cuarentena no es velas sueltas rotas."""
+    bad = _kline_row(0).split(",")
+    bad[6] = str(int(bad[6]) - 46_000)  # span de 13,999 s: valor imposible, no otro intervalo
+    with pytest.raises(DumpFormatError, match=r"0 velas validas y 1 en cuarentena.*fila 1:"):
+        parse_klines(_write_zip(tmp_path, [",".join(bad)]))
+    parsed = parse_klines(_write_zip(tmp_path, [",".join(bad), _kline_row(1)]))
+    assert (len(parsed.candles), len(parsed.quarantined)) == (1, 1)
 
 
 @pytest.mark.parametrize("us", [False, True], ids=["ms", "us"])
@@ -328,16 +347,18 @@ def test_close_time_span_of_1m_is_exact(tmp_path, us):
     """
     ms: close - open == 59_999. µs: == 59_999_999. Un tick de mas o de menos
     no es una vela de 1m: va a cuarentena (D5 punto 6), nunca a las velas.
+    La segunda fila, valida, evita que el archivo falle por no tener ninguna.
     """
     row = _kline_row(0, us=us).split(",")
+    good = _kline_row(1, us=us)
     span = int(row[6]) - int(row[0])
     assert span == (59_999_999 if us else 59_999)
     assert len(parse_klines(_write_zip(tmp_path, [",".join(row)])).candles) == 1
     for delta in (-1, 1):
         bad = row.copy()
         bad[6] = str(int(row[6]) + delta)
-        parsed = parse_klines(_write_zip(tmp_path, [",".join(bad)]))
-        assert parsed.candles == []
+        parsed = parse_klines(_write_zip(tmp_path, [",".join(bad), good]))
+        assert [c.ts_ms for c in parsed.candles] == [_T0 + 60_000]
         (q,) = parsed.quarantined
         assert "vela de 1m" in q.reason and q.ts_ms == _T0
 
@@ -352,7 +373,7 @@ def test_parse_rejects_wrong_column_count_and_quarantines_ohlc(tmp_path):
     with pytest.raises(DumpFormatError, match="columnas"):
         parse_klines(_write_zip(tmp_path, [_kline_row(0) + ",extra"]))
     incoherent = _kline_row(0).replace("73072.41000000", "1.00000000", 1)  # high < open
-    (q,) = parse_klines(_write_zip(tmp_path, [incoherent])).quarantined
+    (q,) = parse_klines(_write_zip(tmp_path, [incoherent, _kline_row(1)])).quarantined
     assert "OHLC" in q.reason
 
 
@@ -385,8 +406,8 @@ def test_invalid_row_is_a_dump_format_error_not_an_integrity_error(tmp_path, row
 
 def test_taker_over_volume_by_one_unit_never_reaches_candles(tmp_path):
     """M11: taker > volume por 1e-8 es un valor imposible: cuarentena, no vela."""
-    parsed = parse_klines(_write_zip(tmp_path, [_row_with(_T0, taker="42.31188001")]))
-    assert parsed.candles == []
+    parsed = parse_klines(_write_zip(tmp_path, [_row_with(_T0, taker="42.31188001"), _kline_row(1)]))
+    assert [c.ts_ms for c in parsed.candles] == [_T0 + 60_000]
     assert "taker_buy_volume" in parsed.quarantined[0].reason
 
 
