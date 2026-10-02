@@ -201,6 +201,13 @@ publicos. Detalle en `docs/reportes_agentes/security-reviewer/`.
   `sync`: convertirlo en `DumpFormatError`.
 - **A25 (v0.4).** El mensaje de rechazo de URL puede dejar ver parte de un
   password con `/`, `?` o `#`: mostrar solo el host.
+- **Cuarentena A4.** El motivo de cuarentena se arma con texto crudo de la
+  fila: armarlo con los enteros parseados, imprimir con `repr()` y poner tope
+  de largo a `raw_row` (`CHECK (length(raw_row) <= 1024)`).
+- **Cuarentena A5.** Tope de cuarentena por serie y mes, o alerta, ademas del
+  tope por archivo.
+- **Cuarentena A6.** Validar que `open_time` caiga dentro del periodo del
+  archivo (dia o mes del `DumpRef`), para velas y cuarentena.
 
 ---
 
