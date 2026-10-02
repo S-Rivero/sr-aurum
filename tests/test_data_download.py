@@ -737,12 +737,66 @@ def test_parse_agg_trades_spot_and_futures(tmp_path):
         name="PAXGUSDT-aggTrades-2025-01.zip",
     )
     df = parse_agg_trades(spot)
-    assert df["ts_ms"].tolist() == [_T0, _T0 + 5]
+    assert df["ts_us"].tolist() == [_T0 * 1000, _T0 * 1000 + 5000]
     assert df["price"].tolist() == [215_010_000_000, 215_020_000_000]
     assert df["qty"].tolist() == [SCALE // 2, SCALE // 4]
     assert df["is_buyer_maker"].tolist() == [True, False]
     fut = _write_zip(tmp_path, [f"1,100.5,2,1,1,{_T0},false"], name="BTCUSDT-aggTrades-2024-03.zip")
     assert parse_agg_trades(fut)["is_buyer_maker"].tolist() == [False]
+
+
+def test_parse_agg_trades_keeps_sub_millisecond_microseconds(tmp_path):
+    """
+    Spot desde 2025-01: `transact_time` en µs con precision sub-milisegundo
+    (forma de la fila 1 real de PAXGUSDT-aggTrades-2025-01). Se conserva
+    exacto en `ts_us`; un dump en ms sale multiplicado por 1000.
+    """
+    us = _write_zip(
+        tmp_path,
+        [
+            "11026526,2633.00000000,0.00190000,15391330,15391330,1735689603378830,True,True",
+            "11026527,2634.00000000,0.03960000,15391331,15391331,1735689607401281,False,True",
+        ],
+        name="PAXGUSDT-aggTrades-2025-01.zip",
+    )
+    df = parse_agg_trades(us)
+    assert df["ts_us"].tolist() == [1735689603378830, 1735689607401281]
+    assert df["agg_trade_id"].tolist() == [11026526, 11026527]
+    ms = _write_zip(
+        tmp_path,
+        ["10675067,2637.00000000,0.00880000,14781931,14781931,1733011221899,True,True"],
+        name="PAXGUSDT-aggTrades-2024-12.zip",
+    )
+    assert parse_agg_trades(ms)["ts_us"].tolist() == [1733011221899000]
+
+
+@pytest.mark.parametrize("first,second", [(_T0, _T0 * 1000 + 1), (_T0 * 1000, _T0 + 1)])
+def test_parse_agg_trades_rejects_mixed_units_in_one_file(tmp_path, first, second):
+    p = _write_zip(
+        tmp_path,
+        [f"1,100.5,2,1,1,{first},true,true", f"2,100.5,2,2,2,{second},false,true"],
+        name="X-aggTrades-2024-03.zip",
+    )
+    with pytest.raises(DumpFormatError, match="fila 2 transact_time.*unidades mezcladas"):
+        parse_agg_trades(p)
+
+
+@pytest.mark.parametrize("ts", [_T0 // 1000, 4_102_444_800_000_000])  # segundos; 2100 en µs
+def test_parse_agg_trades_rejects_time_out_of_range(tmp_path, ts):
+    p = _write_zip(tmp_path, [f"1,100.5,2,1,1,{ts},true,true"], name="X-aggTrades-2024-03.zip")
+    with pytest.raises(DumpFormatError, match="fuera de rango"):
+        parse_agg_trades(p)
+
+
+@pytest.mark.parametrize("second_id", [1, 0])
+def test_parse_agg_trades_rejects_ids_that_do_not_increase(tmp_path, second_id):
+    p = _write_zip(
+        tmp_path,
+        [f"1,100.5,2,1,1,{_T0},true,true", f"{second_id},100.5,2,2,2,{_T0 + 1},false,true"],
+        name="X-aggTrades-2024-03.zip",
+    )
+    with pytest.raises(DumpFormatError, match="fila 2: agg_trade_id"):
+        parse_agg_trades(p)
 
 
 _WIDE = "12345678901.12345678"  # 19 digitos significativos: float64 no los representa

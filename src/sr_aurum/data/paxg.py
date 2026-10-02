@@ -48,6 +48,7 @@ from sr_aurum.data.resample import resample
 from sr_aurum.data.timeframes import BASE_STEP_MS, DAY_MS, fmt_ms
 
 HOUR_MS: Final = 3_600_000
+HOUR_US: Final = HOUR_MS * 1000  # aggTrades llega en µs (`parse_agg_trades`)
 MINUTES_PER_DAY: Final = DAY_MS // BASE_STEP_MS
 
 VENUE: Final = "spot"
@@ -211,16 +212,19 @@ def effective_spread(agg_trades: pd.DataFrame) -> pd.DataFrame:
     Indice: apertura de la hora (`DatetimeIndex` UTC). `attrs["method"]`
     nombra el metodo para el informe.
     """
-    missing = [c for c in ("ts_ms", "price", "is_buyer_maker") if c not in agg_trades.columns]
+    missing = [c for c in ("ts_us", "price", "is_buyer_maker") if c not in agg_trades.columns]
     if missing:
         raise ValueError(f"aggTrades: faltan columnas {missing}")
-    order = ["ts_ms", "agg_trade_id"] if "agg_trade_id" in agg_trades.columns else ["ts_ms"]
+    # Orden de los trades: por tiempo y, a igualdad, por `agg_trade_id`, que
+    # crece estrictamente. El tiempo es en µs (`ts_us`): los dumps en ms ya
+    # vienen multiplicados por 1000, asi que la hora UTC es la misma.
+    order = ["ts_us", "agg_trade_id"] if "agg_trade_id" in agg_trades.columns else ["ts_us"]
     df = agg_trades.sort_values(order, kind="stable")
-    ts = df["ts_ms"].to_numpy(dtype=np.int64)
+    ts = df["ts_us"].to_numpy(dtype=np.int64)
     price = df["price"].to_numpy(dtype=np.int64)
     # +1 comprador agresor (paga el ask), -1 vendedor agresor (cobra el bid).
     side = np.where(df["is_buyer_maker"].to_numpy(dtype=bool), -1, 1)
-    hour = ts // HOUR_MS * HOUR_MS
+    hour = ts // HOUR_US * HOUR_US
 
     switch = np.zeros(len(df), dtype=bool)
     sample = np.zeros(len(df), dtype=np.int64)
@@ -259,7 +263,7 @@ def effective_spread(agg_trades: pd.DataFrame) -> pd.DataFrame:
             "spread_bps": spread_scaled / mean_price * 1e4,
         },
         index=pd.DatetimeIndex(
-            pd.to_datetime(switches.index.to_numpy(np.int64), unit="ms", utc=True), name="hour"
+            pd.to_datetime(switches.index.to_numpy(np.int64), unit="us", utc=True), name="hour"
         ),
     )
     out.attrs["method"] = SPREAD_METHOD

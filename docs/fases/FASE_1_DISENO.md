@@ -709,6 +709,11 @@ def sync_universe(conn, universe: list[UniverseEntry], *, raw_dir: Path,
 - `parse_agg_trades` devuelve precio y cantidad como enteros escalados
   (unidades 1e-8), igual que el store; quien necesite `float` divide en su
   borde. Acepta 7 columnas (futuros) u 8 (spot, con `is_best_match`).
+  El tiempo sale en `ts_us` (µs enteros exactos): desde 2025-01 spot trae
+  `transact_time` en µs con precision sub-milisegundo, y un dump en ms se
+  multiplica por 1000; `effective_spread` agrupa por hora UTC sobre `ts_us`
+  y ordena por `(ts_us, agg_trade_id)`. Unidades mezcladas en un archivo,
+  tiempo fuera de rango o `agg_trade_id` que no crece: `DumpFormatError`.
 - `sync_symbol` planifica `[since, min(until, today))`. Para cada ref del
   plan: si el archivo esta en `ingest_log` (por `venue, symbol, dataset,
   filename`), **se saltea sin mirar el disco ni la red**: los dumps son

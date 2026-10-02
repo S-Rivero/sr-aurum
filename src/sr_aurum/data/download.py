@@ -729,29 +729,65 @@ def parse_klines(zip_path: Path) -> ParsedKlines:
 _BOOL: Final = {"true": True, "false": False}
 
 
+# Rango plausible de `transact_time` en µs: el mismo que `validate_candle` usa
+# para las velas (2017-07-14 a 2100-01-01, exclusivo), en la unidad de aggTrades.
+_AGG_MIN_TS_US: Final = 1_500_000_000_000_000
+_AGG_MAX_TS_US: Final = 4_102_444_800_000_000
+
+
 def parse_agg_trades(zip_path: Path) -> pd.DataFrame:
     """
     aggTrades como DataFrame para las mediciones de PAXG. No entra al store.
 
     Precio y cantidad en enteros escalados (unidades 1e-8), igual que el
     store: quien necesite float divide en su borde.
+
+    El tiempo sale en `ts_us`, microsegundos enteros exactos. Desde 2025-01
+    Binance publica spot en µs y el `transact_time` de aggTrades trae
+    precision sub-milisegundo (no es multiplo de 1000): pasarlo a ms perderia
+    informacion. Un dump en ms se multiplica por 1000, que es exacto y no
+    inventa precision (los tres ultimos digitos quedan en cero). La unidad se
+    detecta por magnitud en la primera fila y el archivo entero tiene que
+    estar en esa unidad: mezclar es `DumpFormatError`, igual que un tiempo
+    fuera de rango o un `agg_trade_id` que no crece estrictamente.
     """
     rows = _read_rows(zip_path, "aggTrades")
     cols: dict[str, list] = {k: [] for k in ("agg_trade_id", "price", "qty", "first_trade_id",
-                                              "last_trade_id", "ts_ms", "is_buyer_maker")}  # fmt: skip
+                                              "last_trade_id", "ts_us", "is_buyer_maker")}  # fmt: skip
+    file_in_us: bool | None = None
+    prev_id: int | None = None
     for i, r in enumerate(rows, start=1):
         where = f"{zip_path.name} fila {i}"
         if len(r) not in _AGG_COLS:
             raise DumpFormatError(f"{where}: {len(r)} columnas, se esperan {_AGG_COLS}")
         try:
-            cols["agg_trade_id"].append(int(r[0]))
+            agg_id = int(r[0])
             cols["price"].append(to_scaled(r[1], field="price"))
             cols["qty"].append(to_scaled(r[2], field="qty"))
             cols["first_trade_id"].append(int(r[3]))
             cols["last_trade_id"].append(int(r[4]))
         except (CandleInvalid, ValueError) as e:
             raise DumpFormatError(f"{where}: {e}") from e
-        cols["ts_ms"].append(_to_ms(r[5], where=f"{where} transact_time")[0])
+        if prev_id is not None and agg_id <= prev_id:
+            raise DumpFormatError(f"{where}: agg_trade_id {agg_id} no crece (anterior {prev_id})")
+        prev_id = agg_id
+        cols["agg_trade_id"].append(agg_id)
+        try:
+            ts = int(r[5])
+        except ValueError:
+            raise DumpFormatError(f"{where} transact_time: timestamp no entero {r[5]!r}") from None
+        in_us = ts > _US_THRESHOLD
+        if file_in_us is None:
+            file_in_us = in_us
+        elif in_us != file_in_us:
+            raise DumpFormatError(
+                f"{where} transact_time: {ts} en {'µs' if in_us else 'ms'}, el archivo venia en "
+                f"{'µs' if file_in_us else 'ms'}: unidades mezcladas"
+            )
+        ts_us = ts if in_us else ts * 1000
+        if not _AGG_MIN_TS_US <= ts_us < _AGG_MAX_TS_US:
+            raise DumpFormatError(f"{where} transact_time: {ts} fuera de rango")
+        cols["ts_us"].append(ts_us)
         flag = _BOOL.get(r[6].strip().lower())
         if flag is None:
             raise DumpFormatError(f"{where}: is_buyer_maker no booleano: {r[6]!r}")

@@ -20,7 +20,7 @@ import pytest
 
 from sr_aurum.data.candles import SCALE, Candle, insert_candles
 from sr_aurum.data.cli import main
-from sr_aurum.data.download import DumpRef, dump_path
+from sr_aurum.data.download import DumpRef, dump_path, parse_agg_trades
 from sr_aurum.data.external import DailyBar, insert_daily
 from sr_aurum.data.manifest import ExternalSeries
 from sr_aurum.data.paxg import (
@@ -191,7 +191,7 @@ def _trades(start: str, mids: np.ndarray, spread: float, seed: int) -> pd.DataFr
             "agg_trade_id": np.arange(len(mids), dtype=np.int64),
             "price": np.round(price * SCALE).astype(np.int64),
             "qty": np.full(len(mids), SCALE, dtype=np.int64),
-            "ts_ms": t0 + 1000 * np.arange(len(mids), dtype=np.int64),
+            "ts_us": t0 * 1000 + 1_000_000 * np.arange(len(mids), dtype=np.int64),
             "is_buyer_maker": seller,
         }
     )
@@ -228,7 +228,7 @@ def test_effective_spread_without_alternation_is_nan_and_never_crosses_hours():
         {
             "agg_trade_id": [1, 2, 3],
             "price": [100 * SCALE, 101 * SCALE, 101 * SCALE],
-            "ts_ms": [t, t + 1000, t + 2000],
+            "ts_us": [t * 1000, (t + 1000) * 1000, (t + 2000) * 1000],
             "is_buyer_maker": [True, False, False],
         }
     )
@@ -243,6 +243,43 @@ def test_effective_spread_orders_by_time_before_pairing():
     trades = _trades("2024-01-08 10:00", np.full(200, 2000.0), 0.50, seed=4)
     shuffled = trades.sample(frac=1.0, random_state=5)
     pd.testing.assert_frame_equal(effective_spread(shuffled), effective_spread(trades))
+
+
+def _us_rows(ms_rows: list[str], offsets: list[int]) -> list[str]:
+    """Las mismas filas con `transact_time` en µs mas un resto sub-milisegundo (spot desde 2025-01)."""
+    out = []
+    for row, off in zip(ms_rows, offsets, strict=True):
+        f = row.split(",")
+        f[5] = str(int(f[5]) * 1000 + off)
+        out.append(",".join(f))
+    return out
+
+
+def test_effective_spread_groups_the_same_hours_from_a_ms_and_a_us_dump(tmp_path):
+    """
+    Los mismos trades, un dump en ms y otro en µs con resto sub-milisegundo
+    (que no cambia ni el milisegundo ni el orden), dan el mismo spread por
+    hora. Incluye un trade a las 10:59:59.999 y uno a las 11:00:00.000: el
+    resto en µs no los cambia de hora.
+    """
+    t = day_ms(date(2025, 1, 6)) + 10 * 3_600_000
+    times = [t + 1000, t + 2000, t + 2000, t + 3_599_999, t + 3_600_000, t + 3_601_000, t + 3_602_000]
+    ms_rows = [
+        f"{100 + i},{2010.25 if i % 2 else 2009.75},0.01,{i},{i},{ts},{str(i % 2 == 0)},True"
+        for i, ts in enumerate(times)
+    ]
+    us_rows = _us_rows(ms_rows, [378, 830, 999, 999, 0, 401, 281])
+    folder = tmp_path / "agg"
+    folder.mkdir()
+    zips = []
+    for name, rows in (("ms.zip", ms_rows), ("us.zip", us_rows)):
+        with zipfile.ZipFile(folder / name, "w") as zf:
+            zf.writestr(name.removesuffix(".zip") + ".csv", "\n".join(rows) + "\n")
+        zips.append(folder / name)
+    from_ms, from_us = (effective_spread(parse_agg_trades(z)) for z in zips)
+    pd.testing.assert_frame_equal(from_ms, from_us)
+    assert list(from_us.index) == [_ts("2025-01-06 10:00"), _ts("2025-01-06 11:00")]
+    assert list(from_us["trades"]) == [4, 3]
 
 
 # ---------------------------------------------------------------------------
@@ -551,6 +588,20 @@ def test_paxg_report_accepts_consecutive_days(stores):
     _agg_file(stores["raw"], "PAXGUSDT-aggTrades-2024-01-13.zip", _agg_rows("2024-01-13", 10))
     text = _report(stores)
     assert "Fuente: 2 archivos" in text
+    assert "| spread por hora, bps (todas) | 2 |" in text
+
+
+def test_paxg_report_reads_a_ms_dump_and_a_us_dump_together(stores):
+    """
+    Un mes en ms (antes de 2025) y otro en µs con resto sub-milisegundo (desde
+    2025-01, la corrida real fallaba ahi): los dos entran y cada uno cae en
+    su hora UTC.
+    """
+    us = _us_rows(_agg_rows("2024-01-13", 10), [378, 830, 401, 281, 230, 999, 1, 0, 500, 777])
+    _agg_file(stores["raw"], "PAXGUSDT-aggTrades-2024-01-13.zip", us)
+    text = _report(stores)
+    assert "Fuente: 2 archivos" in text
+    assert "entre 2024-01-12 10:00 y 2024-01-13 10:00 UTC" in text
     assert "| spread por hora, bps (todas) | 2 |" in text
 
 
