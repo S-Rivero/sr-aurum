@@ -25,16 +25,21 @@ series:
   - {source: csv, symbol: GC_F, name: "Oro COMEX continuo (control opcional)", kind: price, role: control}
 
   # Energia. EIA publica los precios spot diarios una vez por semana: lag 14.
-  - {source: fred, symbol: DCOILWTICO, name: "WTI spot", kind: price, role: crossval, publication_lag_days: 14}
-  - {source: fred, symbol: DCOILBRENTEU, name: "Brent spot", kind: price, role: crossval, publication_lag_days: 14}
-  - {source: fred, symbol: DHHNGSP, name: "Henry Hub gas natural spot", kind: price, role: crossval, publication_lag_days: 14}
+  # WTI y Brent: FRED tiene saltos de 11 a 14 dias en 1994-2002 (datos faltantes
+  # de la fuente); se aceptan hasta 14 para no perder la historia previa.
+  - {source: fred, symbol: DCOILWTICO, name: "WTI spot", kind: price, role: crossval, publication_lag_days: 14, max_gap_days: 14}
+  - {source: fred, symbol: DCOILBRENTEU, name: "Brent spot", kind: price, role: crossval, publication_lag_days: 14, max_gap_days: 14}
+  # Henry Hub: hasta 2007-03 la serie de FRED tiene saltos de hasta 41 dias (5% de
+  # los pasos de mas de 4 dias): no es diaria. Diaria desde 2007-03-27.
+  - {source: fred, symbol: DHHNGSP, name: "Henry Hub gas natural spot", kind: price, role: crossval, publication_lag_days: 14, daily_since: 2007-03-27}
   # Tasas y volatilidad: cierre de mercado del dia.
   - {source: fred, symbol: DGS10, name: "Treasury 10 anios", kind: yield, role: crossval}
   - {source: fred, symbol: DGS2, name: "Treasury 2 anios", kind: yield, role: crossval}
   - {source: fred, symbol: VIXCLS, name: "VIX", kind: level, role: crossval}
   # Monedas. H.10 de la Fed: semanal, los lunes, con la semana anterior: lag 14.
   - {source: fred, symbol: DEXUSEU, name: "USD por EUR", kind: price, role: crossval, publication_lag_days: 14}
-  - {source: fred, symbol: DEXJPUS, name: "JPY por USD", kind: price, role: crossval, publication_lag_days: 14}
+  # JPY: mercado cerrado 18 dias tras el fin de Bretton Woods (1971-08).
+  - {source: fred, symbol: DEXJPUS, name: "JPY por USD", kind: price, role: crossval, publication_lag_days: 14, daily_since: 1971-08-31}
   - {source: fred, symbol: DEXUSUK, name: "USD por GBP", kind: price, role: crossval, publication_lag_days: 14}
   - {source: fred, symbol: DTWEXBGS, name: "Dolar amplio (indice)", kind: price, role: crossval, publication_lag_days: 14}
   # CAD (moneda ligada a materias primas) y CHF (refugio). Reemplazan al cobre y
@@ -44,10 +49,13 @@ series:
   # Indices de acciones: cierre de mercado del dia.
   # Sin S&P 500: Stooq renombro ^SPX a ^USLC y no esta confirmado que sea el mismo
   # indice. Las acciones de EE.UU. las cubre NASDAQCOM.
-  - {source: fred, symbol: NIKKEI225, name: "Nikkei 225", kind: price, role: crossval}
+  # Nikkei: Golden Week de 2019 (entronizacion), 11 dias sin sesion.
+  - {source: fred, symbol: NIKKEI225, name: "Nikkei 225", kind: price, role: crossval, max_gap_days: 12}
   - {source: fred, symbol: NASDAQCOM, name: "Nasdaq Composite", kind: price, role: crossval}
   - {source: stooq, symbol: ^DAX, name: "DAX", kind: price, role: crossval}
   - {source: stooq, symbol: ^FTM, name: "FTSE 250", kind: price, role: crossval}
   # Metales. Sin cobre (HG.F) ni platino (PL.F): Stooq no ofrece descarga de
   # esos futuros continuos.
-  - {source: stooq, symbol: XAGUSD, name: "Plata spot", kind: price, role: crossval}
+  # Plata: hasta 1963-06 Stooq trae puntos esporadicos (686 saltos de mas de 10
+  # dias desde 1792). Diaria desde 1963-06-13 (mediana 1 dia, maximo 6).
+  - {source: stooq, symbol: XAGUSD, name: "Plata spot", kind: price, role: crossval, daily_since: 1963-06-13}

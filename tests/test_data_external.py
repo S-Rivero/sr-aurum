@@ -213,6 +213,21 @@ def test_stooq_format_errors_name_the_problem(text, match):
         parse_stooq_csv(text)
 
 
+def test_stooq_rows_without_volume_under_a_volume_header_are_read():
+    """
+    Stooq dejo de publicar el volumen del FTSE 250 (^FTM) en 2016-08: desde ahi
+    las filas traen 5 columnas bajo una cabecera con Volume. Se leen; el
+    volumen no se usa. Una fila de 4 o de 7 columnas sigue siendo error.
+    """
+    header = "Date,Open,High,Low,Close,Volume"
+    bars = parse_stooq_csv(_stooq("2016-08-10,10,12,9,11,293887680", "2016-08-11,11,13,10,12", header=header))
+    assert [b.close for b in bars] == [11 * 10**8, 12 * 10**8]
+    with pytest.raises(DumpFormatError, match="4 columnas, se esperan 6"):
+        parse_stooq_csv(_stooq("2016-08-11,11,13,10", header=header))
+    with pytest.raises(DumpFormatError, match="7 columnas, se esperan 6"):
+        parse_stooq_csv(_stooq("2016-08-11,11,13,10,12,5,1", header=header))
+
+
 def test_stooq_error_names_the_series_and_row():
     with pytest.raises(DumpFormatError, match=r"stooq:XAGUSD fila 3"):
         parse_stooq_csv(_stooq("2024-03-14,1,1,1,1", "2024-03-15,1,1,1,x"), name="stooq:XAGUSD")

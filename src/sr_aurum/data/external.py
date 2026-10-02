@@ -111,7 +111,10 @@ def parse_stooq_csv(text: str, *, name: str = "stooq") -> list[DailyBar]:
     bars: list[DailyBar] = []
     for i, r in enumerate(rows[1:], start=2):
         where = f"{name} fila {i}"
-        if len(r) != len(header):
+        # Con Volume en la cabecera, la fila puede venir sin el (Stooq dejo de
+        # publicar el volumen del FTSE 250 en 2016-08). El volumen no se usa.
+        allowed = (len(header), 5) if len(header) == 6 else (len(header),)
+        if len(r) not in allowed:
             raise DumpFormatError(f"{where}: {len(r)} columnas, se esperan {len(header)}")
         values = {k: v.strip() for k, v in zip(_OHLC, r[1:5], strict=True)}
         if not any(values.values()):
