@@ -294,6 +294,12 @@ pago con IPv4 estatica. Ver `docs/ROADMAP.md`.
 - Como se formaliza el objetivo de cada sleeve: que significa "priorizar
   acierto" sin mirar la tasa de acierto sola (ROADMAP seccion 3), y si el
   reparto 75/25 se mantiene con la nueva definicion de sleeve.
+- Si se suman divisas operables al universo (EUR, GBP, etc. en Binance), para
+  decidir antes o al comienzo de la Fase 6 con una investigacion propia, como
+  la del universo: que pares ofrece Binance de verdad (EUR/USDT no es el
+  EUR/USD interbancario), si las comisiones dejan margen con movimientos
+  diarios de ~0,5%, y liquidez y spread. Si una divisa pasa a operable, sale
+  del set de validacion cruzada.
 - Tabla de fees vigente y escenario sin la promo de 0% maker.
 - Tolerancia numerica de reconciliacion, por activo.
 - Politica de cuantizacion del ledger: `Decimal` con `quantize` a la precision
