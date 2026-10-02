@@ -460,6 +460,35 @@ def test_the_bounded_read_rejects_a_csv_over_the_cap_whatever_file_size_says(tmp
         parse_klines(p)
 
 
+@pytest.mark.parametrize("method", [zipfile.ZIP_BZIP2, zipfile.ZIP_LZMA], ids=["bzip2", "lzma"])
+def test_only_deflate_or_stored_members_are_opened(tmp_path, monkeypatch, method):
+    """
+    B3: solo deflate respeta el `n` de `read(n)`; bzip2 y lzma descomprimen el
+    bloque entero antes de recortar. Se rechazan sin abrir el miembro, tanto al
+    parsear como en el chequeo de integridad de un zip sin .CHECKSUM.
+    """
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=method) as zf:
+        zf.writestr("BTCUSDT-1m-2024-03-14.csv", "\n".join(_kline_row(i) for i in range(3)) + "\n")
+    data = buf.getvalue()
+    p = tmp_path / "BTCUSDT-1m-2024-03-14.zip"
+    p.write_bytes(data)
+
+    opened: list[int] = []
+    real_get_decompressor = zipfile._get_decompressor
+
+    def spy(compress_type):
+        opened.append(compress_type)
+        return real_get_decompressor(compress_type)
+
+    monkeypatch.setattr(zipfile, "_get_decompressor", spy)
+    with pytest.raises(DumpFormatError, match="deflate o stored"):
+        parse_klines(p)
+    with pytest.raises(DumpFormatError, match="deflate o stored"):
+        dl._check_zip_integrity(data, _REF)
+    assert opened == []
+
+
 @pytest.mark.parametrize("body", [b"<html>502 Bad Gateway</html>", None], ids=["html", "truncado"])
 def test_unreadable_zip_is_a_dump_format_error(tmp_path, body):
     """A6: zipfile.BadZipFile no es error de serie; DumpFormatError si."""
@@ -847,6 +876,126 @@ def test_download_deadline_is_the_documented_number():
     assert dl.MAX_DOWNLOAD_SECONDS == 3600.0
 
 
+class _TinyChunks:
+    """Entrega el cuerpo de a 2 bytes por lectura, sin registrar nada (no ensucia la medicion)."""
+
+    headers: dict = {}
+
+    def __init__(self, body: bytes) -> None:
+        self.body, self.pos = body, 0
+
+    def read1(self, n: int = -1):
+        out = self.body[self.pos : self.pos + min(n, 2)]
+        self.pos += len(out)
+        return out
+
+
+def test_small_chunks_do_not_multiply_the_memory():
+    """
+    A19: con una lista de bloques y `b"".join`, cada bloque de 2 bytes cuesta
+    ~35 bytes de objeto: 16 MiB de cuerpo daban ~1 GiB de pico. Con un
+    bytearray el pico queda en unas pocas veces el cuerpo.
+    """
+    import tracemalloc
+
+    body = b"x" * (256 << 10)
+    resp = _TinyChunks(body)
+    tracemalloc.start()
+    try:
+        got = dl._read_capped(resp, "chunks", float("inf"))
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert got == body
+    assert peak < 4 * len(body)
+
+
+class _Clock:
+    """Reloj falso: solo avanza cuando el test lo dice (o cuando `_sleep` espera)."""
+
+    def __init__(self, t: float = 1000.0) -> None:
+        self.t = t
+
+    def __call__(self) -> float:
+        return self.t
+
+
+def test_fetcher_does_not_wait_for_a_retry_past_the_deadline(scripted, monkeypatch):
+    """
+    A20: un primer intento que falla cerca del tope no espera el reintento ni
+    vuelve a abrir: la espera lo pasaria. FetchError sin reintento.
+    """
+    clock = _Clock()
+    monkeypatch.setattr(dl, "_monotonic", clock)
+
+    def late_timeout(request, timeout):
+        scripted["calls"] += 1
+        clock.t += dl.MAX_DOWNLOAD_SECONDS - 1
+        raise TimeoutError("lento")
+
+    monkeypatch.setattr(dl, "_urlopen", late_timeout)
+    with pytest.raises(FetchError, match="tope de 3600 s"):
+        urlopen_fetcher(_URL)
+    assert (scripted["calls"], scripted["waits"]) == (1, [])
+
+
+def test_fetcher_does_not_open_again_past_the_deadline(scripted, monkeypatch):
+    """A20: si al volver de la espera el deadline ya paso, no se abre otra conexion."""
+    clock = _Clock()
+    monkeypatch.setattr(dl, "_monotonic", clock)
+
+    def slow_sleep(seconds):
+        scripted["waits"].append(seconds)
+        clock.t += dl.MAX_DOWNLOAD_SECONDS + 1  # la espera "tardo" mas de lo pedido
+
+    monkeypatch.setattr(dl, "_sleep", slow_sleep)
+    scripted["script"] = [TimeoutError("lento"), _Resp(b"ok", _URL)]
+    with pytest.raises(FetchError, match="tope de 3600 s"):
+        urlopen_fetcher(_URL)
+    assert (scripted["calls"], scripted["waits"]) == (1, [2])
+
+
+class _SlowResp(_Resp):
+    """Cada lectura "tarda" `step` segundos en el reloj falso."""
+
+    def __init__(self, body: bytes, final_url: str, clock: _Clock, step: float) -> None:
+        super().__init__(body, final_url)
+        self.clock, self.step = clock, step
+
+    def read(self, n: int = -1):
+        self.clock.t += self.step
+        return super().read(min(n, 1))
+
+
+def test_the_deadline_counts_from_the_call_not_from_each_attempt(scripted, monkeypatch):
+    """
+    A21: el deadline es uno por llamada. Un primer intento que falla cerca del
+    tope deja poco margen; el segundo intento corta por deadline aunque por si
+    solo durara mucho menos que una hora. Con un deadline por intento, pasaba.
+    """
+    clock = _Clock()
+    monkeypatch.setattr(dl, "_monotonic", clock)
+    first_wait = dl._RETRY_WAITS_S[0]
+
+    def sleep(seconds):
+        scripted["waits"].append(seconds)
+        clock.t += seconds
+
+    monkeypatch.setattr(dl, "_sleep", sleep)
+
+    def script(request, timeout):
+        scripted["calls"] += 1
+        if scripted["calls"] == 1:
+            clock.t += dl.MAX_DOWNLOAD_SECONDS - first_wait - 30
+            raise TimeoutError("lento")
+        return _SlowResp(b"x" * 20, _URL, clock, step=5.0)  # 100 s en total
+
+    monkeypatch.setattr(dl, "_urlopen", script)
+    with pytest.raises(FetchError, match="tope de 3600 s"):
+        urlopen_fetcher(_URL)
+    assert (scripted["calls"], scripted["waits"]) == (2, [first_wait])
+
+
 @pytest.mark.parametrize(
     "url",
     [
@@ -887,6 +1036,13 @@ def test_invalid_url_from_http_client_is_not_retried_and_not_echoed(scripted):
     assert (scripted["calls"], scripted["waits"]) == (1, [])
     assert "signature" not in str(exc.value) and "dead" not in str(exc.value)
     assert exc.value.__cause__ is None
+    # A21: `__cause__ is None` vale igual sin `from None`; lo que importa es que el
+    # traceback no imprima el InvalidURL como contexto ("During handling...").
+    assert exc.value.__suppress_context__ is True
+    import traceback
+
+    printed = "".join(traceback.format_exception(exc.value))
+    assert "signature" not in printed and "InvalidURL" not in printed
 
 
 def test_size_caps_are_the_documented_numbers():
@@ -912,6 +1068,25 @@ def test_url_outside_the_allowlist_is_reported_without_query(scripted):
     with pytest.raises(ValueError) as exc:
         urlopen_fetcher("https://evil.example/x?signature=deadbeef")
     assert "deadbeef" not in str(exc.value)
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://key:secret@fapi.binance.com/x",
+        "https://key:secret@fapi.binance.com/x?signature=deadbeef",
+        "http://key:secret@fapi.binance.com/x",
+        "https://key:secret@fapi.binance.com/x y",
+    ],
+    ids=["allowlist", "con-query", "http", "espacio"],
+)
+def test_url_rejection_does_not_echo_the_userinfo(scripted, url):
+    """A22: el mensaje de rechazo muestra `scheme://host/...` sin `user:pass@`."""
+    with pytest.raises(ValueError) as exc:
+        urlopen_fetcher(url)
+    assert scripted["calls"] == 0
+    assert "secret" not in str(exc.value) and "key:" not in str(exc.value)
+    assert "://fapi.binance.com/x" in str(exc.value)
 
 
 # ---------------------------------------------------------------------------

@@ -567,7 +567,20 @@ def sync_universe(conn, universe: list[UniverseEntry], *, raw_dir: Path,
     bloque: el `timeout` es por operacion de socket y un servidor que gotea
     la mantenia viva sin limite. Pasarlo es `FetchError` sin reintento.
     `read1` hace a lo sumo una lectura del socket por bloque; `read(n)`
-    esperaria hasta juntar `n` bytes y el deadline no se miraria.
+    esperaria hasta juntar `n` bytes y el deadline no se miraria. El cuerpo
+    se acumula en un `bytearray`: una lista de bloques chicos multiplicaba
+    la memoria ~60x (A19 del security-reviewer v0.3). El deadline es uno
+    por llamada, no por intento, y se mira tambien antes de cada apertura y
+    antes de cada espera de reintento (si la espera lo pasaria, corta ahi).
+  - **Lo que el deadline NO cubre (A20 del security-reviewer v0.3).** Solo
+    se mira entre operaciones; no interrumpe una operacion en curso. Quedan
+    fuera el handshake TLS, la status line, los headers y los trailers de
+    una respuesta chunked (`http.client` los consume dentro de un solo
+    `read1`, sin tope). Cada lectura de socket sigue acotada por `timeout`,
+    pero un servidor hostil de la allowlist con TLS valido puede gotear ahi
+    sin limite. El tope duro va afuera, sobre el proceso: en la Fase 5, el
+    cron o la unidad de systemd del VPS que corre la sincronizacion lo
+    lanza con `timeout` (cron) o `RuntimeMaxSec=` (systemd).
 - `plan_dumps` no recibe intervalo y `DumpRef` rechaza klines de otro
   intervalo que 1m (hallazgo 8 del design-reviewer): el store guarda solo 1m
   y `parse_klines` rechaza el resto, asi que pedir 1h bajaba zips que no se
@@ -609,9 +622,17 @@ def sync_universe(conn, universe: list[UniverseEntry], *, raw_dir: Path,
     `ZipInfo.file_size` es solo un rechazo temprano: lo declara el zip y
     puede mentir, y `ZipFile.read` descomprime todo antes de recortar al
     largo declarado (B2 del security-reviewer v0.2). El tope que acota la
-    memoria es la lectura: `zf.open(...).read(cap + 1)`, que pasa el largo
-    como `max_length` a zlib, y `DumpFormatError` si se leyo mas que `cap`.
-    Un `file_size` que miente hacia abajo corta la lectura y falla el CRC.
+    memoria es la lectura: `zf.open(...).read(cap + 1)`, que con deflate pasa
+    el largo como `max_length` a zlib (con stored no hay descompresion), y
+    `DumpFormatError` si se leyo mas que `cap`. Un `file_size` que miente
+    hacia abajo corta la lectura y falla el CRC.
+    **Solo deflate o stored (B3 del security-reviewer v0.3).** En `zipfile`
+    solo la rama deflate respeta el `n` de `read(n)`; bzip2 y lzma
+    descomprimen el bloque entero antes de recortar (medido: ~1 GiB de pico
+    con un CSV de 512 MiB y `file_size` falso). `_csv_member` rechaza
+    cualquier otro `compress_type` con `DumpFormatError` antes de abrir el
+    miembro, asi que cubre `_read_rows` y `testzip`. Los dumps reales de
+    `data/raw/` son todos deflate.
 - `parse_klines`: detecta cabecera (primer campo no numerico), detecta unidad
   de timestamp por magnitud (`> 10**14` es microsegundos; spot desde
   2025-01-01, confirmado en la documentacion de Binance) y convierte a ms

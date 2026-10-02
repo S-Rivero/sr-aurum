@@ -143,9 +143,16 @@ def redact_urls(text: str) -> str:
     return _QUERY_RE.sub(r"\1?<redactado>", text)
 
 
+# El userinfo (`user:pass@`) de la autoridad: lo que va antes del primer `/`, `?` o `#`.
+_USERINFO_RE: Final = re.compile(r"^((?:[^:/?#@]*:)?//)?[^/?#]*@")
+
+
 def _without_query(url: str) -> str:
-    """La URL hasta el primer `?` o `#`, para mensajes sobre URLs que no pasaron `_check_url`."""
-    return re.split(r"[?#]", url, maxsplit=1)[0]
+    """
+    La URL hasta el primer `?` o `#` y sin userinfo (A22), para mensajes sobre
+    URLs que no pasaron `_check_url`: `https://key:secret@host/x` sale `https://host/x`.
+    """
+    return _USERINFO_RE.sub(r"\1", re.split(r"[?#]", url, maxsplit=1)[0], count=1)
 
 
 def _check_url(url: str) -> None:
@@ -200,17 +207,17 @@ def _read_capped(resp, safe_url: str, deadline: float) -> bytes:
             raise FetchError(f"{safe_url}: Content-Length invalido: {declared!r}")
         if int(declared) > MAX_RESPONSE_BYTES:
             raise FetchError(f"{safe_url}: Content-Length {declared} > tope {MAX_RESPONSE_BYTES} bytes")
-    chunks: list[bytes] = []
-    total = 0
+    # bytearray, no lista de bloques + join (A19): con bloques de 2 bytes cada
+    # `bytes` cuesta ~35 bytes de objeto y la lista multiplicaba la memoria ~60x.
+    buf = bytearray()
     while True:
         if _monotonic() > deadline:
             raise FetchError(f"{safe_url}: la descarga pasa el tope de {MAX_DOWNLOAD_SECONDS:.0f} s")
-        chunk = resp.read1(min(_READ_CHUNK_BYTES, MAX_RESPONSE_BYTES + 1 - total))
+        chunk = resp.read1(min(_READ_CHUNK_BYTES, MAX_RESPONSE_BYTES + 1 - len(buf)))
         if not chunk:
-            return b"".join(chunks)
-        chunks.append(chunk)
-        total += len(chunk)
-        if total > MAX_RESPONSE_BYTES:
+            return bytes(buf)
+        buf += chunk
+        if len(buf) > MAX_RESPONSE_BYTES:
             raise FetchError(f"{safe_url}: la respuesta pasa el tope de {MAX_RESPONSE_BYTES} bytes")
 
 
@@ -225,13 +232,27 @@ def urlopen_fetcher(url: str, *, timeout: float = 60.0) -> bytes | None:
     de `MAX_RESPONSE_BYTES` es `FetchError`, y tambien una descarga que pasa
     `MAX_DOWNLOAD_SECONDS` en total, contando los reintentos (sin reintentar).
     Los mensajes de error no llevan el query string de la URL.
+
+    El deadline se mira antes de cada apertura, antes de cada espera de
+    reintento y entre bloques del cuerpo. NO cubre lo que pasa dentro de una
+    sola llamada (handshake TLS, status, headers, trailers): eso lo acota el
+    tope de proceso del cron/systemd del VPS (A20, `FASE_1_DISENO.md`).
     """
     _check_url(url)
     safe = redact_urls(url)
     deadline = _monotonic() + MAX_DOWNLOAD_SECONDS
     request = urllib.request.Request(url, headers={"User-Agent": _USER_AGENT})
     last: BaseException | None = None
+
+    def past_deadline() -> FetchError:
+        # A20: el deadline se mira tambien antes de abrir y antes de esperar un
+        # reintento, no solo entre bloques del cuerpo. Sin reintento.
+        detail = "" if last is None else ": " + redact_urls(f"{type(last).__name__}: {last}")
+        return FetchError(f"{safe}: la descarga pasa el tope de {MAX_DOWNLOAD_SECONDS:.0f} s{detail}")
+
     for attempt in range(len(_RETRY_WAITS_S) + 1):
+        if _monotonic() > deadline:
+            raise past_deadline() from last
         try:
             with _urlopen(request, timeout=timeout) as resp:
                 final = resp.geturl()
@@ -253,6 +274,8 @@ def urlopen_fetcher(url: str, *, timeout: float = 60.0) -> bytes | None:
         except (urllib.error.URLError, http.client.HTTPException, TimeoutError, ConnectionError) as e:
             last = e
         if attempt < len(_RETRY_WAITS_S):
+            if _monotonic() + _RETRY_WAITS_S[attempt] > deadline:
+                raise past_deadline() from last
             _sleep(_RETRY_WAITS_S[attempt])
     detail = redact_urls(f"{type(last).__name__}: {last}")
     raise FetchError(f"{safe}: fallo despues de {len(_RETRY_WAITS_S)} reintentos: {detail}") from last
@@ -470,6 +493,14 @@ def _csv_member(zf: zipfile.ZipFile, name: str, dataset: str) -> str:
     members = [i for i in zf.infolist() if not i.filename.endswith("/")]
     if len(members) != 1 or not members[0].filename.endswith(".csv"):
         raise DumpFormatError(f"{name}: se espera un solo CSV adentro, hay {[i.filename for i in members]}")
+    # Solo deflate o stored (B3 del security-reviewer v0.3): en zipfile solo la
+    # rama deflate respeta el `n` de `read(n)` como `max_length`; bzip2 y lzma
+    # descomprimen todo el bloque y recien despues recortan. Se rechaza antes de
+    # abrir el miembro, asi que vale para `_read_rows` y para `testzip`.
+    if members[0].compress_type not in (zipfile.ZIP_DEFLATED, zipfile.ZIP_STORED):
+        raise DumpFormatError(
+            f"{name}: metodo de compresion {members[0].compress_type} no soportado (solo deflate o stored)"
+        )
     # Rechazo temprano, NO el tope: file_size lo declara el zip y puede mentir.
     # zipfile no entrega mas bytes que los declarados, pero `ZipFile.read`
     # descomprime todo antes de recortar (B2 del security-reviewer v0.2). Lo que
@@ -495,8 +526,10 @@ def _check_zip_integrity(data: bytes, ref: DumpRef) -> None:
 
 
 def _read_rows(zip_path: Path, dataset: str) -> list[list[str]]:
-    # Lectura acotada (B2): `ZipExtFile.read(n)` pasa `n` como `max_length` a zlib,
-    # asi que se descomprimen a lo sumo ~cap + 1 bytes aunque `file_size` mienta.
+    # Lectura acotada (B2): con deflate, `ZipExtFile.read(n)` pasa `n` como
+    # `max_length` a zlib, asi que se descomprimen a lo sumo ~cap + 1 bytes aunque
+    # `file_size` mienta; con stored no hay descompresion. Otro metodo (bzip2,
+    # lzma) no respeta `n` y `_csv_member` ya lo rechazo (B3).
     # Si miente hacia abajo, zipfile corta en el largo declarado y el CRC falla.
     cap = MAX_CSV_BYTES[dataset]
     try:
