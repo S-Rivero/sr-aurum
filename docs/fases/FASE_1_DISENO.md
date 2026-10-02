@@ -1320,15 +1320,18 @@ validacion cruzada tomada de `docs/research/RESULTADO_UNIVERSO.md` seccion 4:
 | fred | DCOILWTICO, DCOILBRENTEU, DHHNGSP | price | crossval |
 | fred | DGS10, DGS2 | yield | crossval |
 | fred | VIXCLS | level | crossval |
-| fred | DEXUSEU, DEXJPUS, DEXUSUK, DTWEXBGS | price | crossval |
+| fred | DEXUSEU, DEXJPUS, DEXUSUK, DTWEXBGS, DEXCAUS, DEXSZUS | price | crossval |
 | fred | NIKKEI225, NASDAQCOM | price | crossval |
 | stooq | ^DAX, ^FTM | price | crossval |
-| stooq | XAGUSD, HG.F, PL.F | price | crossval |
+| stooq | XAGUSD | price | crossval |
 
 Son 17 con `role: crossval` (eran 18). **`^SPX` se saco** despues del paso
 10: Stooq lo renombro a `^USLC` y no esta confirmado que sea el mismo
 indice; las acciones de EE.UU. las cubre `NASDAQCOM`. Con 17 se sigue
-cumpliendo el minimo de 15 de F1.9. **[SANTI]** confirmar o cambiar la lista; es
+cumpliendo el minimo de 15 de F1.9. **2026-10-01 (Santi):** salen el cobre
+(`HG.F`) y el platino (`PL.F`), que Stooq no ofrece para descargar (CSV vacio),
+y entran `DEXCAUS` (CAD) y `DEXSZUS` (CHF) de FRED, H.10, lag 14: siguen siendo
+17. **[SANTI]** confirmar o cambiar la lista; es
 config, cambiarla no toca codigo. **[VERIFICAR]** que cada `id` de FRED sea
 diario (varias series de commodities de FRED son mensuales, y `SP500` solo
 cubre diez años; por eso el S&P sale de Stooq).

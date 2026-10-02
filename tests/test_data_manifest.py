@@ -313,7 +313,17 @@ def test_shipped_weekly_series_have_lag_14_and_market_close_series_lag_1():
     semanales (H.10 de la Fed y EIA), 1 para los cierres de mercado.
     """
     lags = {e.symbol: e.publication_lag_days for e in load_external(_CONFIG / "external.yaml")}
-    weekly = {"DEXUSEU", "DEXJPUS", "DEXUSUK", "DTWEXBGS", "DCOILWTICO", "DCOILBRENTEU", "DHHNGSP"}
+    weekly = {
+        "DEXUSEU",
+        "DEXJPUS",
+        "DEXUSUK",
+        "DTWEXBGS",
+        "DEXCAUS",
+        "DEXSZUS",
+        "DCOILWTICO",
+        "DCOILBRENTEU",
+        "DHHNGSP",
+    }
     assert {s for s, lag in lags.items() if lag == 14} == weekly
     assert all(lag == 1 for s, lag in lags.items() if s not in weekly)
     assert "^SPX" not in lags  # renombrado por Stooq, ver external.yaml

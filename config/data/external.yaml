@@ -37,6 +37,10 @@ series:
   - {source: fred, symbol: DEXJPUS, name: "JPY por USD", kind: price, role: crossval, publication_lag_days: 14}
   - {source: fred, symbol: DEXUSUK, name: "USD por GBP", kind: price, role: crossval, publication_lag_days: 14}
   - {source: fred, symbol: DTWEXBGS, name: "Dolar amplio (indice)", kind: price, role: crossval, publication_lag_days: 14}
+  # CAD (moneda ligada a materias primas) y CHF (refugio). Reemplazan al cobre y
+  # al platino, que Stooq no ofrece para descargar (CSV vacio, 2026-10-01).
+  - {source: fred, symbol: DEXCAUS, name: "CAD por USD", kind: price, role: crossval, publication_lag_days: 14}
+  - {source: fred, symbol: DEXSZUS, name: "CHF por USD", kind: price, role: crossval, publication_lag_days: 14}
   # Indices de acciones: cierre de mercado del dia.
   # Sin S&P 500: Stooq renombro ^SPX a ^USLC y no esta confirmado que sea el mismo
   # indice. Las acciones de EE.UU. las cubre NASDAQCOM.
@@ -44,7 +48,6 @@ series:
   - {source: fred, symbol: NASDAQCOM, name: "Nasdaq Composite", kind: price, role: crossval}
   - {source: stooq, symbol: ^DAX, name: "DAX", kind: price, role: crossval}
   - {source: stooq, symbol: ^FTM, name: "FTSE 250", kind: price, role: crossval}
-  # Metales
+  # Metales. Sin cobre (HG.F) ni platino (PL.F): Stooq no ofrece descarga de
+  # esos futuros continuos.
   - {source: stooq, symbol: XAGUSD, name: "Plata spot", kind: price, role: crossval}
-  - {source: stooq, symbol: HG.F, name: "Cobre futuro", kind: price, role: crossval}
-  - {source: stooq, symbol: PL.F, name: "Platino futuro", kind: price, role: crossval}
