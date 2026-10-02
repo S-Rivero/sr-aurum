@@ -12,8 +12,13 @@ secrets/
 *.db
 *.db-wal
 *.db-shm
+*.db-journal
 *.sqlite
 *.sqlite3
+# Dumps crudos de Binance y sus checksums, tambien fuera de /data/ (un --raw
+# apuntado a otra carpeta del repo). Datos publicos, pero no van a git.
+*.zip
+*.CHECKSUM
 # Anclado a la raiz: sin la barra inicial ignora tambien src/sr_aurum/data/.
 /data/
 

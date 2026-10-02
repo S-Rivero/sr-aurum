@@ -48,9 +48,12 @@ jobs:
       - name: Verificar que el guard anti look-ahead no este vacio
         run: pytest tests/test_truncation_invariance.py -p no:cacheprovider -q
 
+      # .env y .env.* en cualquier carpeta, menos .env.example (plantilla sin
+      # valores); bases SQLite con sus archivos de WAL y journal; claves.
+      # tests/test_data_timeframes.py prueba estos dos patrones.
       - name: Verificar que no haya secretos ni bases de datos versionadas
         run: |
-          if git ls-files | grep -E '\.(db|sqlite3?|key|pem)$|^\.env$'; then
+          if git ls-files | grep -Ev '(^|/)\.env\.example$' | grep -E '\.(db|db-wal|db-shm|db-journal|sqlite3?|key|pem)$|(^|/)\.env(\..+)?$'; then
             echo "::error::Hay archivos sensibles versionados"
             exit 1
           fi

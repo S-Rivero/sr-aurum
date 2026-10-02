@@ -4,6 +4,7 @@ Catalogo de timeframes y el `.gitignore` que tiene que dejar entrar al paquete.
 
 from __future__ import annotations
 
+import re
 import shutil
 import subprocess
 from datetime import date, datetime, timedelta, timezone
@@ -61,6 +62,60 @@ def test_root_data_dir_is_still_gitignored():
     assert _git_check_ignore("data/raw/binance/spot/BTCUSDT/klines/x.zip")
     assert _git_check_ignore("data/external/raw/stooq/xauusd_d.csv")
     assert _git_check_ignore("data/market.db")
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "raw_local/binance/spot/BTCUSDT/klines/BTCUSDT-1m-2024-01.zip",  # un --raw fuera de /data/
+        "raw_local/BTCUSDT-1m-2024-01.zip.CHECKSUM",
+        "otra/market.db-journal",
+        "otra/market.db-wal",
+        "otra/market.db-shm",
+        ".env.local",
+    ],
+)
+def test_raw_dumps_and_sqlite_side_files_are_ignored_anywhere(path):
+    """A12 del security-reviewer v0.1: no solo bajo /data/."""
+    assert _git_check_ignore(path)
+
+
+def test_env_example_is_not_ignored():
+    assert not _git_check_ignore(".env.example")
+
+
+def _ci_sensitive_patterns() -> tuple[re.Pattern, re.Pattern]:
+    """Los dos `grep` del paso de CI que busca archivos sensibles: excluir y detectar."""
+    text = (_REPO / ".github" / "workflows" / "tests.yml").read_text(encoding="utf-8")
+    line = next(ln for ln in text.splitlines() if "git ls-files | grep" in ln)
+    exclude = re.search(r"grep -Ev '([^']+)'", line)
+    detect = re.search(r"grep -E '([^']+)'", line)
+    assert exclude and detect, line
+    return re.compile(exclude.group(1)), re.compile(detect.group(1))
+
+
+@pytest.mark.parametrize(
+    "path,flagged",
+    [
+        (".env", True),
+        (".env.local", True),
+        (".env.prod", True),
+        ("config/.env.staging", True),
+        (".env.example", False),
+        ("data/market.db", True),
+        ("market.db-wal", True),
+        ("market.db-shm", True),
+        ("market.db-journal", True),
+        ("x.sqlite3", True),
+        ("secrets/api.key", True),
+        ("src/sr_aurum/data/download.py", False),
+        ("docs/.envoy.md", False),
+    ],
+)
+def test_ci_check_flags_env_variants_and_sqlite_side_files(path, flagged):
+    """A12: el chequeo de CI (ERE de grep, compatible con re para estos patrones)."""
+    exclude, detect = _ci_sensitive_patterns()
+    assert (not exclude.search(path) and detect.search(path) is not None) == flagged
 
 
 def test_order_is_by_granularity():
