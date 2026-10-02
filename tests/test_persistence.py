@@ -120,6 +120,39 @@ def test_a_failed_migration_leaves_the_previous_version(conn):
     assert schema_version(conn) == 1
 
 
+def test_a_migration_that_fails_halfway_leaves_nothing_behind(conn):
+    """
+    Atomicidad: la primera sentencia crea `b`, la segunda falla. La base queda
+    exactamente en la version 1, sin `b`, y la migracion corregida aplica limpio
+    en el reintento (no se traba en `table b already exists`).
+    """
+    migrate(conn, [(1, "CREATE TABLE a (id INTEGER PRIMARY KEY);")])
+    broken = "CREATE TABLE b (id INTEGER PRIMARY KEY);\nCREATE TABLE a (id INTEGER PRIMARY KEY);"
+    with pytest.raises(sqlite3.OperationalError, match="already exists"):
+        migrate(conn, [(2, broken)])
+    assert schema_version(conn) == 1
+    assert not conn.in_transaction
+    tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    assert tables == {"a"}
+
+    fixed = "CREATE TABLE b (id INTEGER PRIMARY KEY);\nCREATE INDEX b_id ON b (id);"
+    assert migrate(conn, [(2, fixed)]) == 2
+    tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    assert tables == {"a", "b"}
+
+
+def test_a_callable_migration_that_fails_halfway_leaves_nothing_behind(conn):
+    def step(c):
+        c.execute("CREATE TABLE b (id INTEGER PRIMARY KEY)")
+        c.execute("INSERT INTO b (id) VALUES (1)")
+        raise sqlite3.IntegrityError("falla a proposito")
+
+    with pytest.raises(sqlite3.IntegrityError, match="a proposito"):
+        migrate(conn, [(1, step)])
+    assert schema_version(conn) == 0
+    assert conn.execute("SELECT count(*) FROM sqlite_master WHERE name='b'").fetchone()[0] == 0
+
+
 def test_callable_migrations_are_supported(conn):
     def step(c):
         c.execute("CREATE TABLE built_in_python (id INTEGER PRIMARY KEY)")

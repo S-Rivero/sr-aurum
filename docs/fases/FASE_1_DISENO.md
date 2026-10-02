@@ -1330,6 +1330,12 @@ aplicadas con `persistence.migrate` (una transaccion por migracion, ya
 testeado). No hay migracion 0 a 1 "desde Aurum": la base de Aurum no se
 importa (`CLAUDE.md` seccion 7, ultimo punto).
 
+**Atomicidad (2026-10-02, revision de seguridad A2):** cada migracion y su
+`PRAGMA user_version = N` corren en una sola transaccion con `BEGIN`
+explicito (antes `executescript` corria en autocommit y una falla a mitad
+dejaba objetos creados con la version sin avanzar, trabando el reintento);
+`test_a_migration_that_fails_halfway_leaves_nothing_behind` lo cubre.
+
 **Las migraciones 1 son editables solo hasta el primer sync real.** En el
 paso 9 se edito la migracion 1 de `external.db` (dos columnas en
 `external_meta`) porque todavia no existia ninguna base real. **A partir del
