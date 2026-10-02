@@ -130,6 +130,13 @@ def test_dump_ref_rejects_inconsistent_fields(args):
         DumpRef(*args)
 
 
+@pytest.mark.parametrize("symbol", ["../../x", "../../../BTCUSDT", "BTC/USDT", "btcusdt", "ＢＴＣＵＳＤＴ"])
+def test_dump_ref_rejects_symbols_that_could_escape_raw_dir(symbol):
+    """A4: el simbolo arma dump_path y la URL; DumpRef lo valida aunque el caller no lo haga."""
+    with pytest.raises(ValueError, match="simbolo invalido"):
+        DumpRef("spot", symbol, "klines", "1m", "2024-01", "monthly")
+
+
 def test_plan_covers_complete_months_and_daily_tail():
     """Hasta ayer: el diario de hoy y el mensual del mes en curso no se piden."""
     refs = plan_dumps("spot", "BTCUSDT", date(2024, 1, 1), date(2024, 3, 4))

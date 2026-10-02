@@ -16,6 +16,7 @@ from typing import Final, Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, field_validator, model_validator
 
+from sr_aurum.data.candles import SYMBOL_RE
 from sr_aurum.data.gaps import KnownGap
 
 # Los mismos literales que config/schema.py usa en Market, declarados de nuevo
@@ -41,8 +42,8 @@ class UniverseEntry(_Strict):
     @classmethod
     def _symbol(cls, v: str) -> str:
         # Mismo dominio que el CHECK de candles: que falle en la config, no en SQL.
-        if v != v.upper() or not 5 <= len(v) <= 20 or not v.isalnum():
-            raise ValueError(f"simbolo invalido: {v!r} (mayusculas, alfanumerico, 5 a 20)")
+        if not SYMBOL_RE.fullmatch(v):
+            raise ValueError(f"simbolo invalido: {v!r} (mayusculas y digitos ASCII, 5 a 20)")
         return v
 
     @model_validator(mode="after")

@@ -174,6 +174,17 @@ def test_universe_symbol_domain_matches_the_schema(symbol):
         UniverseEntry(venue="spot", symbol=symbol, since=date(2024, 1, 1))
 
 
+# A4: isalnum aceptaba alfanumericos Unicode: "BTCUSDT" en ancho completo, una E
+# con tilde, un digito arabe-indico. Todos pasaban el validador anterior.
+_UNICODE_SYMBOLS = ["ＢＴＣＵＳＤＴ", "BTCUSDÉ", "BTC١USDT"]
+
+
+@pytest.mark.parametrize("symbol", ["../../x", "../../BTCUSDT", "BTCUSDT\n", *_UNICODE_SYMBOLS])
+def test_universe_symbol_is_ascii_without_path_characters(symbol):
+    with pytest.raises(ValidationError, match="simbolo"):
+        UniverseEntry(venue="spot", symbol=symbol, since=date(2024, 1, 1))
+
+
 @pytest.mark.parametrize("length,valid", [(4, False), (5, True), (20, True), (21, False)])
 def test_universe_symbol_length_edges(length, valid):
     """Los bordes del BETWEEN 5 AND 20 del CHECK de candles."""

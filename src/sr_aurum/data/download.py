@@ -48,6 +48,7 @@ from typing import TYPE_CHECKING, Final, Literal
 import pandas as pd
 
 from sr_aurum.data.candles import (
+    SYMBOL_RE,
     Candle,
     CandleConflict,
     CandleInvalid,
@@ -221,6 +222,10 @@ class DumpRef:
     kind: Literal["monthly", "daily"]
 
     def __post_init__(self) -> None:
+        # Defensa en profundidad (A4): el simbolo arma la ruta de dump_path y la URL.
+        # Sin esto, "../../x" escapa de raw_dir aunque hoy todo caller valide antes.
+        if not SYMBOL_RE.fullmatch(self.symbol):
+            raise ValueError(f"simbolo invalido: {self.symbol!r} (mayusculas y digitos ASCII, 5 a 20)")
         if self.venue not in VENUE_PATH:
             raise ValueError(f"venue desconocido: {self.venue!r}. Validos: {sorted(VENUE_PATH)}")
         if self.dataset == "klines":

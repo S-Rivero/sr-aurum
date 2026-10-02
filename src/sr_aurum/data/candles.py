@@ -14,6 +14,7 @@ Rangos: `start_ms` inclusivo, `end_ms` exclusivo, siempre.
 
 from __future__ import annotations
 
+import re
 import sqlite3
 from collections.abc import Iterator, Sequence
 from dataclasses import astuple, dataclass, fields
@@ -26,6 +27,10 @@ import pandas as pd
 from sr_aurum.data.timeframes import BASE_STEP_MS, BASE_TF
 
 SCALE: Final = 10**8
+# Dominio de un simbolo de Binance: el CHECK de candles (mayusculas, 5 a 20) y
+# ademas ASCII alfanumerico. `str.isalnum` acepta letras Unicode (ancho completo):
+# el simbolo arma rutas (dump_path) y URLs, asi que se valida con un regex ASCII.
+SYMBOL_RE: Final = re.compile(r"[A-Z0-9]{5,20}")
 # Mismos limites que el CHECK de ts_ms en el esquema.
 _MIN_TS_MS: Final = 1_500_000_000_000  # 2017-07-14
 _MAX_TS_MS: Final = 4_102_444_800_000  # 2100-01-01, exclusivo
