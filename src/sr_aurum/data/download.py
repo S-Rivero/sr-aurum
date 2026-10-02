@@ -4,6 +4,13 @@ Descarga de dumps de Binance Data Vision con checksum, y parseo (F1.3).
 El acceso a la red se inyecta como un `Fetcher`: ningun test toca la red, y
 cuando la Fase 2 elija cliente HTTP, reemplazarlo es un cambio en un archivo.
 
+`Fetcher` y `urlopen_fetcher` son SOLO para GET publicos e idempotentes
+(dumps, funding, FRED). La capa de ordenes de la Fase 2 NO los reusa: su
+politica de reintento (reintentar ante timeout o 5xx) es justo lo que prohibe
+la invariante 5, porque un timeout no dice que la orden no haya entrado. Las
+escrituras al exchange llevan su propia politica: `clientOrderId`
+deterministico y consulta de estado antes de reintentar.
+
 Reglas de verificacion:
 
 - Un zip se escribe en disco solo despues de comparar su SHA-256 con el
@@ -28,6 +35,7 @@ import sqlite3
 import tempfile
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import zipfile
 from collections.abc import Callable, Sequence
@@ -52,6 +60,7 @@ from sr_aurum.data.timeframes import BASE_STEP_MS, BASE_TF
 if TYPE_CHECKING:
     from sr_aurum.data.manifest import UniverseEntry
 
+# Solo GET idempotentes; nunca una escritura al exchange (ver docstring del modulo).
 Fetcher = Callable[[str], bytes | None]  # None en 404; excepcion en otro error
 
 BASE_URL: Final = "https://data.binance.vision/data"
@@ -79,41 +88,84 @@ class DumpFormatError(ValueError):
 # Fetcher real
 # ---------------------------------------------------------------------------
 
+# Los unicos hosts con los que habla la Fase 1: Data Vision (dumps), la API de
+# futuros de Binance (funding, funding.FAPI_BASE) y FRED (external.FRED_CSV_URL).
+# Un host nuevo se agrega aca a proposito, no llega por config ni por redireccion.
+ALLOWED_HOSTS: Final = frozenset({"data.binance.vision", "fapi.binance.com", "fred.stlouisfed.org"})
+
+# Ya redactada no se vuelve a tocar: el CLI redacta mensajes que el fetcher ya redacto.
+_QUERY_RE: Final = re.compile(r"(https?://[^\s?#'\"]*)[?#](?!<redactado>)[^\s'\"]*")
+
+
+def redact_urls(text: str) -> str:
+    """
+    Saca el query string (y el fragmento) de toda URL en `text`. En la Fase 2 un
+    endpoint firmado lleva `timestamp` y `signature` en el query: ningun mensaje
+    de error ni log los imprime.
+    """
+    return _QUERY_RE.sub(r"\1?<redactado>", text)
+
+
+def _check_url(url: str) -> None:
+    """https y un host de `ALLOWED_HOSTS`, sin usuario ni puerto."""
+    parts = urllib.parse.urlsplit(url)
+    if parts.scheme != "https" or parts.netloc not in ALLOWED_HOSTS:
+        raise ValueError(f"URL fuera de la lista (https y {sorted(ALLOWED_HOSTS)}): {redact_urls(url)!r}")
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """
+    Una redireccion no se sigue: `urllib` reenvia los headers al host nuevo
+    (en la Fase 2 seria la API key) y un salto por http ya mando el request en
+    claro antes de cualquier chequeo. Sin request nuevo, la 3xx sale como
+    `HTTPError` y `urlopen_fetcher` la convierte en `FetchError`.
+    """
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
 # A nivel modulo para que los tests los reemplacen sin tocar la red ni esperar.
-_urlopen = urllib.request.urlopen
+# El opener conserva el manejo de proxy (HTTPS_PROXY) y la verificacion TLS por defecto.
+_urlopen = urllib.request.build_opener(_NoRedirect).open
 _sleep = time.sleep
 
 
 def urlopen_fetcher(url: str, *, timeout: float = 60.0) -> bytes | None:
     """
-    GET con `urllib`. Devuelve None ante 404.
+    GET con `urllib`. Devuelve None ante 404. SOLO para GET idempotentes: la
+    capa de ordenes de la Fase 2 no lo reusa (invariante 5, docstring del modulo).
 
     Reintenta hasta 4 veces (esperas de 2, 4, 8 y 16 s) solo ante errores de
-    red o 5xx; un 4xx distinto de 404 falla de inmediato. Solo https, tambien
-    en la URL final despues de redirecciones.
+    red o 5xx; un 4xx distinto de 404 falla de inmediato. Solo https y solo
+    hosts de `ALLOWED_HOSTS`; una redireccion es error. Los mensajes de error
+    no llevan el query string de la URL.
     """
-    if not url.startswith("https://"):
-        raise ValueError(f"solo se aceptan URLs https: {url!r}")
+    _check_url(url)
+    safe = redact_urls(url)
     request = urllib.request.Request(url, headers={"User-Agent": _USER_AGENT})
     last: BaseException | None = None
     for attempt in range(len(_RETRY_WAITS_S) + 1):
         try:
             with _urlopen(request, timeout=timeout) as resp:
                 final = resp.geturl()
-                if not final.startswith("https://"):
-                    raise FetchError(f"{url}: redireccion a una URL no https: {final!r}")
+                if final != url:
+                    raise FetchError(f"{safe}: la respuesta viene de otra URL: {redact_urls(final)!r}")
                 return resp.read()
         except urllib.error.HTTPError as e:
             if e.code == 404:
                 return None
+            if 300 <= e.code < 400:
+                raise FetchError(f"{safe}: redireccion rechazada (HTTP {e.code})") from e
             if not 500 <= e.code < 600:
-                raise FetchError(f"{url}: HTTP {e.code}") from e
+                raise FetchError(f"{safe}: HTTP {e.code}") from e
             last = e
         except (urllib.error.URLError, http.client.HTTPException, TimeoutError, ConnectionError) as e:
             last = e
         if attempt < len(_RETRY_WAITS_S):
             _sleep(_RETRY_WAITS_S[attempt])
-    raise FetchError(f"{url}: fallo despues de {len(_RETRY_WAITS_S)} reintentos: {last!r}") from last
+    detail = redact_urls(f"{type(last).__name__}: {last}")
+    raise FetchError(f"{safe}: fallo despues de {len(_RETRY_WAITS_S)} reintentos: {detail}") from last
 
 
 # ---------------------------------------------------------------------------

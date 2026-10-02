@@ -28,6 +28,7 @@ from sr_aurum.data.download import (
     SeriesFailure,
     count_unverified,
     fetch_agg_trades,
+    redact_urls,
     sync_universe,
     urlopen_fetcher,
     utc_today,
@@ -60,7 +61,8 @@ def _print_failures(failures: Sequence[SeriesFailure], out: TextIO) -> None:
         return
     print(f"\nFALLAS ({len(failures)}):", file=out)
     for f in failures:
-        print(f"  {f.where} {f.symbol}: {f.error_type}: {f.message}", file=out)
+        # Sin query string: en la Fase 2 un endpoint firmado lleva la firma ahi (A3).
+        print(f"  {f.where} {f.symbol}: {f.error_type}: {redact_urls(f.message)}", file=out)
 
 
 def _write_or_print(text: str, out_path: str | None, out: TextIO) -> None:

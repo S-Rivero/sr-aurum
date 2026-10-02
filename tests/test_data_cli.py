@@ -105,6 +105,20 @@ def test_cli_sync_lists_files_without_published_checksum(files):
     assert "ingest_log: 1 archivos sin verificar" in out.getvalue()
 
 
+def test_cli_failures_never_print_a_query_string():
+    """A3: un mensaje de falla con una URL firmada no imprime la firma."""
+    from sr_aurum.data.cli import _print_failures
+    from sr_aurum.data.download import SeriesFailure
+
+    raw = "https://fapi.binance.com/fapi/v1/order?timestamp=1&signature=deadbeef HTTP 400"
+    already = "https://fapi.binance.com/fapi/v1/order?<redactado>: HTTP 400"  # como lo deja el fetcher
+    out = io.StringIO()
+    _print_failures([SeriesFailure("usdm_perp", "BTCUSDT", "FetchError", m) for m in (raw, already)], out)
+    assert "deadbeef" not in out.getvalue() and "timestamp" not in out.getvalue()
+    assert "FetchError: https://fapi.binance.com/fapi/v1/order?<redactado> HTTP 400" in out.getvalue()
+    assert f"FetchError: {already}" in out.getvalue()
+
+
 def test_cli_sync_and_gaps_write_the_report_with_out(files, tmp_path):
     report = tmp_path / "docs" / "HUECOS.md"
     main(

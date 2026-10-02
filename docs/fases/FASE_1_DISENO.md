@@ -545,8 +545,13 @@ def sync_universe(conn, universe: list[UniverseEntry], *, raw_dir: Path,
 
 - `urlopen_fetcher`: reintenta hasta 4 veces (2, 4, 8, 16 s) solo ante error
   de red o 5xx; otro 4xx falla de inmediato con `FetchError`; 404 devuelve
-  `None`. Solo acepta `https://`, y lo exige tambien en la URL final despues
-  de redirecciones (`response.geturl()`). `urlopen` y `sleep` son atributos
+  `None`. Solo acepta `https://` y los hosts de `ALLOWED_HOSTS`
+  (`data.binance.vision`, `fapi.binance.com`, `fred.stlouisfed.org`); una
+  redireccion es `FetchError` (opener sin seguimiento: `urllib` reenviaria
+  los headers al host nuevo), y la URL final tiene que ser la pedida. Los
+  mensajes de error no llevan query string (`redact_urls`). Es solo para GET
+  idempotentes: la capa de ordenes de la Fase 2 no lo reusa (invariante 5).
+  A1, A2 y A3 del security-reviewer v0.1. `urlopen` y `sleep` son atributos
   del modulo para que los tests los reemplacen; la firma no cambia.
 - `plan_dumps` no recibe intervalo y `DumpRef` rechaza klines de otro
   intervalo que 1m (hallazgo 8 del design-reviewer): el store guarda solo 1m

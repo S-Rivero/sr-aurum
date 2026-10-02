@@ -505,9 +505,106 @@ def test_fetcher_requires_https_also_after_redirects(scripted):
     with pytest.raises(ValueError, match="https"):
         urlopen_fetcher("http://data.binance.vision/data/x.zip")
     scripted["script"] = [_Resp(b"ok", "http://mirror.example/x.zip")]
-    with pytest.raises(FetchError, match="no https"):
+    with pytest.raises(FetchError, match="otra URL"):
         urlopen_fetcher(_URL)
     assert scripted["waits"] == []
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://example.com/data/x.zip",
+        "https://data.binance.vision.example.com/x.zip",
+        "https://user@data.binance.vision/x.zip",
+        "https://data.binance.vision:8443/x.zip",
+        "https://api.binance.com/api/v3/order",
+    ],
+)
+def test_fetcher_rejects_hosts_outside_the_allowlist_before_any_request(scripted, url):
+    """A1: solo Data Vision, la API de futuros y FRED; se chequea antes de abrir nada."""
+    with pytest.raises(ValueError, match="fuera de la lista"):
+        urlopen_fetcher(url)
+    assert scripted["calls"] == 0
+
+
+def test_allowlist_covers_every_url_the_phase_builds():
+    from sr_aurum.data.external import fred_url
+    from sr_aurum.data.funding import FAPI_BASE, funding_rate_url
+
+    urls = [_REF.url, _REF.checksum_url, funding_rate_url("BTCUSDT", 0, 1), FAPI_BASE + "/x", fred_url("X")]
+    for url in urls:
+        dl._check_url(url)
+
+
+def test_fetcher_turns_a_redirect_into_fetch_error_without_retry(scripted):
+    scripted["script"] = [_http_error(302)]
+    with pytest.raises(FetchError, match="redireccion rechazada"):
+        urlopen_fetcher(_URL)
+    assert (scripted["calls"], scripted["waits"]) == (1, [])
+
+
+def test_fetcher_rejects_a_response_from_another_host(scripted):
+    scripted["script"] = [_Resp(b"ok", "https://mirror.example/x.zip")]
+    with pytest.raises(FetchError, match="otra URL"):
+        urlopen_fetcher(_URL)
+
+
+def test_real_opener_does_not_follow_redirects():
+    """
+    A1: el opener del modulo no sigue una 3xx (urllib reenviaria los headers al
+    host nuevo). Servidor en loopback, sin red real: /a redirige a /b y /b no se pide.
+    """
+    import http.server
+    import threading
+
+    hits: list[str] = []
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            hits.append(self.path)
+            if self.path == "/a":
+                self.send_response(302)
+                self.send_header("Location", "/b")
+                self.end_headers()
+            else:
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b"b")
+
+        def log_message(self, *args):
+            pass
+
+    server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with pytest.raises(urllib.error.HTTPError) as exc:
+            dl._urlopen(f"http://127.0.0.1:{server.server_port}/a", timeout=5)
+        assert exc.value.code == 302
+        exc.value.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert hits == ["/a"]
+
+
+_SIGNED = "https://fapi.binance.com/fapi/v1/order?symbol=BTCUSDT&timestamp=1&signature=deadbeef"
+
+
+@pytest.mark.parametrize("error", [_http_error(403), urllib.error.URLError(f"fallo en {_SIGNED}")])
+def test_fetch_errors_never_carry_the_query_string(scripted, error):
+    """A3: en la Fase 2 el query de un endpoint firmado lleva la firma."""
+    scripted["script"] = [error] * 5
+    with pytest.raises(FetchError) as exc:
+        urlopen_fetcher(_SIGNED)
+    assert "deadbeef" not in str(exc.value) and "timestamp" not in str(exc.value)
+    assert "https://fapi.binance.com/fapi/v1/order?<redactado>" in str(exc.value)
+
+
+def test_url_outside_the_allowlist_is_reported_without_query(scripted):
+    with pytest.raises(ValueError) as exc:
+        urlopen_fetcher("https://evil.example/x?signature=deadbeef")
+    assert "deadbeef" not in str(exc.value)
 
 
 # ---------------------------------------------------------------------------
