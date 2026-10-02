@@ -65,6 +65,15 @@ class CandleInvalid(ValueError):
     """Un valor que no puede ser una vela de 1m valida. El mensaje nombra campo y valor."""
 
 
+class CandleValueInvalid(CandleInvalid):
+    """
+    Una vela con estructura valida (en la grilla, en rango, numeros enteros)
+    cuyos VALORES son imposibles: OHLC incoherente, un volumen o conteo
+    negativo, `taker_buy_volume > volume`. Es lo unico que `parse_klines` pone
+    en cuarentena; cualquier otro `CandleInvalid` falla el archivo entero.
+    """
+
+
 class CandleConflict(RuntimeError):
     """Misma clave, distinto contenido. Nunca se pisa: los dumps son inmutables."""
 
@@ -100,7 +109,13 @@ def to_scaled(text: str, *, field: str, allow_rounding: bool = False) -> int:
 
 
 def validate_candle(c: Candle) -> None:
-    """Grilla de 1m, rango de fechas, OHLC coherente y no negativos. Lo mismo que los CHECK."""
+    """
+    Grilla de 1m, rango de fechas, OHLC coherente y no negativos. Lo mismo que los CHECK.
+
+    Primero la estructura (tipos, grilla, rango: `CandleInvalid`), despues los
+    valores (`CandleValueInvalid`). El orden importa: una fila fuera de grilla
+    con OHLC incoherente es un archivo roto, no una vela en cuarentena.
+    """
     for name in CANDLE_FIELDS:
         v = getattr(c, name)
         if type(v) is not int:
@@ -117,14 +132,16 @@ def validate_candle(c: Candle) -> None:
         and c.low <= c.open
         and c.low <= c.close
     ):
-        raise CandleInvalid(
+        raise CandleValueInvalid(
             f"OHLC incoherente en ts_ms={c.ts_ms}: o={c.open} h={c.high} l={c.low} c={c.close}"
         )
     for name in ("volume", "quote_volume", "trades", "taker_buy_volume", "taker_buy_quote_volume"):
         if getattr(c, name) < 0:
-            raise CandleInvalid(f"{name}: {getattr(c, name)} negativo en ts_ms={c.ts_ms}")
+            raise CandleValueInvalid(f"{name}: {getattr(c, name)} negativo en ts_ms={c.ts_ms}")
     if c.taker_buy_volume > c.volume:
-        raise CandleInvalid(f"taker_buy_volume {c.taker_buy_volume} > volume {c.volume} en ts_ms={c.ts_ms}")
+        raise CandleValueInvalid(
+            f"taker_buy_volume {c.taker_buy_volume} > volume {c.volume} en ts_ms={c.ts_ms}"
+        )
 
 
 _INSERT_SQL: Final = (
@@ -224,6 +241,68 @@ def insert_candles(
         inserted += n_new
         skipped += len(batch) - n_new
     return InsertReport(inserted=inserted, skipped_identical=skipped)
+
+
+# ---------------------------------------------------------------------------
+# Cuarentena (migracion 2; 2026-10-02, decision de Santi)
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class QuarantinedRow:
+    """
+    Una fila de un dump con estructura valida y valores imposibles. No entra a
+    `candles`; queda en `candle_quarantine` tal como vino. No se corrige nada.
+    """
+
+    filename: str
+    row: int  # fila de datos, 1 = primera despues de la cabecera (la de los mensajes)
+    ts_ms: int  # open_time, ya en ms
+    reason: str
+    raw: str  # la fila del CSV unida por comas: la linea original (los dumps no llevan comillas)
+
+
+_QUARANTINE_COLS: Final = (
+    "venue, symbol, timeframe, ts_ms, dataset, filename, row_num, reason, raw_row, quarantined_at_ms"
+)
+
+
+def insert_quarantine(
+    conn: sqlite3.Connection,
+    venue: str,
+    symbol: str,
+    dataset: str,
+    rows: Sequence[QuarantinedRow],
+    *,
+    now_ms: int,
+) -> None:
+    """
+    Registra filas en cuarentena DENTRO de la transaccion de quien llama: va
+    junto con la fila de `ingest_log` del archivo, asi un archivo tiene su
+    cuarentena registrada si y solo si figura como ingerido. Sin ON CONFLICT:
+    con esa atomicidad un duplicado es un bug, y tiene que hacer ruido.
+    """
+    if not conn.in_transaction:
+        raise RuntimeError("insert_quarantine corre dentro de la transaccion de quien llama")
+    conn.executemany(
+        f"INSERT INTO candle_quarantine ({_QUARANTINE_COLS}) VALUES (?, ?, '{BASE_TF}', ?, ?, ?, ?, ?, ?, ?)",
+        [(venue, symbol, q.ts_ms, dataset, q.filename, q.row, q.reason, q.raw, now_ms) for q in rows],
+    )
+
+
+def read_quarantine(conn: sqlite3.Connection, venue: str, symbol: str) -> list[QuarantinedRow]:
+    """Las filas en cuarentena de una serie, de todas las corridas, por minuto y archivo."""
+    rows = conn.execute(
+        "SELECT filename, row_num, ts_ms, reason, raw_row FROM candle_quarantine"
+        " WHERE venue = ? AND symbol = ? AND timeframe = ? ORDER BY ts_ms, filename, row_num",
+        (venue, symbol, BASE_TF),
+    )
+    return [QuarantinedRow(*r) for r in rows]
+
+
+def count_quarantined(conn: sqlite3.Connection) -> int:
+    """Filas en `candle_quarantine`, de todas las series y corridas."""
+    return conn.execute("SELECT count(*) FROM candle_quarantine").fetchone()[0]
 
 
 def iter_candles(

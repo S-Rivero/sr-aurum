@@ -52,7 +52,10 @@ from sr_aurum.data.candles import (
     Candle,
     CandleConflict,
     CandleInvalid,
+    CandleValueInvalid,
+    QuarantinedRow,
     insert_candles,
+    insert_quarantine,
     series_bounds,
     to_scaled,
     validate_candle,
@@ -480,6 +483,20 @@ def fetch_dump(ref: DumpRef, raw_dir: Path, *, http: Fetcher) -> FetchedDump | N
 # ---------------------------------------------------------------------------
 
 _KLINE_COLS: Final = 12
+
+# Cuarentena (D5 punto 6; 2026-10-02, decision de Santi). Mas de este numero de
+# filas con valores imposibles en UN archivo y el archivo falla entero: eso ya
+# no son velas sueltas sino un archivo roto (columnas corridas, otro intervalo,
+# otra unidad), y la cuarentena lo esconderia.
+#
+# Por que 10: en la corrida real del paso 17, sobre todo el universo (miles de
+# archivos), cada archivo que fallo tenia UNA sola fila imposible. Un mensual
+# tiene hasta 44.640 filas: 10 es el 0,02%, holgado para un par de minutos
+# rotos en una caida de Binance y muy por debajo de cualquier falla
+# sistematica, que rompe todas las filas (un dump de 1h en un diario: 24 filas;
+# en un mensual, ~720). Si un archivo real lo supera, falla nombrando la
+# primera fila, se mira, y el tope se sube a proposito.
+MAX_QUARANTINE_PER_FILE: Final = 10
 _AGG_COLS: Final = (7, 8)  # futuros: 7; spot agrega is_best_match
 
 
@@ -559,16 +576,37 @@ def _to_ms(text: str, *, where: str) -> tuple[int, bool]:
     return ts, False
 
 
-def parse_klines(zip_path: Path) -> list[Candle]:
+@dataclass(frozen=True, slots=True)
+class ParsedKlines:
+    candles: list[Candle]  # validas: entran al store
+    quarantined: list[QuarantinedRow]  # valores imposibles: a candle_quarantine, nunca a candles
+
+
+def parse_klines(zip_path: Path) -> ParsedKlines:
     """
-    Velas de 1m de un dump de klines, validadas.
+    Velas de 1m de un dump de klines, validadas, y las filas en cuarentena.
 
     Detecta cabecera y unidad de timestamp (ms o µs) por fila. Verifica que
     `close_time - open_time` sea el de una vela de 1m: un dump de otro
     intervalo tiene timestamps en la grilla de 1m y la grilla no lo ve.
     Descarta `close_time` e `ignore` despues de esa verificacion.
+
+    Dos clases de error (D5 punto 6):
+
+    - **Estructura** (cantidad de columnas, un numero que no parsea, mas de 8
+      decimales, open_time fuera de la grilla o del rango, open y close en
+      unidades distintas): `DumpFormatError`, el archivo entero falla.
+    - **Valores** con la estructura valida (`close_time` que no es
+      `open_time + 59.999 ms`, OHLC incoherente, volumen o conteo negativo,
+      `taker_buy_volume > volume`): la fila va a `quarantined` tal como vino y
+      el resto del archivo sigue. Mas de `MAX_QUARANTINE_PER_FILE` filas asi
+      es `DumpFormatError`: un archivo roto, no velas sueltas.
+
+    Una fila en cuarentena con el mismo minuto que una valida del mismo
+    archivo no la tapa: la valida entra y la otra queda registrada.
     """
-    out: list[Candle] = []
+    candles: list[Candle] = []
+    quarantined: list[QuarantinedRow] = []
     for i, r in enumerate(_read_rows(zip_path, "klines"), start=1):
         where = f"{zip_path.name} fila {i}"
         if len(r) != _KLINE_COLS:
@@ -579,11 +617,8 @@ def parse_klines(zip_path: Path) -> list[Candle]:
             close_raw = int(r[6])
         except ValueError:
             raise DumpFormatError(f"{where}: close_time no entero {r[6]!r}") from None
-        close_us = close_raw > _US_THRESHOLD
-        span = close_raw - int(r[0])
-        expected_span = (_KLINE_1M_SPAN_MS + 1) * 1000 - 1 if open_us else _KLINE_1M_SPAN_MS
-        if open_us != close_us or span != expected_span:
-            raise DumpFormatError(f"{where}: open/close {r[0]}/{r[6]} no es una vela de 1m")
+        if open_us != (close_raw > _US_THRESHOLD):
+            raise DumpFormatError(f"{where}: open/close {r[0]}/{r[6]} en unidades distintas")
         try:
             candle = Candle(
                 ts_ms=open_ms,
@@ -597,11 +632,30 @@ def parse_klines(zip_path: Path) -> list[Candle]:
                 taker_buy_volume=to_scaled(r[9], field="taker_buy_volume"),
                 taker_buy_quote_volume=to_scaled(r[10], field="taker_buy_quote_volume"),
             )
-            validate_candle(candle)
         except (CandleInvalid, ValueError) as e:
             raise DumpFormatError(f"{where}: {e}") from e
-        out.append(candle)
-    return out
+        reasons: list[str] = []
+        expected_span = (_KLINE_1M_SPAN_MS + 1) * 1000 - 1 if open_us else _KLINE_1M_SPAN_MS
+        if close_raw - int(r[0]) != expected_span:
+            reasons.append(f"open/close {r[0]}/{r[6]} no es una vela de 1m")
+        try:
+            validate_candle(candle)
+        except CandleValueInvalid as e:
+            reasons.append(str(e))
+        except CandleInvalid as e:  # grilla o rango: estructura, no valor
+            raise DumpFormatError(f"{where}: {e}") from e
+        if not reasons:
+            candles.append(candle)
+            continue
+        quarantined.append(QuarantinedRow(zip_path.name, i, open_ms, "; ".join(reasons), ",".join(r)))
+    if len(quarantined) > MAX_QUARANTINE_PER_FILE:
+        first = quarantined[0]
+        raise DumpFormatError(
+            f"{zip_path.name}: {len(quarantined)} filas con valores imposibles, tope "
+            f"{MAX_QUARANTINE_PER_FILE} por archivo: archivo roto, no velas sueltas "
+            f"(primera: fila {first.row}: {first.reason})"
+        )
+    return ParsedKlines(candles=candles, quarantined=quarantined)
 
 
 _BOOL: Final = {"true": True, "false": False}
@@ -670,6 +724,9 @@ class SyncReport:
     unverified: list[str]
     # Ingeridos sin verificar en una corrida anterior y verificados en esta.
     reverified: list[str]
+    # Filas puestas en cuarentena en ESTA corrida (archivos ingeridos ahora). Las
+    # de corridas anteriores estan en candle_quarantine y en el reporte de huecos.
+    quarantined: list[QuarantinedRow]
 
 
 def _dataset_key(ref: DumpRef) -> str:
@@ -727,14 +784,18 @@ def _reverify(
     return True
 
 
-def _log_ingest(conn: sqlite3.Connection, ref: DumpRef, fetched: FetchedDump, candles: list[Candle]) -> None:
+def _log_ingest(conn: sqlite3.Connection, ref: DumpRef, fetched: FetchedDump, parsed: ParsedKlines) -> None:
     """
     Una fila en ingest_log significa "archivo completo". Va en su propia
     transaccion, despues de todos los lotes: si el proceso cae antes, la
     corrida siguiente re-ingiere el archivo (todo skipped_identical) y la
-    escribe.
+    escribe. La cuarentena del archivo va en la MISMA transaccion: esta
+    registrada si y solo si el archivo figura como ingerido, asi re-correr
+    nunca la duplica. `rows` cuenta las velas validas, no las de cuarentena.
     """
-    with conn:
+    candles = parsed.candles
+    now_ms = int(time.time() * 1000)
+    with conn:  # el INSERT de ingest_log abre la transaccion; la cuarentena va adentro
         conn.execute(
             "INSERT INTO ingest_log (venue, symbol, dataset, filename, sha256, checksum_verified, rows,"
             " first_ts_ms, last_ts_ms, ingested_at_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -748,9 +809,10 @@ def _log_ingest(conn: sqlite3.Connection, ref: DumpRef, fetched: FetchedDump, ca
                 len(candles),
                 candles[0].ts_ms if candles else None,
                 candles[-1].ts_ms if candles else None,
-                int(time.time() * 1000),
+                now_ms,
             ),
         )
+        insert_quarantine(conn, ref.venue, ref.symbol, _dataset_key(ref), parsed.quarantined, now_ms=now_ms)
 
 
 def _month_days(ref: DumpRef) -> list[DumpRef]:
@@ -784,12 +846,16 @@ def sync_symbol(
     - 404 diario despues del primer archivo existente: `missing_404`.
     - Sin `.CHECKSUM` publicado (404): se ingiere, queda en `unverified` y en
       cada corrida siguiente se vuelve a pedir el `.CHECKSUM` (`_reverify`).
+    - Filas con valores imposibles (`parse_klines`): no entran a `candles`;
+      quedan en `candle_quarantine` y en `quarantined`, y el archivo se
+      registra como ingerido. El minuto queda como hueco (D5).
     """
     end = today if until is None else min(until, today)
     fetched = skipped_cached = inserted = skipped = 0
     missing: list[str] = []
     unverified: list[str] = []
     reverified: list[str] = []
+    quarantined: list[QuarantinedRow] = []
     listed = False
 
     def ingest(ref: DumpRef) -> bool:
@@ -811,7 +877,7 @@ def sync_symbol(
         if not got.checksum_verified:
             unverified.append(ref.filename)
         try:
-            candles = parse_klines(got.path)
+            parsed = parse_klines(got.path)
         except DumpFormatError:
             # Sin .CHECKSUM nada dice que ese zip sea el publicado: no queda como
             # cache para la corrida siguiente, que lo vuelve a bajar (A6).
@@ -819,10 +885,11 @@ def sync_symbol(
                 got.path.unlink()
             raise
         try:
-            rep = insert_candles(conn, venue, symbol, candles)
+            rep = insert_candles(conn, venue, symbol, parsed.candles)
         except CandleConflict as exc:
             raise CandleConflict(f"{ref.filename}: {exc}") from exc
-        _log_ingest(conn, ref, got, candles)
+        _log_ingest(conn, ref, got, parsed)
+        quarantined.extend(parsed.quarantined)
         fetched += 1
         inserted += rep.inserted
         skipped += rep.skipped_identical
@@ -853,6 +920,7 @@ def sync_symbol(
         last_ts_ms=bounds[1] if bounds else None,
         unverified=unverified,
         reverified=reverified,
+        quarantined=quarantined,
     )
 
 

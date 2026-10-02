@@ -201,6 +201,45 @@ Elegido: **las tres, en capas distintas, y ninguna rellena.**
    declaran con rango y motivo. El reporte de huecos los separa en
    "explicados" y "no explicados"; el criterio de aceptacion de la fase es
    que la segunda lista este vacia o cada entrada tenga un ticket.
+6. **Cuarentena de velas imposibles (2026-10-02, decision de Santi).** El
+   `sync` real del paso 17 se corto en 6 series porque Binance publica
+   algunas velas con valores imposibles (un `close_time` 13 s despues del
+   `open_time` en BTCUSDT 2019-06; uno anterior al `open_time` en ETH y PAXG
+   2020-12; SOL y XRP en la caida de spot del 2023-03-24; un
+   `taker_buy_volume` mayor que el `volume` en XRPUSDT perp 2023-11), y una
+   sola fila invalida fallaba el archivo entero: todo lo posterior quedaba
+   como un hueco gigante. Ahora:
+   - La fila **no entra a `candles`** y **no se corrige** (ni cierre, ni
+     volumen): queda en `candle_quarantine` (migracion 2, seccion 4.1) con
+     venue, simbolo, minuto, archivo, fila, motivo y la fila cruda. El minuto
+     queda como hueco de una vela.
+   - El resto del archivo y de la serie se ingiere normal; el archivo queda
+     en `ingest_log` con su checksum. La cuarentena se escribe en la misma
+     transaccion que esa fila de `ingest_log`: re-correr no la duplica.
+   - **Solo valores, nunca estructura.** Entra en cuarentena una fila con
+     las 12 columnas, todos los numeros parseables y el `open_time` en la
+     grilla y en rango, cuyos valores son imposibles: `close_time` que no es
+     `open_time + 59.999 ms`, OHLC incoherente, volumen o conteo negativo,
+     `taker_buy_volume > volume` (lo que ya rechazaban `parse_klines` y
+     `validate_candle`; no se agrego ninguna regla). Columnas, parseo,
+     decimales, grilla, rango, o `open_time` y `close_time` en unidades
+     distintas siguen fallando el archivo entero.
+   - **Tope: `MAX_QUARANTINE_PER_FILE = 10` por archivo.** Mas que eso es un
+     archivo roto (columnas corridas, otro intervalo, otra unidad), no velas
+     sueltas, y falla entero. En la corrida real cada archivo roto tenia una
+     sola fila; un mensual tiene hasta 44.640 (10 es el 0,02%), y una falla
+     sistematica rompe todas (un diario de 1h: 24 filas).
+   - **Mismo minuto, una fila valida y una imposible en el mismo archivo:**
+     la valida entra y la otra queda en cuarentena. El minuto no es hueco
+     (Binance publico una vela valida para el) y la fila rota queda
+     registrada sin tapar ni ser tapada.
+   - **Explicacion sin YAML.** Un hueco hecho solo de minutos en cuarentena
+     queda explicado en el reporte con el archivo y la fila
+     (`gaps.quarantine_known_gaps`); el YAML tiene precedencia. Un hueco que
+     se extiende mas alla (una caida con un minuto roto al borde) sigue sin
+     explicar y va a `known_gaps.yaml`. El reporte de huecos lista todas las
+     velas en cuarentena con su motivo, y `sync` cuenta las nuevas por serie
+     y el total de la tabla.
 
 Alternativa descartada: rellenar con el cierre anterior y volumen cero
 "porque Binance hace lo mismo". No es cierto en general (ver seccion 11 sobre
@@ -427,6 +466,14 @@ def insert_candles(conn, venue: str, symbol: str, candles: Sequence[Candle],
                    *, batch_size: int = 50_000) -> InsertReport
 def read_candles(conn, venue: str, symbol: str, start_ms: int, end_ms: int) -> pd.DataFrame
 def iter_candles(conn, venue: str, symbol: str, start_ms: int, end_ms: int) -> Iterator[Candle]
+
+class CandleValueInvalid(CandleInvalid): ...   # valores imposibles: cuarentena, no falla del archivo
+@dataclass(frozen=True, slots=True)
+class QuarantinedRow:
+    filename: str; row: int; ts_ms: int; reason: str; raw: str
+def insert_quarantine(conn, venue, symbol, dataset, rows, *, now_ms: int) -> None  # en la transaccion de quien llama
+def read_quarantine(conn, venue: str, symbol: str) -> list[QuarantinedRow]
+def count_quarantined(conn) -> int
 def series_bounds(conn, venue: str, symbol: str) -> tuple[int, int] | None
 ```
 
@@ -500,7 +547,7 @@ class FetchedDump:
 def plan_dumps(venue, symbol, since: date, until: date) -> list[DumpRef]   # siempre klines de 1m
 def dump_path(ref: DumpRef, raw_dir: Path) -> Path   # raw_dir/binance/<venue>/<symbol>/<dataset>/<archivo>
 def fetch_dump(ref: DumpRef, raw_dir: Path, *, http: Fetcher) -> FetchedDump | None   # None: zip en 404
-def parse_klines(zip_path: Path) -> list[Candle]
+def parse_klines(zip_path: Path) -> ParsedKlines     # candles + quarantined (D5 punto 6)
 def parse_agg_trades(zip_path: Path) -> pd.DataFrame     # para paxg.py, no entra al store
 
 @dataclass(frozen=True, slots=True)
@@ -510,6 +557,7 @@ class SyncReport:
     inserted: int; skipped_identical: int
     first_ts_ms: int | None; last_ts_ms: int | None
     unverified: list[str]; reverified: list[str]   # B1 del security-reviewer v0.1
+    quarantined: list[QuarantinedRow]              # filas puestas en cuarentena en esta corrida
 
 @dataclass(frozen=True, slots=True)
 class SeriesFailure:          # la usan los tres sync_* (hallazgo 10 del design-reviewer)
@@ -640,8 +688,13 @@ def sync_universe(conn, universe: list[UniverseEntry], *, raw_dir: Path,
   Antes de descartar `close_time` verifica que `close_time - open_time` sea
   el de una vela de 1m (`59_999` ms o `59_999_999` µs): un dump de 1h tiene
   sus timestamps en la grilla de 1m y ni `validate_candle` ni el `CHECK` lo
-  ven. Descarta `close_time` e `ignore`. Devuelve velas validadas; un error
-  de valor sale como `DumpFormatError` con archivo, fila y columna.
+  ven. Descarta `close_time` e `ignore`. Devuelve `ParsedKlines(candles,
+  quarantined)`: las velas validadas y las filas con valores imposibles
+  (`QuarantinedRow`: archivo, fila, minuto, motivo, fila cruda; D5 punto 6).
+  Un error de estructura sale como `DumpFormatError` con archivo, fila y
+  columna, igual que mas de `MAX_QUARANTINE_PER_FILE` filas en cuarentena.
+  `validate_candle` distingue las dos clases: `CandleValueInvalid` (subclase
+  de `CandleInvalid`) es valor; cualquier otro `CandleInvalid`, estructura.
 - `parse_agg_trades` devuelve precio y cantidad como enteros escalados
   (unidades 1e-8), igual que el store; quien necesite `float` divide en su
   borde. Acepta 7 columnas (futuros) u 8 (spot, con `is_best_match`).
@@ -662,7 +715,9 @@ def sync_universe(conn, universe: list[UniverseEntry], *, raw_dir: Path,
   existe, el mes queda en `missing_404`; si faltan algunos, quedan esos
   diarios. Un 404 diario posterior al listado queda en `missing_404`. Todo
   aparece como hueco en el reporte. Un `CandleConflict` se relanza con el
-  nombre del archivo, que `insert_candles` no conoce.
+  nombre del archivo, que `insert_candles` no conoce. Las filas en
+  cuarentena de un archivo se escriben en la misma transaccion que su fila de
+  `ingest_log` (D5 punto 6), y `rows` cuenta solo las velas validas.
 - **Archivos sin verificar (B1 del security-reviewer v0.1).** Un archivo
   ingerido con `checksum_verified = 0` es la unica excepcion a "en
   `ingest_log` se saltea sin red": en cada corrida se vuelve a pedir su
@@ -704,8 +759,10 @@ class SeriesGaps:
     end_ms: int                        # fin del rango revisado (exclusivo)
     explained: list[tuple[Gap, KnownGap]]
     unexplained: list[Gap]
+    quarantined: list[QuarantinedRow]  # de la serie, de todas las corridas
     n_gaps: int; n_missing: int        # propiedades
 
+def quarantine_known_gaps(rows: list[QuarantinedRow], *, venue: str, symbol: str) -> list[KnownGap]
 def summarize_gaps(conn, universe: list[UniverseEntry], known: list[KnownGap], *, today: date) -> list[SeriesGaps]
 def render_gap_report(summary: list[SeriesGaps]) -> str   # markdown, pura
 ```
@@ -738,7 +795,12 @@ def render_gap_report(summary: list[SeriesGaps]) -> str   # markdown, pura
   perdieron, "desde la primera vela" los esconde.
 - `render_gap_report`, orden de secciones: series sin datos (ninguna vela
   almacenada; por ejemplo `PAXGUSDC` si el par no existe), huecos sin
-  explicar, huecos explicados con su motivo, tabla de series.
+  explicar, huecos explicados con su motivo, velas en cuarentena (minuto,
+  archivo, fila, motivo), tabla de series.
+- Cuarentena (D5 punto 6): `summarize_gaps` clasifica contra `known` y
+  despues contra `quarantine_known_gaps` (tramos de minutos consecutivos en
+  cuarentena). Un hueco contenido en un tramo queda explicado con el motivo
+  `en cuarentena: <archivo> fila <n>`.
 
 ### `data/resample.py`
 
@@ -1396,17 +1458,23 @@ cubre diez años; por eso el S&P sale de Stooq).
    o `None` si el zip da 404.
 6. `download.parse_klines(zip_path)`: abre el CSV dentro del zip, detecta
    cabecera, detecta unidad de timestamp, construye `Candle` con
-   `candles.to_scaled` por columna, `candles.validate_candle` por fila.
+   `candles.to_scaled` por columna, `candles.validate_candle` por fila. Una
+   fila con estructura valida y valores imposibles va a `quarantined`, no a
+   las velas (D5 punto 6); mas de `MAX_QUARANTINE_PER_FILE` falla el archivo.
 7. `candles.insert_candles(conn, venue, symbol, velas, batch_size=50_000)`:
    por lote, `BEGIN`, `executemany(INSERT ... ON CONFLICT DO NOTHING)`,
    `changes()`, comparacion si hubo conflictos, `COMMIT`.
 8. Despues de todos los lotes, en su propia transaccion, `INSERT INTO
-   ingest_log`: la fila significa "archivo completo". Si el proceso cae
-   entre 7 y 8, la proxima corrida re-ingiere el archivo (todo
-   `skipped_identical`, `inserted = 0`) y escribe el log.
+   ingest_log` y, en la misma, `candles.insert_quarantine` con las filas en
+   cuarentena del archivo: la fila del log significa "archivo completo". Si
+   el proceso cae entre 7 y 8, la proxima corrida re-ingiere el archivo
+   (todo `skipped_identical`, `inserted = 0`) y escribe el log y la
+   cuarentena, una sola vez.
 9. `sync_symbol` devuelve `SyncReport`; `sync_universe` devuelve
    `UniverseSyncResult` (reportes y fallas por serie); `cli` imprime una
-   linea por serie y las fallas aparte.
+   linea por serie (con las velas puestas en cuarentena en la corrida, una
+   por linea con archivo, fila, minuto y motivo), el total de
+   `candle_quarantine` y las fallas aparte.
 10. Al final, `cli` corre `gaps.summarize_gaps` y `gaps.render_gap_report` sobre el universo y lo imprime
     (o lo escribe con `--out`), asi ningun `sync` termina sin decir que
     falta.
@@ -1420,6 +1488,12 @@ Caminos de error:
   ingiere un archivo no verificado cuando el `.CHECKSUM` existe. Lo mismo
   para `DumpFormatError`, `CandleConflict` y `FetchError`; cualquier otra
   excepcion corta la corrida.
+- **Vela con valores imposibles** (paso 6, 2026-10-02): no es un error de la
+  serie. Va a `candle_quarantine`, el archivo se ingiere y la serie sigue.
+  Los archivos que fallaron por esto antes del cambio no estan en
+  `ingest_log` y su zip verificado esta en `data/raw`: el `sync` siguiente
+  los toma del disco, sin red, y continua la serie
+  (`test_rerun_after_the_real_cut_resumes_from_the_failed_file`).
 - **Corte a mitad de simbolo**: los archivos anteriores al que fallo quedan
   en `candles` y en `ingest_log`; la corrida siguiente solo pide los que
   faltan.
@@ -1585,6 +1659,15 @@ que sirve bytes desde `tests/fixtures/binance/` o falla a proposito.
 | `test_no_fill_function_exists` (inspecciona el paquete: ninguna funcion publica con `fill`, `interpolate` o `ffill` en el nombre; y `resample` no produce filas para buckets vacios) | F1.6, ultima frase | Alguien agrega un relleno "provisorio" |
 | `test_classify_requires_containment` | Solapamiento parcial no explica | Un hueco de tres dias "explicado" por un mantenimiento de dos horas |
 | `test_render_orders_sections_and_shows_since_next_to_first_candle` (y los tests de `summarize_gaps` por estructura) | El reporte sirve para el criterio de aceptacion | Reporte que esconde lo importante al final |
+| **cuarentena** (`tests/test_data_quarantine.py`, 2026-10-02) | | |
+| `test_real_anomaly_is_quarantined_and_the_rest_of_the_file_is_ingested` (las 6 fallas del paso 17, en su archivo y su fila) | D5 punto 6: la fila no entra a `candles`, queda en `candle_quarantine` con archivo, fila, motivo y fila cruda; el archivo queda en `ingest_log` con su checksum | Un minuto roto corta la serie entera, o entra corregido |
+| `test_rerun_after_the_real_cut_resumes_from_the_failed_file` | Una base cortada por el codigo viejo se retoma desde el archivo que fallo, tomando el zip del disco | La base real queda trabada en esos 6 archivos |
+| `test_up_to_the_cap_is_quarantine_and_one_more_fails_the_whole_file`, `test_a_file_over_the_cap_is_a_series_failure_and_writes_nothing` | Tope `MAX_QUARANTINE_PER_FILE` | Un archivo roto entero entra "con algunas velas en cuarentena" |
+| `test_a_structural_error_still_fails_the_whole_file` (columnas, parseo, decimales, grilla, rango, unidades) | Solo valores van a cuarentena | Columnas corridas escondidas como velas sueltas |
+| `test_quarantine_is_idempotent_across_runs`, `test_crash_between_candles_and_log_does_not_duplicate_the_quarantine`, `test_a_failed_quarantine_write_rolls_back_the_ingest_log_row` | Cuarentena y `ingest_log` en una transaccion | Cuarentena duplicada, o un archivo "ingerido" sin su cuarentena |
+| `test_same_minute_valid_and_quarantined_in_one_file` | La valida entra, la rota queda registrada | Una fila rota tapa a la valida o al reves |
+| `test_a_gap_made_only_of_quarantined_minutes_is_explained_without_yaml`, `test_a_gap_wider_than_the_quarantine_stays_unexplained`, `test_gap_report_lists_quarantined_candles`, `test_cli_sync_prints_the_quarantine` | El reporte distingue el hueco por cuarentena | Un minuto en cuarentena invisible, o una caida entera "explicada" por un minuto roto |
+| `test_migration_2_applies_over_a_v1_base_with_data_without_touching_it` (en `test_data_schema.py`) | La migracion 2 no toca lo que habia | Migrar la base real cambia o pierde velas |
 | **resample** | | |
 | `test_resample_matches_binance_1h_4h_1d` (fixture: 1m real de BTCUSDT spot del 2024-03-14 01:00 al 2024-03-16 01:00, 2880 velas sin huecos, y los dumps 1h, 4h y 1d del mismo tramo, recortados por `tests/fixtures/binance/make_resample_fixture.py` con checksum verificado; igualdad **exacta** en enteros de todas las columnas; afirma las etiquetas: 4h pierde el bucket 00:00 del 14 y `1d` compara solo el 15) | **F1.5** y descarte del bucket inicial parcial | `closed`/`label` invertidos, sumas de volumen en float, bucket parcial entregado |
 | `test_partial_head_bucket_is_dropped` / `test_edges_are_decided_by_timestamp_not_n_base` | Los dos bordes se deciden por timestamp | Bucket inicial sin su apertura real; cola con muchas velas tomada como cerrada |
@@ -1875,6 +1958,13 @@ la suite tal como esta diseñada o casi, y esta mal.
     a `date`; una fecha con formato `DD/MM/YYYY` en el YAML falla bien, pero
     `2024-3-1` tambien pasa. No es un problema; se anota para que nadie
     agregue un parser propio.
+
+19. **Cuarentena que se traga un archivo roto.** Ampliar lo que va a
+    cuarentena (atrapar `CandleInvalid` en vez de `CandleValueInvalid`, o un
+    error de parseo) convierte un archivo con columnas corridas en "unas
+    velas en cuarentena" mientras quede bajo el tope. El tope solo ve fallas
+    que rompen mas de 10 filas. `test_a_structural_error_still_fails_the_whole_file`
+    fija la frontera fila por fila; no relajarlo para que "pase el sync".
 
 ---
 

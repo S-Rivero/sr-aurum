@@ -292,7 +292,7 @@ def _write_zip(tmp_path, lines, name="BTCUSDT-1m-2024-03-14.zip") -> Path:
 @pytest.mark.parametrize("header", [False, True])
 def test_parse_with_and_without_header(tmp_path, header):
     lines = ([_KLINE_HEADER] if header else []) + [_kline_row(i) for i in range(3)]
-    candles = parse_klines(_write_zip(tmp_path, lines))
+    candles = parse_klines(_write_zip(tmp_path, lines)).candles
     assert [c.ts_ms for c in candles] == [_T0, _T0 + 60_000, _T0 + 120_000]
     c = candles[0]
     assert (c.open, c.close, c.trades) == (7_307_240_000_000, 7_303_979_000_000, 2458)
@@ -301,7 +301,7 @@ def test_parse_with_and_without_header(tmp_path, header):
 
 def test_parse_microseconds_spot_2025(tmp_path):
     """Spot desde 2025: timestamps en µs. Deteccion por magnitud y division exacta."""
-    candles = parse_klines(_write_zip(tmp_path, [_kline_row(i, us=True) for i in range(2)]))
+    candles = parse_klines(_write_zip(tmp_path, [_kline_row(i, us=True) for i in range(2)])).candles
     assert [c.ts_ms for c in candles] == [_T0, _T0 + 60_000]
 
 
@@ -313,26 +313,33 @@ def test_parse_rejects_non_multiple_of_1000_microseconds(tmp_path):
 
 
 def test_parse_rejects_other_interval(tmp_path):
-    """Un dump de 1h tiene timestamps en la grilla de 1m: lo ve close_time, no la grilla."""
-    with pytest.raises(DumpFormatError, match="vela de 1m"):
-        parse_klines(_write_zip(tmp_path, [_kline_row(0, span_ms=3_599_999)]))
+    """
+    Un dump de 1h tiene timestamps en la grilla de 1m: lo ve close_time, no la
+    grilla. Cada fila sola seria cuarentena; todas juntas pasan el tope y el
+    archivo falla entero (un diario de 1h tiene 24 filas).
+    """
+    rows = [_kline_row(60 * h, span_ms=3_599_999) for h in range(24)]
+    with pytest.raises(DumpFormatError, match=r"24 filas con valores imposibles.*vela de 1m"):
+        parse_klines(_write_zip(tmp_path, rows))
 
 
 @pytest.mark.parametrize("us", [False, True], ids=["ms", "us"])
 def test_close_time_span_of_1m_is_exact(tmp_path, us):
     """
     ms: close - open == 59_999. µs: == 59_999_999. Un tick de mas o de menos
-    falla: si un archivo viejo real lo viola, que falle y se mire.
+    no es una vela de 1m: va a cuarentena (D5 punto 6), nunca a las velas.
     """
     row = _kline_row(0, us=us).split(",")
     span = int(row[6]) - int(row[0])
     assert span == (59_999_999 if us else 59_999)
-    assert len(parse_klines(_write_zip(tmp_path, [",".join(row)]))) == 1
+    assert len(parse_klines(_write_zip(tmp_path, [",".join(row)])).candles) == 1
     for delta in (-1, 1):
         bad = row.copy()
         bad[6] = str(int(row[6]) + delta)
-        with pytest.raises(DumpFormatError, match="vela de 1m"):
-            parse_klines(_write_zip(tmp_path, [",".join(bad)]))
+        parsed = parse_klines(_write_zip(tmp_path, [",".join(bad)]))
+        assert parsed.candles == []
+        (q,) = parsed.quarantined
+        assert "vela de 1m" in q.reason and q.ts_ms == _T0
 
 
 def test_parse_error_names_file_row_and_column(tmp_path):
@@ -341,12 +348,12 @@ def test_parse_error_names_file_row_and_column(tmp_path):
         parse_klines(_write_zip(tmp_path, [_kline_row(0), bad]))
 
 
-def test_parse_rejects_wrong_column_count_and_ohlc(tmp_path):
+def test_parse_rejects_wrong_column_count_and_quarantines_ohlc(tmp_path):
     with pytest.raises(DumpFormatError, match="columnas"):
         parse_klines(_write_zip(tmp_path, [_kline_row(0) + ",extra"]))
     incoherent = _kline_row(0).replace("73072.41000000", "1.00000000", 1)  # high < open
-    with pytest.raises(DumpFormatError, match="OHLC"):
-        parse_klines(_write_zip(tmp_path, [incoherent]))
+    (q,) = parse_klines(_write_zip(tmp_path, [incoherent])).quarantined
+    assert "OHLC" in q.reason
 
 
 def _row_with(open_t: int, *, taker: str = "10.36788000") -> str:
@@ -362,18 +369,25 @@ def _row_with(open_t: int, *, taker: str = "10.36788000") -> str:
         _row_with(_T0 + 1_000),  # fuera de la grilla de 1m (M6)
         _row_with(_T0 + 30_000),
         _row_with(4_102_444_800_000),  # 2100-01-01, fuera de rango (M7)
-        _row_with(_T0, taker="42.31188001"),  # taker > volume por 1e-8 (M11)
     ],
-    ids=["grid+1s", "grid+30s", "max", "taker>volume"],
+    ids=["grid+1s", "grid+30s", "max"],
 )
 def test_invalid_row_is_a_dump_format_error_not_an_integrity_error(tmp_path, row):
     """
     Si la validacion en Python se relaja, el CHECK del store lo ataja como
     sqlite3.IntegrityError, que no es error de serie: sync_universe abortaria
-    el universo entero en vez de anotar la falla de esta serie.
+    el universo entero en vez de anotar la falla de esta serie. Grilla y rango
+    son estructura: nunca cuarentena.
     """
     with pytest.raises(DumpFormatError):
         parse_klines(_write_zip(tmp_path, [row]))
+
+
+def test_taker_over_volume_by_one_unit_never_reaches_candles(tmp_path):
+    """M11: taker > volume por 1e-8 es un valor imposible: cuarentena, no vela."""
+    parsed = parse_klines(_write_zip(tmp_path, [_row_with(_T0, taker="42.31188001")]))
+    assert parsed.candles == []
+    assert "taker_buy_volume" in parsed.quarantined[0].reason
 
 
 def test_parse_rejects_zip_with_several_files(tmp_path):
@@ -393,7 +407,7 @@ def test_parse_rejects_a_csv_over_the_uncompressed_cap(tmp_path, monkeypatch):
     with pytest.raises(DumpFormatError, match="tope"):
         parse_klines(p)
     monkeypatch.setattr(dl, "MAX_CSV_BYTES", {"klines": size, "aggTrades": 2 << 30})
-    assert len(parse_klines(p)) == 3  # justo en el tope, pasa
+    assert len(parse_klines(p).candles) == 3  # justo en el tope, pasa
 
 
 def _lie_about_file_size(data: bytes, file_size: int) -> bytes:
@@ -559,7 +573,7 @@ def test_parse_klines_never_goes_through_float(tmp_path):
     """
     open_t = _T0
     row = f"{open_t},{_WIDE},{_WIDE},{_WIDE},{_WIDE},{_WIDE},{open_t + 59_999},{_WIDE},7,{_WIDE},{_WIDE},0"
-    (c,) = parse_klines(_write_zip(tmp_path, [row]))
+    (c,) = parse_klines(_write_zip(tmp_path, [row])).candles
     for field in (
         "open",
         "high",

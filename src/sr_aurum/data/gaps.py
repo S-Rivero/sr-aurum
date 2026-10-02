@@ -3,6 +3,9 @@ Huecos: enumerarlos, explicarlos y reportarlos. Nunca rellenarlos (D5).
 
 - `find_gaps` es pura sobre un array ordenado de timestamps.
 - `classify` separa los huecos explicados por `known_gaps.yaml` de los que no.
+- Un hueco hecho solo de minutos en cuarentena (D5 punto 6) se explica solo,
+  sin YAML, con el archivo y la fila; el reporte lista ademas todas las velas
+  en cuarentena con su motivo.
 - `summarize_gaps` calcula los huecos de cada serie del universo, sin
   formato; `render_gap_report` arma el markdown del criterio de aceptacion,
   lo no explicado primero. Separados para que el calculo se pueda consultar
@@ -22,7 +25,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
-from sr_aurum.data.candles import series_bounds
+from sr_aurum.data.candles import QuarantinedRow, read_quarantine, series_bounds
 from sr_aurum.data.timeframes import BASE_STEP_MS, BASE_TF, day_ms, fmt_ms
 
 if TYPE_CHECKING:
@@ -155,6 +158,36 @@ def classify(
     return explained, unexplained
 
 
+def quarantine_known_gaps(
+    rows: Sequence[QuarantinedRow], *, venue: str, symbol: str, step_ms: int = BASE_STEP_MS
+) -> list[KnownGap]:
+    """
+    Huecos "conocidos" que salen de la cuarentena: un tramo de minutos
+    consecutivos en cuarentena, con el archivo y la fila de cada uno como
+    motivo. Un hueco explicado por aca esta hecho SOLO de velas en cuarentena;
+    si se extiende mas alla (una caida de Binance con un minuto roto al borde),
+    `classify` lo deja sin explicar y hace falta `known_gaps.yaml`.
+    """
+    by_ts: dict[int, list[QuarantinedRow]] = {}
+    for q in rows:
+        by_ts.setdefault(q.ts_ms, []).append(q)
+    out: list[KnownGap] = []
+    run: list[int] = []
+
+    def close_run() -> None:
+        where = "; ".join(f"{q.filename} fila {q.row}" for t in run for q in by_ts[t])
+        out.append(KnownGap(venue, symbol, run[0], run[-1] + step_ms, f"en cuarentena: {where}"))
+
+    for t in sorted(by_ts):
+        if run and t != run[-1] + step_ms:
+            close_run()
+            run = []
+        run.append(t)
+    if run:
+        close_run()
+    return out
+
+
 @dataclass(frozen=True, slots=True)
 class SeriesGaps:
     """Huecos de una serie del universo sobre el rango revisado."""
@@ -164,6 +197,7 @@ class SeriesGaps:
     end_ms: int  # fin del rango revisado (exclusivo)
     explained: list[tuple[Gap, KnownGap]]
     unexplained: list[Gap]
+    quarantined: list[QuarantinedRow]  # de la serie, de todas las corridas (candle_quarantine)
 
     @property
     def n_gaps(self) -> int:
@@ -187,19 +221,21 @@ def summarize_gaps(
     Rango revisado por serie: desde la primera vela almacenada (no desde
     `since`: los meses previos al listado no son huecos) hasta `until`, o
     hasta la medianoche UTC de `today`. La cola faltante cuenta como hueco
-    normal.
+    normal. Lo explica primero `known` (el YAML) y despues la cuarentena.
     """
     out: list[SeriesGaps] = []
     for e in universe:
         bounds = series_bounds(conn, e.venue, e.symbol)
         end_ms = day_ms(e.until if e.until is not None else today)
+        quarantined = read_quarantine(conn, e.venue, e.symbol)
         if bounds is None:
-            out.append(SeriesGaps(e, None, end_ms, [], []))
+            out.append(SeriesGaps(e, None, end_ms, [], [], quarantined))
             continue
         first_ms = bounds[0]
         gaps = gaps_for_series(conn, e.venue, e.symbol, first_ms, end_ms) if first_ms < end_ms else []
-        explained, unexplained = classify(gaps, known, venue=e.venue, symbol=e.symbol)
-        out.append(SeriesGaps(e, first_ms, end_ms, explained, unexplained))
+        by_quarantine = quarantine_known_gaps(quarantined, venue=e.venue, symbol=e.symbol)
+        explained, unexplained = classify(gaps, [*known, *by_quarantine], venue=e.venue, symbol=e.symbol)
+        out.append(SeriesGaps(e, first_ms, end_ms, explained, unexplained, quarantined))
     return out
 
 
@@ -207,7 +243,8 @@ def render_gap_report(summary: Sequence[SeriesGaps]) -> str:
     """
     Markdown del resumen. Pura: no consulta la base.
 
-    Orden: series sin datos, huecos sin explicar, explicados, tabla de series.
+    Orden: series sin datos, huecos sin explicar, explicados, velas en
+    cuarentena, tabla de series.
     La primera vela se muestra al lado de `since`: si los primeros meses
     reales se perdieron, tiene que verse.
     """
@@ -222,6 +259,11 @@ def render_gap_report(summary: Sequence[SeriesGaps]) -> str:
         f"| {k.reason} |"
         for s in summary
         for g, k in s.explained
+    ]
+    quarantine_rows = [
+        f"| {s.entry.venue} | {s.entry.symbol} | {fmt_ms(q.ts_ms)} | {q.filename} | {q.row} | {q.reason} |"
+        for s in summary
+        for q in s.quarantined
     ]
     series_rows = []
     for s in summary:
@@ -257,6 +299,18 @@ def render_gap_report(summary: Sequence[SeriesGaps]) -> str:
         ]
     else:
         lines.append("Ninguno.")
+    lines += ["", f"## Velas en cuarentena ({len(quarantine_rows)})", ""]
+    if quarantine_rows:
+        lines += [
+            "Valores imposibles en el dump: no entraron a `candles` y no se corrigieron (D5). "
+            "La fila cruda esta en `candle_quarantine`.",
+            "",
+            "| venue | symbol | minuto | archivo | fila | motivo |",
+            "|---|---|---|---|---|---|",
+            *quarantine_rows,
+        ]
+    else:
+        lines.append("Ninguna.")
     lines += [
         "",
         "## Series",

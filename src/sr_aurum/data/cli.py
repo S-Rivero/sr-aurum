@@ -20,6 +20,7 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import TextIO
 
+from sr_aurum.data.candles import count_quarantined
 from sr_aurum.data.download import (
     ChecksumMismatch,
     DumpFormatError,
@@ -92,7 +93,8 @@ def _cmd_sync(args, parser, *, http: Fetcher, clock: Clock, out: TextIO) -> int:
             print(
                 f"  {r.venue} {r.symbol}: {r.fetched} archivos nuevos, {r.skipped_cached} ya ingeridos, "
                 f"{r.inserted} velas insertadas, {r.skipped_identical} identicas, "
-                f"{len(r.missing_404)} faltantes, {len(r.unverified)} sin .CHECKSUM publicado; "
+                f"{len(r.missing_404)} faltantes, {len(r.unverified)} sin .CHECKSUM publicado, "
+                f"{len(r.quarantined)} velas en cuarentena; "
                 f"serie {fmt_ms(r.first_ts_ms)} a {fmt_ms(r.last_ts_ms)}",
                 file=out,
             )
@@ -102,9 +104,14 @@ def _cmd_sync(args, parser, *, http: Fetcher, clock: Clock, out: TextIO) -> int:
                 print(f"    sin verificar: {name}", file=out)
             for name in r.reverified:
                 print(f"    re-verificado: {name}", file=out)
+            for q in r.quarantined:
+                print(
+                    f"    en cuarentena: {q.filename} fila {q.row} ({fmt_ms(q.ts_ms)}): {q.reason}", file=out
+                )
         # El total de la base, no solo el de esta corrida: no desaparece en la siguiente.
         n_unverified = count_unverified(conn)
         print(f"ingest_log: {n_unverified} archivos sin verificar (checksum_verified = 0)", file=out)
+        print(f"candle_quarantine: {count_quarantined(conn)} velas en cuarentena", file=out)
         _print_failures(result.failures, out)
         # Ningun sync termina sin decir que falta.
         _write_or_print(render_gap_report(summarize_gaps(conn, universe, known, today=today)), args.out, out)
