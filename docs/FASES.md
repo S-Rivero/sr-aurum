@@ -176,6 +176,32 @@ La capa que habla con el exchange. Es donde entra el dinero al sistema y donde
 
 `security-reviewer`.
 
+### Pendientes heredados de la Fase 1 (security-reviewer)
+
+Diferidos a proposito por riesgo practico bajo en una descarga de datos
+publicos. Detalle en `docs/reportes_agentes/security-reviewer/`.
+
+- **A7 (v0.1).** Rate limit compartido: un ban 418 de Binance causado por un job
+  de datos deja ciego al bot si comparten la IPv4 de la whitelist. Presupuesto
+  de peso que respete `Retry-After`, o datos desde otra IP.
+- **A9 (v0.1).** URI de SQLite armada interpolando la ruta
+  (`persistence/engine.py`): usar `Path.as_uri()`.
+- **A10 (v0.1).** TA-Lib instalado a mano, fuera del lock: tenerlo en cuenta en
+  la maquina que tenga el `.env`.
+- **A11 (v0.1).** `file_sha256` del CSV de Stooq se pisa en cada corrida: sin
+  historial de procedencia.
+- **A20 (v0.3/v0.4).** El deadline de descarga no cubre TLS, status, headers ni
+  trailers. Todo proceso que corra desatendido nace con tope externo
+  (`timeout` en el cron o `RuntimeMaxSec=` en systemd). Hasta entonces, las
+  corridas manuales se cortan con Ctrl-C.
+- **A23 (v0.4).** `testzip` abre todas las entradas del zip, y una entrada de
+  directorio con bzip2/lzma descomprime sin tope (solo camino sin `.CHECKSUM`).
+  Exigir una sola entrada en el zip.
+- **A24 (v0.4).** Un miembro cifrado sale como `RuntimeError` y corta todo el
+  `sync`: convertirlo en `DumpFormatError`.
+- **A25 (v0.4).** El mensaje de rechazo de URL puede dejar ver parte de un
+  password con `/`, `?` o `#`: mostrar solo el host.
+
 ---
 
 ## Fase 3 — Ledger
