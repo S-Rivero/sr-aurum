@@ -424,18 +424,66 @@ class SyncReport:
     skipped_identical: int
     first_ts_ms: int | None  # limites de la serie almacenada al terminar
     last_ts_ms: int | None
+    # Ingeridos sin .CHECKSUM publicado (404) que siguen sin verificar al terminar,
+    # de esta corrida o de una anterior: se listan en cada corrida hasta que aparezca.
+    unverified: list[str]
+    # Ingeridos sin verificar en una corrida anterior y verificados en esta.
+    reverified: list[str]
 
 
 def _dataset_key(ref: DumpRef) -> str:
     return f"{ref.dataset}-{ref.interval}" if ref.dataset == "klines" else ref.dataset
 
 
-def _is_ingested(conn: sqlite3.Connection, ref: DumpRef) -> bool:
+def _ingested(conn: sqlite3.Connection, ref: DumpRef) -> tuple[str, bool] | None:
+    """(sha256, checksum_verified) si el archivo esta en `ingest_log`; None si no."""
     row = conn.execute(
-        "SELECT 1 FROM ingest_log WHERE venue = ? AND symbol = ? AND dataset = ? AND filename = ?",
+        "SELECT sha256, checksum_verified FROM ingest_log"
+        " WHERE venue = ? AND symbol = ? AND dataset = ? AND filename = ?",
         (ref.venue, ref.symbol, _dataset_key(ref), ref.filename),
     ).fetchone()
-    return row is not None
+    return None if row is None else (row[0], bool(row[1]))
+
+
+def count_unverified(conn: sqlite3.Connection) -> int:
+    """Archivos de `ingest_log` con `checksum_verified = 0`, de todas las corridas."""
+    return conn.execute("SELECT count(*) FROM ingest_log WHERE checksum_verified = 0").fetchone()[0]
+
+
+def _reverify(
+    conn: sqlite3.Connection, ref: DumpRef, logged_sha: str, raw_dir: Path, *, http: Fetcher
+) -> bool:
+    """
+    Un archivo ingerido sin `.CHECKSUM` (404) se vuelve a mirar en cada corrida.
+    False si sigue en 404. Si aparecio, se compara con el sha256 registrado en
+    `ingest_log` (el del zip que se ingirio) y con el zip conservado en disco
+    (D10) si esta; si coinciden, se guarda el `.CHECKSUM` al lado del zip y se
+    marca verificado. Si no coinciden, `ChecksumMismatch`: las velas ya
+    ingeridas no son las publicadas y hay que mirarlo a mano. Nunca re-ingiere.
+    """
+    raw_chk = http(ref.checksum_url)  # error de red o 5xx: propaga
+    if raw_chk is None:
+        return False
+    chk_text = raw_chk.decode("utf-8")
+    expected = _parse_checksum(chk_text, ref)
+    if expected != logged_sha:
+        raise ChecksumMismatch(
+            f"{ref.filename}: ingerido sin verificar con sha256 {logged_sha}; el .CHECKSUM publicado "
+            f"despues dice {expected}. Las velas ingeridas no son las publicadas"
+        )
+    zip_path = dump_path(ref, raw_dir)
+    if zip_path.exists():
+        on_disk = _sha256(zip_path.read_bytes())
+        if on_disk != expected:
+            raise ChecksumMismatch(f"{zip_path}: sha256 en disco {on_disk} != publicado {expected}")
+        _atomic_write(zip_path.with_name(zip_path.name + ".CHECKSUM"), chk_text.encode("utf-8"))
+    with conn:
+        conn.execute(
+            "UPDATE ingest_log SET checksum_verified = 1"
+            " WHERE venue = ? AND symbol = ? AND dataset = ? AND filename = ? AND sha256 = ?",
+            (ref.venue, ref.symbol, _dataset_key(ref), ref.filename, expected),
+        )
+    return True
 
 
 def _log_ingest(conn: sqlite3.Connection, ref: DumpRef, fetched: FetchedDump, candles: list[Candle]) -> None:
@@ -493,23 +541,34 @@ def sync_symbol(
     - 404 mensual despues: se reintenta con los diarios de ese mes; los que
       tambien den 404 quedan en `missing_404` (el mes entero, si ninguno existe).
     - 404 diario despues del primer archivo existente: `missing_404`.
+    - Sin `.CHECKSUM` publicado (404): se ingiere, queda en `unverified` y en
+      cada corrida siguiente se vuelve a pedir el `.CHECKSUM` (`_reverify`).
     """
     end = today if until is None else min(until, today)
     fetched = skipped_cached = inserted = skipped = 0
     missing: list[str] = []
+    unverified: list[str] = []
+    reverified: list[str] = []
     listed = False
 
     def ingest(ref: DumpRef) -> bool:
         """True si el archivo existe (ingerido ahora o antes)."""
         nonlocal fetched, skipped_cached, inserted, skipped, listed
-        if _is_ingested(conn, ref):
+        logged = _ingested(conn, ref)
+        if logged is not None:
             skipped_cached += 1
             listed = True
+            sha, verified = logged
+            if not verified:
+                now_ok = _reverify(conn, ref, sha, raw_dir, http=http)
+                (reverified if now_ok else unverified).append(ref.filename)
             return True
         got = fetch_dump(ref, raw_dir, http=http)
         if got is None:
             return False
         listed = True
+        if not got.checksum_verified:
+            unverified.append(ref.filename)
         candles = parse_klines(got.path)
         try:
             rep = insert_candles(conn, venue, symbol, candles)
@@ -544,6 +603,8 @@ def sync_symbol(
         skipped_identical=skipped,
         first_ts_ms=bounds[0] if bounds else None,
         last_ts_ms=bounds[1] if bounds else None,
+        unverified=unverified,
+        reverified=reverified,
     )
 
 

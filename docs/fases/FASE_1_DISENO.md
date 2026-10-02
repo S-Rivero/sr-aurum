@@ -509,6 +509,7 @@ class SyncReport:
     fetched: int; skipped_cached: int; missing_404: list[str]
     inserted: int; skipped_identical: int
     first_ts_ms: int | None; last_ts_ms: int | None
+    unverified: list[str]; reverified: list[str]   # B1 del security-reviewer v0.1
 
 @dataclass(frozen=True, slots=True)
 class SeriesFailure:          # la usan los tres sync_* (hallazgo 10 del design-reviewer)
@@ -606,6 +607,16 @@ def sync_universe(conn, universe: list[UniverseEntry], *, raw_dir: Path,
   diarios. Un 404 diario posterior al listado queda en `missing_404`. Todo
   aparece como hueco en el reporte. Un `CandleConflict` se relanza con el
   nombre del archivo, que `insert_candles` no conoce.
+- **Archivos sin verificar (B1 del security-reviewer v0.1).** Un archivo
+  ingerido con `checksum_verified = 0` es la unica excepcion a "en
+  `ingest_log` se saltea sin red": en cada corrida se vuelve a pedir su
+  `.CHECKSUM`. Si sigue en 404, queda en `SyncReport.unverified` y el CLI lo
+  imprime (`sin verificar: <archivo>`). Si aparecio, se compara con el
+  `sha256` de `ingest_log` (el del zip ingerido) y con el zip conservado en
+  disco (D10) si esta; si coinciden, se guarda el `.CHECKSUM` al lado del zip,
+  se actualiza `checksum_verified = 1` y queda en `reverified`; si no,
+  `ChecksumMismatch` (falla de la serie). Nunca se re-ingieren velas. Cada
+  `sync` imprime ademas el total de `checksum_verified = 0` de `ingest_log`.
 
 ### `data/gaps.py`
 

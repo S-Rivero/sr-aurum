@@ -26,6 +26,7 @@ from sr_aurum.data.download import (
     Fetcher,
     FetchError,
     SeriesFailure,
+    count_unverified,
     fetch_agg_trades,
     sync_universe,
     urlopen_fetcher,
@@ -89,11 +90,19 @@ def _cmd_sync(args, parser, *, http: Fetcher, clock: Clock, out: TextIO) -> int:
             print(
                 f"  {r.venue} {r.symbol}: {r.fetched} archivos nuevos, {r.skipped_cached} ya ingeridos, "
                 f"{r.inserted} velas insertadas, {r.skipped_identical} identicas, "
-                f"{len(r.missing_404)} faltantes; serie {fmt_ms(r.first_ts_ms)} a {fmt_ms(r.last_ts_ms)}",
+                f"{len(r.missing_404)} faltantes, {len(r.unverified)} sin .CHECKSUM publicado; "
+                f"serie {fmt_ms(r.first_ts_ms)} a {fmt_ms(r.last_ts_ms)}",
                 file=out,
             )
             for name in r.missing_404:
                 print(f"    faltante: {name}", file=out)
+            for name in r.unverified:
+                print(f"    sin verificar: {name}", file=out)
+            for name in r.reverified:
+                print(f"    re-verificado: {name}", file=out)
+        # El total de la base, no solo el de esta corrida: no desaparece en la siguiente.
+        n_unverified = count_unverified(conn)
+        print(f"ingest_log: {n_unverified} archivos sin verificar (checksum_verified = 0)", file=out)
         _print_failures(result.failures, out)
         # Ningun sync termina sin decir que falta.
         _write_or_print(render_gap_report(summarize_gaps(conn, universe, known, today=today)), args.out, out)

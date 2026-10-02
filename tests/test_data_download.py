@@ -681,6 +681,70 @@ def test_unverified_file_is_logged_as_such(market, tmp_path):
     assert market.execute("SELECT checksum_verified FROM ingest_log").fetchone()[0] == 0
 
 
+def test_unverified_file_is_reported_in_every_run_until_checksum_appears(market, tmp_path):
+    """B1: un archivo sin .CHECKSUM publicado no se saltea en silencio en la corrida siguiente."""
+    ref = _d("2024-03-01")
+    routes: dict = {}
+    _serve(routes, ref, checksum=False)
+    kw = {"since": date(2024, 3, 1), "today": date(2024, 3, 2)}
+    rep = _sync(market, tmp_path / "raw", FakeHttp(routes), **kw)
+    assert (rep.unverified, rep.reverified) == ([ref.filename], [])
+    http = FakeHttp(routes)
+    rep = _sync(market, tmp_path / "raw", http, **kw)
+    assert (rep.unverified, rep.reverified) == ([ref.filename], [])
+    assert http.calls == [ref.checksum_url]  # solo el .CHECKSUM: el zip ya esta ingerido
+    assert dl.count_unverified(market) == 1
+
+
+def test_checksum_published_later_reverifies_against_the_kept_zip(market, tmp_path):
+    """B1: aparece el .CHECKSUM; se verifica el zip en disco y se actualiza ingest_log, sin re-ingerir."""
+    ref = _d("2024-03-01")
+    raw = tmp_path / "raw"
+    routes: dict = {}
+    _serve(routes, ref, checksum=False)
+    kw = {"since": date(2024, 3, 1), "today": date(2024, 3, 2)}
+    _sync(market, raw, FakeHttp(routes), **kw)
+    routes[ref.checksum_url] = _checksum(routes[ref.url], ref.filename)
+    http = FakeHttp(routes)
+    rep = _sync(market, raw, http, **kw)
+    assert (rep.unverified, rep.reverified) == ([], [ref.filename])
+    assert (rep.fetched, rep.inserted, rep.skipped_identical) == (0, 0, 0)  # no re-ingiere
+    assert http.calls == [ref.checksum_url]
+    assert market.execute("SELECT checksum_verified FROM ingest_log").fetchone()[0] == 1
+    assert dl.count_unverified(market) == 0
+    chk = dump_path(ref, raw).with_name(ref.filename + ".CHECKSUM")
+    assert chk.read_bytes() == routes[ref.checksum_url]
+    http = FakeHttp(routes)
+    assert _sync(market, raw, http, **kw).reverified == []
+    assert http.calls == []  # verificado: ni disco ni red
+
+
+def test_reverification_mismatch_fails_loud_and_keeps_the_mark(market, tmp_path):
+    ref = _d("2024-03-01")
+    routes: dict = {}
+    _serve(routes, ref, checksum=False)
+    kw = {"since": date(2024, 3, 1), "today": date(2024, 3, 2)}
+    _sync(market, tmp_path / "raw", FakeHttp(routes), **kw)
+    routes[ref.checksum_url] = _checksum(routes[ref.url] + b"x", ref.filename)
+    with pytest.raises(ChecksumMismatch, match="no son las publicadas"):
+        _sync(market, tmp_path / "raw", FakeHttp(routes), **kw)
+    assert market.execute("SELECT checksum_verified FROM ingest_log").fetchone()[0] == 0
+
+
+def test_reverification_rejects_a_zip_on_disk_that_changed(market, tmp_path):
+    ref = _d("2024-03-01")
+    raw = tmp_path / "raw"
+    routes: dict = {}
+    _serve(routes, ref, checksum=False)
+    kw = {"since": date(2024, 3, 1), "today": date(2024, 3, 2)}
+    _sync(market, raw, FakeHttp(routes), **kw)
+    dump_path(ref, raw).write_bytes(b"otro contenido")
+    routes[ref.checksum_url] = _checksum(routes[ref.url], ref.filename)
+    with pytest.raises(ChecksumMismatch, match="en disco"):
+        _sync(market, raw, FakeHttp(routes), **kw)
+    assert market.execute("SELECT checksum_verified FROM ingest_log").fetchone()[0] == 0
+
+
 def test_until_is_capped_at_today(market, tmp_path):
     routes = _standard_routes()
     http = FakeHttp(routes)

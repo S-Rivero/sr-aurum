@@ -88,6 +88,23 @@ def test_cli_exit_code_on_checksum_failure(files):
     assert "# Reporte de huecos" in text  # el reporte sale igual
 
 
+def test_cli_sync_lists_files_without_published_checksum(files):
+    """B1: un .CHECKSUM en 404 se ve en la salida, y el total de ingest_log en cada corrida."""
+    routes = _two_months()
+    ref = _monthly("2024-02")
+    routes[ref.checksum_url] = None
+    out = io.StringIO()
+    assert main(_sync_args(files), http=FakeHttp(routes), clock=_CLOCK, out=out) == 0
+    text = out.getvalue()
+    assert "1 sin .CHECKSUM publicado" in text
+    assert f"sin verificar: {ref.filename}" in text
+    assert "ingest_log: 1 archivos sin verificar (checksum_verified = 0)" in text
+    out = io.StringIO()
+    main(_sync_args(files), http=FakeHttp(routes), clock=_CLOCK, out=out)
+    assert f"sin verificar: {ref.filename}" in out.getvalue()
+    assert "ingest_log: 1 archivos sin verificar" in out.getvalue()
+
+
 def test_cli_sync_and_gaps_write_the_report_with_out(files, tmp_path):
     report = tmp_path / "docs" / "HUECOS.md"
     main(
