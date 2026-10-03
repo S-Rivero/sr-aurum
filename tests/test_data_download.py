@@ -1471,6 +1471,77 @@ def test_daily_404_after_listing_is_reported(market, tmp_path):
     assert rep.missing_404 == ["PAXGUSDT-1m-2024-03-01.zip"]
 
 
+def test_sync_reports_progress_one_line_per_file(market, tmp_path):
+    """
+    Una linea por archivo procesado, en orden, con su numero dentro del plan de
+    la serie (los diarios de un mes llevan el del mes) y que paso con el.
+    """
+    routes: dict = {}
+    _serve(routes, _m("2024-01"))  # diciembre: 404 antes del listado
+    _serve(routes, _d("2024-02-01"))  # febrero solo en diarios, y solo el 1
+    _serve(routes, _d("2024-03-01"), checksum=False)  # el 2 de marzo, 404 despues del listado
+    lines: list[str] = []
+
+    def run() -> None:
+        lines.clear()
+        sync_symbol(
+            market,
+            venue="spot",
+            symbol="PAXGUSDT",
+            since=date(2023, 12, 1),
+            until=None,
+            raw_dir=tmp_path / "raw",
+            http=FakeHttp(routes),
+            today=date(2024, 3, 3),
+            progress=lines.append,
+        )
+
+    run()
+    head = "  spot PAXGUSDT"
+    new = "nuevo, 3 velas insertadas, 0 identicas"
+    feb_missing = [f"{head} [3/5] PAXGUSDT-1m-2024-02-{d:02d}.zip: faltante (404)" for d in range(2, 30)]
+    assert lines == [
+        f"{head} [1/5] PAXGUSDT-1m-2023-12.zip: no listado todavia (404)",
+        f"{head} [2/5] PAXGUSDT-1m-2024-01.zip: {new}",
+        f"{head} [3/5] PAXGUSDT-1m-2024-02.zip: faltante (404), se prueban los diarios del mes",
+        f"{head} [3/5] PAXGUSDT-1m-2024-02-01.zip: {new}",
+        *feb_missing,
+        f"{head} [4/5] PAXGUSDT-1m-2024-03-01.zip: {new}, sin .CHECKSUM publicado",
+        f"{head} [5/5] PAXGUSDT-1m-2024-03-02.zip: faltante (404)",
+    ]
+    run()  # segunda corrida: nada nuevo, y el .CHECKSUM que falta se sigue pidiendo
+    assert lines[1] == f"{head} [2/5] PAXGUSDT-1m-2024-01.zip: ya ingerido"
+    assert lines[-2] == f"{head} [4/5] PAXGUSDT-1m-2024-03-01.zip: ya ingerido, sigue sin .CHECKSUM publicado"
+    _serve(routes, _d("2024-03-01"))
+    run()
+    assert (
+        lines[-2] == f"{head} [4/5] PAXGUSDT-1m-2024-03-01.zip: ya ingerido, .CHECKSUM publicado y coincide"
+    )
+
+
+def test_sync_progress_counts_quarantined_rows(market, tmp_path):
+    ref = _d("2024-03-01")
+    t = (date(2024, 3, 1) - date(1970, 1, 1)).days * 86_400_000
+    bad = _row_at(t + 60_000).split(",")
+    bad[2] = "0"  # high = 0: imposible, a cuarentena
+    data = _zip(ref.filename, [_row_at(t), ",".join(bad), _row_at(t + 120_000)])
+    routes = {ref.url: data, ref.checksum_url: _checksum(data, ref.filename)}
+    lines: list[str] = []
+    sync_symbol(
+        market,
+        venue="spot",
+        symbol="PAXGUSDT",
+        since=date(2024, 3, 1),
+        until=None,
+        raw_dir=tmp_path / "raw",
+        http=FakeHttp(routes),
+        today=date(2024, 3, 2),
+        progress=lines.append,
+    )
+    status = "nuevo, 2 velas insertadas, 0 identicas, 1 en cuarentena"
+    assert lines == [f"  spot PAXGUSDT [1/1] PAXGUSDT-1m-2024-03-01.zip: {status}"]
+
+
 def test_daily_then_monthly_same_month_is_consistent(market, tmp_path):
     """El mensual que reemplaza a los diarios coincide con ellos: nada de conflictos."""
     routes: dict = {}

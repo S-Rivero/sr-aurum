@@ -87,7 +87,17 @@ def _cmd_sync(args, parser, *, http: Fetcher, clock: Clock, out: TextIO) -> int:
     today = utc_today(clock)
     conn = open_market_db(args.db)
     try:
-        result = sync_universe(conn, universe, raw_dir=Path(args.raw), http=http, today=today)
+        print(
+            f"sync de {len(universe)} series hasta {today} (UTC, exclusivo), archivo por archivo:", file=out
+        )
+
+        def progress(line: str) -> None:
+            # flush: con la salida redirigida a un archivo, sin esto no se ve hasta el final.
+            print(line, file=out, flush=True)
+
+        result = sync_universe(
+            conn, universe, raw_dir=Path(args.raw), http=http, today=today, progress=progress
+        )
         print(f"sync hasta {today} (UTC, exclusivo)", file=out)
         for r in result.reports:
             print(

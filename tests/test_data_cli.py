@@ -75,6 +75,37 @@ def test_cli_sync_smoke(files):
     conn.close()
 
 
+def test_cli_sync_prints_one_progress_line_per_file_before_the_summary(files):
+    """
+    Sin esto `sync` no imprime nada hasta el final y parece colgado: una linea
+    por archivo, a la misma salida y antes del resumen, que no cambia.
+    """
+    out = io.StringIO()
+    assert main(_sync_args(files), http=FakeHttp(_two_months()), clock=_CLOCK, out=out) == 0
+    lines = out.getvalue().splitlines()
+    new = "nuevo, 3 velas insertadas, 0 identicas"
+    assert lines[:3] == [
+        "sync de 1 series hasta 2024-03-01 (UTC, exclusivo), archivo por archivo:",
+        f"  spot PAXGUSDT [1/2] PAXGUSDT-1m-2024-01.zip: {new}",
+        f"  spot PAXGUSDT [2/2] PAXGUSDT-1m-2024-02.zip: {new}",
+    ]
+    assert lines[3] == "sync hasta 2024-03-01 (UTC, exclusivo)"
+    assert lines[4].startswith("  spot PAXGUSDT: 2 archivos nuevos, 0 ya ingeridos, 6 velas insertadas")
+
+
+def test_cli_sync_progress_names_the_failed_series_without_its_message(files):
+    """La falla se anuncia al pasar, sin el mensaje (puede llevar una URL); el detalle va en FALLAS."""
+    routes = _two_months()
+    ref = _monthly("2024-02")
+    routes[ref.url] = routes[ref.url][:-10]
+    out = io.StringIO()
+    assert main(_sync_args(files), http=FakeHttp(routes), clock=_CLOCK, out=out) == 1
+    lines = out.getvalue().splitlines()
+    assert lines[1] == "  spot PAXGUSDT [1/2] PAXGUSDT-1m-2024-01.zip: nuevo, 3 velas insertadas, 0 identicas"
+    assert lines[2] == "  spot PAXGUSDT: FALLA ChecksumMismatch, serie cortada, detalle al final"
+    assert lines[3] == "sync hasta 2024-03-01 (UTC, exclusivo)"
+
+
 def test_cli_exit_code_on_checksum_failure(files):
     """Un cron no puede terminar bien con datos incompletos: codigo 1 y la falla impresa."""
     routes = _two_months()

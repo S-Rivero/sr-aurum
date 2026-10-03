@@ -833,6 +833,15 @@ class SyncReport:
     quarantined: list[QuarantinedRow]
 
 
+# Una linea por archivo procesado; la imprime el CLI a medida que avanza.
+Progress = Callable[[str], None]
+
+
+def _progress_line(venue: str, symbol: str, position: int, total: int, ref: DumpRef, status: str) -> str:
+    """`  spot BTCUSDT [3/40] BTCUSDT-1m-2020-03.zip: nuevo, ...`. Los diarios de un mes llevan su numero."""
+    return f"  {venue} {symbol} [{position}/{total}] {ref.filename}: {status}"
+
+
 def _dataset_key(ref: DumpRef) -> str:
     return f"{ref.dataset}-{ref.interval}" if ref.dataset == "klines" else ref.dataset
 
@@ -938,6 +947,7 @@ def sync_symbol(
     raw_dir: Path,
     http: Fetcher,
     today: date,
+    progress: Progress | None = None,
 ) -> SyncReport:
     """
     Trae e ingiere los dumps de 1m de una serie para `[since, min(until, today))`.
@@ -953,6 +963,9 @@ def sync_symbol(
     - Filas con valores imposibles (`parse_klines`): no entran a `candles`;
       quedan en `candle_quarantine` y en `quarantined`, y el archivo se
       registra como ingerido. El minuto queda como hueco (D5).
+
+    `progress`, si se pasa, recibe una linea por archivo procesado (ver
+    `_progress_line`): una corrida larga no parece colgada. No cambia el reporte.
     """
     end = today if until is None else min(until, today)
     fetched = skipped_cached = inserted = skipped = 0
@@ -961,21 +974,39 @@ def sync_symbol(
     reverified: list[str] = []
     quarantined: list[QuarantinedRow] = []
     listed = False
+    plan = plan_dumps(venue, symbol, since, end)
 
-    def ingest(ref: DumpRef) -> bool:
-        """True si el archivo existe (ingerido ahora o antes)."""
+    def ingest(ref: DumpRef, position: int) -> bool:
+        """
+        True si el archivo existe (ingerido ahora o antes). `position` es la del
+        archivo en `plan`, 1-based; los diarios de un mes llevan la del mes.
+        """
+
+        def report(status: str) -> None:
+            if progress is not None:
+                progress(_progress_line(venue, symbol, position, len(plan), ref, status))
+
         nonlocal fetched, skipped_cached, inserted, skipped, listed
         logged = _ingested(conn, ref)
         if logged is not None:
             skipped_cached += 1
             listed = True
             sha, verified = logged
+            status = "ya ingerido"
             if not verified:
                 now_ok = _reverify(conn, ref, sha, raw_dir, http=http)
                 (reverified if now_ok else unverified).append(ref.filename)
+                status += ", .CHECKSUM publicado y coincide" if now_ok else ", sigue sin .CHECKSUM publicado"
+            report(status)
             return True
         got = fetch_dump(ref, raw_dir, http=http)
         if got is None:
+            if not listed:
+                report("no listado todavia (404)")
+            elif ref.kind == "monthly":
+                report("faltante (404), se prueban los diarios del mes")
+            else:
+                report("faltante (404)")
             return False
         listed = True
         if not got.checksum_verified:
@@ -997,15 +1028,21 @@ def sync_symbol(
         fetched += 1
         inserted += rep.inserted
         skipped += rep.skipped_identical
+        status = f"nuevo, {rep.inserted} velas insertadas, {rep.skipped_identical} identicas"
+        if parsed.quarantined:
+            status += f", {len(parsed.quarantined)} en cuarentena"
+        if not got.checksum_verified:
+            status += ", sin .CHECKSUM publicado"
+        report(status)
         return True
 
-    for ref in plan_dumps(venue, symbol, since, end):
-        if ingest(ref) or not listed:
+    for position, ref in enumerate(plan, start=1):
+        if ingest(ref, position) or not listed:
             continue
         if ref.kind == "daily":
             missing.append(ref.filename)
             continue
-        daily_missing = [d.filename for d in _month_days(ref) if not ingest(d)]
+        daily_missing = [d.filename for d in _month_days(ref) if not ingest(d, position)]
         if len(daily_missing) == len(_month_days(ref)):
             missing.append(ref.filename)
         else:
@@ -1162,8 +1199,13 @@ def sync_universe(
     raw_dir: Path,
     http: Fetcher,
     today: date,
+    progress: Progress | None = None,
 ) -> UniverseSyncResult:
-    """`sync_symbol` por cada serie. Una serie que falla no emite reporte y queda en `failures`."""
+    """
+    `sync_symbol` por cada serie. Una serie que falla no emite reporte y queda en
+    `failures`; `progress` recibe ademas una linea con el tipo de la falla (el
+    mensaje va solo en `failures`, que el CLI imprime sin query string).
+    """
     reports: list[SyncReport] = []
     failures: list[SeriesFailure] = []
     for e in universe:
@@ -1178,8 +1220,13 @@ def sync_universe(
                     raw_dir=raw_dir,
                     http=http,
                     today=today,
+                    progress=progress,
                 )
             )
         except _SERIES_ERRORS as exc:
             failures.append(SeriesFailure(e.venue, e.symbol, type(exc).__name__, str(exc)))
+            if progress is not None:
+                progress(
+                    f"  {e.venue} {e.symbol}: FALLA {type(exc).__name__}, serie cortada, detalle al final"
+                )
     return UniverseSyncResult(reports=reports, failures=failures)
