@@ -86,13 +86,19 @@ testing v0.6). Por eso, ademas:
   exacta (con `need` alcanza, con `need - 1` falla) y el warmup del plugin es
   `>= MARGEN_MINIMO * need`. `MARGEN_MINIMO` es un literal de aca, no sale de
   ninguna constante del plugin. Si el calculo cambia y mueve la necesidad, la
-  medicion falla y hay que volver a medir.
+  medicion falla y hay que volver a medir. Si el peor caso real es mayor que
+  el que se reproduce en un recorte (MACD: 195 contra 177), el margen se
+  afirma tambien sobre ese dato literal (`UNPINNED_WORST_NEED`).
 - Ventanas rolling (`WINDOW_KINDS`): la necesidad es exacta por construccion,
   `period - 1`, y no hay convergencia que proteger con un margen
   multiplicativo. Se afirma `need == period - 1` (con `need` alcanza, con
   `need - 1` falla) y `warmup >= need + 1`.
 
 Lo mismo por regla, para los indicadores de su pipeline con el spec canonico.
+
+Toda comparacion cubre al menos `MIN_COMPARED` puntos: un inicio con
+`s + warmup` cerca o despues del final del dataset no compara nada y pasaria
+igual.
 """
 
 from __future__ import annotations
@@ -121,6 +127,16 @@ from .conftest import (
 )
 
 RTOL = 1e-4
+# Puntos que cada comparacion tiene que cubrir como minimo (valores finitos de
+# la serie completa desde `s + warmup`). Si `s + warmup` pasa el final del
+# dataset la comparacion queda vacia y el guard pasa sin probar nada: con PSAR
+# 413 le paso al inicio fijo (psar, synthetic, 105), 518 > 500 filas. 20 y no
+# 1: el error de convergencia es maximo en el primer punto comparado, asi que
+# uno alcanza para atrapar un warmup corto en ese `s`, pero un caso con 1 o 2
+# puntos esta pegado al final del dataset y queda vacio con cualquier cambio
+# chico de warmup o de datos; 20 deja holgura y es ~1/4 del caso fijo mas
+# chico (80 puntos, adx synthetic 98), asi que no obliga a sacar ninguno sano.
+MIN_COMPARED = 20
 # Roles con atol a la escala del propio rol (ver docstring): osciladores con
 # signo que cruzan el cero (MACD) y medias moviles que se clavan en 0 (SRSI).
 SCALED_ATOL_ROLES = {("macd", "line"), ("macd", "signal"), ("macd", "hist"), ("srsi", "k"), ("srsi", "d")}
@@ -204,8 +220,16 @@ def assert_warmup_sufficient(
     if warmup is None:
         warmup = WARMUP_OF_KIND[kind](INDICATOR_SPECS[kind])
     df = _data(ds)
+    fulls = _full(kind, ds, params)
+    compared = min(int(np.isfinite(full[s + warmup :]).sum()) for full in fulls.values())
+    if compared < MIN_COMPARED:
+        raise AssertionError(
+            f"COMPARACION VACIA en {kind}{what} [{ds}]: cargando desde s={s} con warmup={warmup} "
+            f"quedan {compared} puntos finitos que comparar (dataset de {len(df)} filas), "
+            f"minimo {MIN_COMPARED}. El caso no prueba nada: moverlo o sacarlo."
+        )
     truncated = INDICATOR_CALC_CATALOG[kind](df.iloc[s:].copy(), _spec(kind, params))
-    for rol, full in _full(kind, ds, params).items():
+    for rol, full in fulls.items():
         exp = full[s + warmup :]
         got = np.asarray(truncated[rol], dtype=float)[warmup:]
         if rol == "obv":
@@ -237,7 +261,7 @@ def test_warmup_is_sufficient(kind, ds, data):
     warmup = WARMUP_OF_KIND[kind](INDICATOR_SPECS[kind])
     n = len(_data(ds))
     assert n - warmup > 50, f"{kind} [{ds}]: el dataset es corto para su warmup ({warmup})"
-    s = data.draw(st.integers(min_value=1, max_value=n - warmup - 2), label="s")
+    s = data.draw(st.integers(min_value=1, max_value=n - warmup - MIN_COMPARED), label="s")
     assert_warmup_sufficient(kind, ds, s)
 
 
@@ -273,9 +297,11 @@ KNOWN_WORST_STARTS = [
     ("adx", "btcusdt_1h", 1555),
     # PSAR (paso 15): peores inicios de un barrido exhaustivo de s con el flip acotado.
     ("psar", "btcusdt_1h", 861),
-    # Con PSAR 413 (margen 1,5x), s + warmup = 518 supera las 500 filas del
-    # sintetico: este inicio queda sin puntos que comparar (su necesidad es 69).
-    ("psar", "synthetic", 105),
+    # El peor del paso 15 en el sintetico era s=105 (necesidad 69), pero con PSAR
+    # 413 (margen 1,5x) s + warmup = 518 supera las 500 filas y no comparaba
+    # nada. Lo reemplaza el peor de los inicios que dejan MIN_COMPARED puntos
+    # (barrido de s en [1, 67]): s=8, necesidad 33.
+    ("psar", "synthetic", 8),
     # Paso 17: peores inicios reales del store (s es la fila en el recorte; la
     # fecha y la procedencia estan en warmup_sources.json).
     ("ema", "solusdt_perp_4h", 398),
@@ -312,8 +338,8 @@ MARGEN_MINIMO = 1.5
 # mediana del oscilador es mayor y la necesidad cae a 171: no se reproduce
 # fuera de la serie completa. Se fija el peor caso que si se reproduce, 177
 # (XRPUSDT spot 1d). Con margen 1,5x exige 8x: 7x = 245 < 1,5 x 177 = 265,5.
-# El 9x del plugin sale del 195 (1,5 x 195 = 292,5 > 8x = 280); que sea 9x y
-# no 8x no lo fija ningun test.
+# El 9x del plugin sale del 195 (1,5 x 195 = 292,5 > 8x = 280): eso lo fija
+# `UNPINNED_WORST_NEED`.
 MEASURED_NEED = {
     "ema": ("solusdt_perp_4h", 398, 100),  # 2022-11-06 08:00
     "macd": ("xrpusdt_spot_1d", 600, 177),  # 2025-01-12
@@ -323,6 +349,22 @@ MEASURED_NEED = {
     "adx": ("paxgusdt_spot_1h_2025", 600, 210),  # 2025-10-17 08:00
     "psar": ("ethusdt_perp_1h", 600, 275),  # 2022-06-14 01:00
 }
+
+# Peor caso real medido en el paso 17 que es MAYOR que la necesidad fijada en
+# el recorte y no se puede reproducir en uno: dato literal, sin medicion en el
+# test. Fuente: docs/research/REFERENCIA_INDICADORES.md, tabla del paso 17
+# (macd 1h, XRPUSDT spot, inicio 2025-02-02 20:00) y "MACD 195 no esta fijado,
+# 177 si": depende del `atol` escalado a la mediana de TODA la serie
+# (2022-2026), y en cualquier recorte la necesidad cae a 171. El margen se
+# afirma tambien sobre este numero: con 177, 8x (280 >= 265,5) pasaba aunque
+# sobre 195 deja 1,44x. En los demas kinds el peor caso real de la tabla es el
+# fijado en `MEASURED_NEED`.
+UNPINNED_WORST_NEED = {"macd": 195}
+
+
+def _margin_need(kind: str) -> int:
+    """Necesidad sobre la que se exige el margen: el peor caso real, fijado o literal."""
+    return max(MEASURED_NEED[kind][2], UNPINNED_WORST_NEED.get(kind, 0))
 
 
 def test_real_worst_cases_match_their_sources():
@@ -375,8 +417,11 @@ def test_recursive_warmup_need_is_measured(kind):
 
 @pytest.mark.parametrize("kind", sorted(MEASURED_NEED))
 def test_recursive_warmup_keeps_the_minimum_margin(kind):
-    """El warmup del plugin deja al menos MARGEN_MINIMO x la necesidad medida."""
-    _, _, need = MEASURED_NEED[kind]
+    """
+    El warmup del plugin deja al menos MARGEN_MINIMO x la necesidad medida (la
+    del recorte, o la de `UNPINNED_WORST_NEED` si el peor caso real es mayor).
+    """
+    need = _margin_need(kind)
     warmup = WARMUP_OF_KIND[kind](INDICATOR_SPECS[kind])
     assert warmup >= MARGEN_MINIMO * need, (
         f"{kind}: warmup {warmup} < MARGEN_MINIMO ({MARGEN_MINIMO}) x necesidad medida ({need}) "
@@ -482,7 +527,7 @@ def test_rule_warmup_keeps_the_minimum_margin(rule_name, kind, warmup):
             f"regla {rule_name}: warmup {warmup} < necesidad exacta de {kind} ({need}) + 1"
         )
     else:
-        _, _, need = MEASURED_NEED[kind]
+        need = _margin_need(kind)
         assert warmup >= MARGEN_MINIMO * need, (
             f"regla {rule_name}: warmup {warmup} < MARGEN_MINIMO ({MARGEN_MINIMO}) x necesidad "
             f"medida de {kind} ({need}) = {MARGEN_MINIMO * need:g}"
@@ -522,6 +567,22 @@ def test_the_guard_catches_a_short_warmup(kind, ds, s, old_warmup):
     """
     with pytest.raises(AssertionError, match="WARMUP INSUFICIENTE"):
         assert_warmup_sufficient(kind, ds, s, warmup=old_warmup)
+
+
+def test_the_guard_rejects_an_empty_comparison():
+    """
+    Meta-test: un caso que deja menos de MIN_COMPARED puntos falla en vez de
+    pasar sin comparar nada. (psar, synthetic, 105) con PSAR 413 no deja
+    ninguno (518 > 500 filas); con MIN_COMPARED puntos justos pasa y con uno
+    menos no.
+    """
+    with pytest.raises(AssertionError, match="COMPARACION VACIA"):
+        assert_warmup_sufficient("psar", "synthetic", 105)
+    warmup = WARMUP_OF_KIND["psar"](INDICATOR_SPECS["psar"])
+    s = len(_data("synthetic")) - warmup - MIN_COMPARED
+    assert_warmup_sufficient("psar", "synthetic", s)
+    with pytest.raises(AssertionError, match="COMPARACION VACIA"):
+        assert_warmup_sufficient("psar", "synthetic", s + 1)
 
 
 # Peor inicio real del PSAR (paso 17): ETHUSDT perp 1h, 2022-06-14 01:00, fila

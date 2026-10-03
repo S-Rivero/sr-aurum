@@ -294,7 +294,8 @@ escalado a la mediana de la serie completa (2022-2026): en cualquier recorte de
 a 171. No hay recorte chico que lo reproduzca. Se fijo el peor caso que si se
 reproduce, XRP spot 1d (177). Con margen 1,5x exige 8x: 7x = 245 < 1,5 x 177 =
 265,5. El multiplicador se eligio sobre 195 (1,5 x 195 = 292,5 > 8x = 280, de
-ahi 9x), y que sea 9x y no 8x no lo fija ningun test.
+ahi 9x). Como dato literal (`UNPINNED_WORST_NEED`), el test de margen exige
+tambien `warmup >= 1,5 x 195`: con 8x falla.
 
 ### Limitaciones
 
