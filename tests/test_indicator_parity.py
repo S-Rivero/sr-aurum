@@ -1,28 +1,24 @@
 """
-Paridad del port: el codigo portado se comporta igual que el original de Aurum.
+Paridad: cada `_calc_*` reproduce exactamente su fixture congelado.
 
 QUE PRUEBA ESTO Y QUE NO
 ------------------------
-Estos fixtures son un guard de REGRESION DEL PORT. Prueban que mover el codigo
-de Aurum a sr-aurum no cambio ningun numero. NO prueban que los numeros esten
-bien: la cadena de evidencia es
+Estos fixtures son un guard de REGRESION. Prueban que un cambio no movio
+ningun numero sin que se note. NO prueban que los numeros esten bien: eso lo
+prueba `test_indicator_reference.py` contra TA-Lib.
 
-    motor viejo de Aurum -> plugins de Aurum -> estos CSV -> sr-aurum
+Origen: en la Fase 0 eran la salida del motor de Aurum (motor viejo -> plugins
+de Aurum -> estos CSV -> sr-aurum, sin referencia externa en ningun eslabon).
+En la Fase 1, cuando la referencia externa discrepo, gano la referencia: se
+corrigio el `_calc_*` y despues se regenero el fixture con
+`fixtures/indicators/generate.py` (EMA, MACD, RSI, ATR y SRSI en el paso 12,
+ADX en el 13, BB en el 14; el commit de cada paso anota cuanto cambio).
 
-y en ningun eslabon hay una referencia externa. Nadie comparo esto contra
-TradingView, talib ni pandas_ta.
-
-REGLA DE PRECEDENCIA (Fase 1): cuando se agregue la verificacion contra
-referencia externa y discrepe con estos fixtures, GANA LA REFERENCIA EXTERNA.
-El fixture se regenera y se anota el cambio. Un fixture nunca le gana a una
-fuente de verdad; solo sirve para que un cambio no pase desapercibido.
-
-Sospechas concretas ya identificadas, a resolver en Fase 1:
-  - _apply_ewm arranca la recursion en el primer valor; TradingView y talib
-    siembran con una SMA del periodo. Afecta a EMA, MACD, RSI, ATR, ADX, SRSI.
-  - _calc_adx resuelve el empate exacto de DM a favor de dm_plus; Wilder anula
-    los dos.
-  - El warmup del PSAR es un 300 sin justificacion escrita.
+REGLA DE PRECEDENCIA: cuando un fixture discrepe con una fuente de verdad
+externa, GANA LA REFERENCIA EXTERNA. El fixture se regenera, solo despues de
+que el `_calc_*` pase la referencia, y se anota el cambio. Un fixture nunca le
+gana a una fuente de verdad; solo sirve para que un cambio no pase
+desapercibido.
 """
 
 from __future__ import annotations

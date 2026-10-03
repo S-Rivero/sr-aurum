@@ -22,7 +22,10 @@ Cada `(kind, rol, dataset)` que hoy no coincide lleva
 `xfail(strict=True, reason="F1.10: <deuda>")`. Estricto a proposito: cuando la
 correccion llegue, el test pasa, el xfail se reporta como XPASS y la suite
 FALLA hasta que alguien saque el marcador (seccion 10, punto 15). Asi la deuda
-queda escrita como tests y no se puede cerrar sin que se note.
+queda escrita como tests y no se puede cerrar sin que se note. Al cierre de
+la Fase 1 `XFAIL` esta vacia: las cuatro discrepancias (siembra de los EWM,
+ADX, desviacion de Bollinger y flip del PSAR) se corrigieron en los pasos 12
+a 15.
 
 Los tres casos que no encajan en el molde general (D1):
 - PSAR: exacto desde el primer flip comun (la inicializacion no importa
@@ -347,6 +350,75 @@ def test_adx_dm_tie_cancels_both():
                 assert np.isclose(got[rol][i], exp, rtol=RTOL, atol=ATOL), (
                     f"{rol}[{i}]: sr-aurum={got[rol][i]!r}, TA-Lib={exp!r}"
                 )
+
+
+# ---------------------------------------------------------------------------
+# ADX: velas planas, 0/0 (paso 18)
+# ---------------------------------------------------------------------------
+
+
+def _adx_of(high: list[float], low: list[float], close: list[float]) -> dict[str, np.ndarray]:
+    h, lo, c = (np.array(x, dtype=float) for x in (high, low, close))
+    df = pd.DataFrame(
+        {"open": c, "high": h, "low": lo, "close": c, "volume": 1.0},
+        index=pd.date_range("2024-01-01", periods=len(c), freq="h"),
+    )
+    result = INDICATOR_CALC_CATALOG["adx"](df, {"period": 14, "kind": "adx", "timeframe": "1h"})
+    return {rol: np.asarray(series, dtype=float) for rol, series in result.items()}
+
+
+def _assert_matches_talib(got: dict[str, np.ndarray], expected: dict[int, tuple]) -> None:
+    for i, exp in expected.items():
+        for rol, e in zip(("di_plus", "di_minus", "adx"), exp, strict=True):
+            if np.isnan(e):
+                assert np.isnan(got[rol][i]), f"{rol}[{i}]: TA-Lib da NaN, sr-aurum {got[rol][i]!r}"
+            else:
+                assert np.isclose(got[rol][i], e, rtol=RTOL, atol=ATOL), (
+                    f"{rol}[{i}]: sr-aurum={got[rol][i]!r}, TA-Lib={e!r}"
+                )
+
+
+# 30 velas totalmente planas (OHLC = 100: TR, DM+ y DM- son 0, el TR suavizado
+# es 0) y despues 10 velas que suben 2 por vela con rango 2.
+_FLAT_HIGH = [100.0] * 30 + [100.0 + 2 * k for k in range(1, 11)]
+_FLAT_LOW = [100.0] * 30 + [98.0 + 2 * k for k in range(1, 11)]
+_FLAT_CLOSE = [100.0] * 30 + [99.0 + 2 * k for k in range(1, 11)]
+# Valores de TA-Lib 0.8.1, copiados a mano (este modulo no importa talib):
+#   H, L, C = (np.array(x, dtype=float) for x in (_FLAT_HIGH, _FLAT_LOW, _FLAT_CLOSE))
+#   talib.PLUS_DI(H, L, C, 14)[i], talib.MINUS_DI(H, L, C, 14)[i], talib.ADX(H, L, C, 14)[i]
+# Con TR suavizado 0, TA-Lib da DI = 0 (no 0/0); con DI+ + DI- = 0, DX = 0. Por
+# eso el ADX arranca en la vela 27 como siempre, con 0, y no se corre hasta que
+# haya 14 DX "validos".
+_FLAT_TALIB = {
+    13: (np.nan, np.nan, np.nan),
+    14: (0.0, 0.0, np.nan),
+    26: (0.0, 0.0, np.nan),
+    27: (0.0, 0.0, 0.0),
+    29: (0.0, 0.0, 0.0),
+    30: (100.0, 0.0, 7.142857142857143),
+    31: (79.41176470588235, 0.0, 13.775510204081632),
+    39: (68.26042712870208, 0.0, 52.340095663996),
+}
+
+
+def test_adx_flat_candles_give_zero_like_talib_not_nan():
+    """
+    Velas totalmente planas: el TR suavizado es 0 y DI = DM_s / TR_s es 0/0.
+    TA-Lib devuelve DI = 0 y DX = 0; un NaN ahi correria la siembra del ADX
+    hasta 14 velas despues del fin del tramo plano.
+    """
+    _assert_matches_talib(_adx_of(_FLAT_HIGH, _FLAT_LOW, _FLAT_CLOSE), _FLAT_TALIB)
+
+
+def test_adx_box_without_directional_movement_gives_zero_dx():
+    """
+    High y low fijos (102/98) y el cierre oscilando adentro: TR > 0 pero DM+ =
+    DM- = 0, asi que DI+ = DI- = 0 y DX es 0/0. TA-Lib 0.8.1 (mismo comando que
+    `_FLAT_TALIB`, con estas velas) da DI 0 desde la vela 14 y ADX 0 desde la 27.
+    """
+    n = 40
+    got = _adx_of([102.0] * n, [98.0] * n, [100.0 + (i % 2) for i in range(n)])
+    _assert_matches_talib(got, {13: (np.nan,) * 3, 14: (0.0, 0.0, np.nan), 27: (0.0,) * 3, 39: (0.0,) * 3})
 
 
 # ---------------------------------------------------------------------------

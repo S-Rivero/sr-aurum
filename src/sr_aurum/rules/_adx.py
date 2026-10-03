@@ -26,6 +26,11 @@ def _calc_adx(df: pd.DataFrame, spec: dict) -> dict[str, pd.Series]:
       primer valor en la vela `period`.
     - ADX: Wilder sobre DX sembrado con la media de los primeros `period` DX
       (`_apply_ewm`), primer valor en la vela `2 * period - 1`.
+    - Velas planas: con TR suavizado 0, DI = 0 (no 0/0); con DI+ + DI- = 0,
+      DX = 0. Es lo que devuelve TA-Lib 0.8.1, y un NaN ahi correria la siembra
+      del ADX (tests/test_indicator_reference.py, test_adx_flat_*). Solo el
+      cero exacto: TA-Lib no usa un epsilon (un TR que decae sin llegar a 0
+      sigue dando el cociente).
     """
     period = int(spec["period"])
     high, low = df["high"], df["low"]
@@ -38,10 +43,13 @@ def _calc_adx(df: pd.DataFrame, spec: dict) -> dict[str, pd.Series]:
 
     tr_s = _apply_wilder_sum(_calculate_true_range(df), period)
 
-    di_plus = 100 * _apply_wilder_sum(dm_plus, period) / tr_s
-    di_minus = 100 * _apply_wilder_sum(dm_minus, period) / tr_s
+    # `where(x != 0, 0.0)` reemplaza solo el cero exacto; un NaN (antes de la
+    # siembra) da True en `!= 0` y queda NaN.
+    di_plus = (100 * _apply_wilder_sum(dm_plus, period) / tr_s).where(tr_s != 0, 0.0)
+    di_minus = (100 * _apply_wilder_sum(dm_minus, period) / tr_s).where(tr_s != 0, 0.0)
 
-    dx = 100 * (di_plus - di_minus).abs() / (di_plus + di_minus)
+    di_sum = di_plus + di_minus
+    dx = (100 * (di_plus - di_minus).abs() / di_sum).where(di_sum != 0, 0.0)
     adx = _apply_ewm(dx, period, wilder=True)
 
     return {"adx": adx, "di_plus": di_plus, "di_minus": di_minus}
