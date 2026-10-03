@@ -59,14 +59,17 @@ def _pipeline_macd(cfg: dict) -> list[dict]:
 # ---------------------------------------------------------------------------
 # 3. Warmup func
 #    Dos niveles de EMA estandar encadenados (slow y luego signal). El
-#    multiplicador lo fija tests/test_warmup_sufficiency.py: el peor inicio
-#    medido pide ~5x(slow + signal); 6x deja margen. Era 4x (paso 11).
+#    multiplicador lo fija tests/test_warmup_sufficiency.py. Re-medido con el
+#    store real (paso 17, 10 series, 1h/4h/1d, todos los inicios): el peor
+#    inicio pide 195 velas con (26 + 9) (~5,6x, XRPUSDT spot 1h, 2025-02-02);
+#    7x = 245 deja 1,26x. Era 4x hasta el paso 11 y 6x hasta el 17
+#    (docs/research/REFERENCIA_INDICADORES.md).
 # ---------------------------------------------------------------------------
 
 
 def _warmup_macd(cfg: dict) -> int:
-    """MACD — EMA estandar, 2 niveles: (slow + signal) * 6."""
-    return (int(cfg["macd_slow"]) + int(cfg["macd_signal"])) * 6
+    """MACD — EMA estandar, 2 niveles: (slow + signal) * 7."""
+    return (int(cfg["macd_slow"]) + int(cfg["macd_signal"])) * 7
 
 
 # ---------------------------------------------------------------------------

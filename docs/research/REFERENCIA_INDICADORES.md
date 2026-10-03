@@ -126,28 +126,152 @@ escala con `af`: un juego de aceleraciones mas lento que estos no esta medido.
 
 ### Numero elegido
 
-`_warmup_psar = 2 x 153 = 306` velas: margen x2 sobre el peor caso de
-convergencia medido (1h, `s=861`), que es tambien el maximo entre 1h, 4h y 1d
-(seccion 10, punto 16). Es 6 veces la racha maxima (50) y 2,4 veces el p99 de
-convergencia de 1h y 4h. El 300 de Aurum quedaba casi en el mismo lugar por
-casualidad; ahora el numero sale de una medicion que un test reproduce:
-`test_psar_warmup_is_measured` verifica que desde `s=861` hacen falta
-exactamente 153 velas (152 fallan) y que un warmup basado en rachas (2 x 50)
-falla. Sube la historia extra en 6 velas del timeframe respecto del 300 (6 h en
-1h, 24 h en 4h, 6 dias en 1d).
+**Vigente: `_warmup_psar = ceil(1,2 x 275) = 330` velas (paso 17).** La
+medicion de arriba, sobre 2.000 velas de un solo regimen, daba 153 y el paso 15
+eligio `2 x 153 = 306`. Re-medido con el store real (seccion "Warmup medido con
+el store real (paso 17)"), el peor caso es 275 velas (ETHUSDT perp 1h, inicio
+2022-06-14 01:00): 306 alcanzaba con solo 1,11x. Se aplico el margen minimo de
+1,2x de los demas kinds. `test_psar_warmup_is_measured` verifica, sobre el
+recorte `warmup-usdm_perp-ETHUSDT-1h-2022-06-14.csv`, que desde ese inicio
+hacen falta exactamente 275 velas (274 fallan), que un warmup basado en rachas
+(2 x 46, la racha maxima del recorte) falla, y que el warmup deja 1,2x.
+
+Historia del numero: 300 en Aurum (sin medicion), 306 en el paso 15 (2 x 153,
+tramo de referencia), 330 en el paso 17 (1,2 x 275, store real). Respecto del
+306 la historia extra sube 24 velas del timeframe (24 h en 1h, 4 dias en 4h,
+24 dias en 1d).
 
 ### Advertencias de muestra
 
-- **1h** es la unica medicion con muestra razonable (152 rachas, 1.974
-  inicios), y aun asi son 83 dias de un solo regimen (BTC subiendo de 42k a
-  64k a comienzos de 2024).
-- **4h** tiene 38 rachas; **1d**, 6 rachas en 83 velas. No dicen nada sobre
-  tendencias largas de 1d: una tendencia de meses sin flip no esta en esta
-  muestra. Lo que sostiene usar el numero en 1d es que la dinamica del SAR
-  esta en velas, no en tiempo (el `af` acelera por vela): la mediana de las
-  rachas es 10,5 a 12 en los seis timeframes y la p95 de 18 a 29. Es un
-  argumento, no una medicion de 1d.
-- **1m, 5m, 15m** salen de dos dias de datos. Son consistentes con el resto,
-  no son evidencia independiente.
-- **Remedir** con el store real (Fase 1, sync de 1m) sobre años de 1h, 4h y 1d
-  antes de que una estrategia con PSAR en 1d pase por research.
+- **Resueltas en el paso 17.** La medicion del paso 15 era de 83 dias de un
+  solo regimen y en 1d tenia 6 rachas. El store real cubre 10 series y hasta 8
+  años: en 1d el peor caso es 157 velas (ETHUSDT perp, 2023-07-07), y 330
+  alcanza con 2,1x. La advertencia de que el numero no estaba medido en 1d
+  queda cerrada.
+- **Aceleraciones lentas: limitacion abierta.** Con (0.01, 0.01, 0.1) la
+  convergencia llega a 605 velas en 1h (SOLUSDT spot, 2022-11-16), 419 en 4h y
+  348 en 1d: 330 no alcanza en ningun timeframe. `_warmup_psar` no depende de
+  `af`: una regla con un PSAR mas lento que el canonico carga menos historia
+  de la que necesita, y ningun test lo detecta.
+- **1m, 5m, 15m** siguen medidos solo sobre dos dias de datos (tabla de
+  arriba). El paso 17 re-midio solo 1h, 4h y 1d.
+
+## Warmup medido con el store real (paso 17)
+
+Re-medicion de los warmups de los kinds recursivos (ema, macd, rsi, atr, srsi,
+adx, psar) con el store de velas, para reemplazar la medicion del paso 11/15
+sobre las 2.000 velas de `BTCUSDT-1h-reference.csv`.
+
+### Como se midio
+
+- **Series:** spot BTC, ETH, PAXG, SOL, XRP; perp USD-M BTC, ETH, SOL, XRP,
+  DOGE. Toda la historia del store hasta 2026-10-01 (BTC spot desde
+  2018-09-01; BTC perp desde 2020-01-01; ETH y PAXG desde 2020-08/09; SOL y XRP
+  desde 2022-09-01; DOGE desde 2023-09-01).
+- **Timeframes:** 1h, 4h y 1d, resampleados desde 1m con
+  `load_frames(..., on_gap="allow")`: los huecos del store quedan como
+  buckets incompletos (`n_base` menor al esperado; hasta 37 velas 4h en BTC
+  spot) y se miden igual, como los veria el research.
+- **Inicios:** todos los `s` desde 1 hasta `len - 600` (454.292 inicios en 1h,
+  109.092 en 4h, 13.183 en 1d por kind), parametros canonicos de
+  `INDICATOR_SPECS`.
+- **Criterio:** el de `tests/test_warmup_sufficiency.py`. `need(s)` es el
+  minimo `w` tal que `calc(data[s:])[w:]` coincide con `calc(data)[s + w:]`
+  (`rtol=1e-4`; `atol = RTOL x mediana(|rol|)` de la serie completa en los
+  roles del MACD, y desde este paso en los del SRSI). Los peores casos se
+  re-verificaron con `calc(data[s:])` hasta el final de la serie: con `need`
+  alcanza y con `need - 1` falla.
+
+### Resultado y warmup elegido
+
+Decision del usuario: margen minimo 1,2x sobre el peor caso real, redondeando
+el multiplicador de `n` para arriba. EMA pasa de 5n a **6n** y MACD de
+6x(slow + signal) a **7x**; PSAR de 306 a **330**. RSI, ATR, ADX y SRSI no
+cambian. Peor caso por kind y timeframe sobre las 10 series (canonicos: EMA 21,
+MACD 12/26/9, RSI/ATR/ADX 14, SRSI 14/14/3/3, PSAR 0.02/0.02/0.2):
+
+| Kind | TF | Warmup antes | Warmup paso 17 | Peor caso | Donde (inicio) | Ratio |
+|---|---|---|---|---|---|---|
+| ema | 1h | 105 | 126 | 93 | SOL perp, 2022-11-09 16:00 | 1,35 |
+| ema | 4h | 105 | 126 | **100** | SOL perp, 2022-11-06 08:00 | **1,26** |
+| ema | 1d | 105 | 126 | 96 | ETH spot, 2021-05-03 (empatan SOL spot y ETH perp) | 1,31 |
+| macd | 1h | 210 | 245 | **195** | XRP spot, 2025-02-02 20:00 | **1,26** |
+| macd | 4h | 210 | 245 | 188 | PAXG spot, 2026-01-27 08:00 | 1,30 |
+| macd | 1d | 210 | 245 | 177 | XRP spot y perp, 2025-01-12 | 1,38 |
+| rsi | 1h | 210 | 210 | 166 | PAXG spot, 2024-04-13 20:00 | 1,27 |
+| rsi | 4h | 210 | 210 | **171** | BTC spot, 2019-10-25 00:00 | **1,23** |
+| rsi | 1d | 210 | 210 | 145 | BTC spot, 2023-03-09 | 1,45 |
+| atr | 1h | 210 | 210 | **165** | PAXG spot, 2024-04-13 19:00 | **1,27** |
+| atr | 4h | 210 | 210 | 159 | SOL perp, 2022-11-08 12:00 | 1,32 |
+| atr | 1d | 210 | 210 | 146 | PAXG spot, 2024-04-10 | 1,44 |
+| srsi | 1h | 300 | 300 | **196** | PAXG spot, 2024-04-13 20:00 | **1,53** |
+| srsi | 4h | 300 | 300 | 173 | XRP spot, 2023-07-12 20:00 | 1,73 |
+| srsi | 1d | 300 | 300 | 168 | SOL perp, 2022-11-05 | 1,79 |
+| adx | 1h | 280 | 280 | **210** | PAXG spot, 2025-10-17 08:00 | **1,33** |
+| adx | 4h | 280 | 280 | 204 | XRP perp, 2023-07-12 16:00 | 1,37 |
+| adx | 1d | 280 | 280 | 192 | PAXG spot, 2024-04-10 | 1,46 |
+| psar | 1h | 306 | 330 | **275** | ETH perp, 2022-06-14 01:00 | **1,20** |
+| psar | 4h | 306 | 330 | 251 | XRP perp, 2023-08-17 20:00 | 1,31 |
+| psar | 1d | 306 | 330 | 157 | ETH perp, 2023-07-07 | 2,10 |
+
+Con los warmups de antes, EMA quedaba en 1,05x (105 / 100), MACD en 1,08x
+(210 / 195) y PSAR en 1,11x (306 / 275): alcanzaban, sin el margen que piden
+los demas kinds. El costo es historia al inicio de la carga: EMA(200) en 1d pasa
+de 1.000 a 1.200 velas; MACD(12, 26, 9) de 210 a 245; PSAR de 306 a 330.
+
+### SRSI y su `atol`
+
+Con el criterio literal (`atol = 0`) el SRSI no converge nunca en parte de las
+series: `k` y `d` son `rolling().mean()` de un estocastico que se clava en 0 (o
+100) en las rachas, la suma movil de pandas arrastra residuo de float, y donde
+la serie completa da `k = 0` la cargada desde `s` da `k ~ 1e-13`. `rtol` sobre
+0 es 0, asi que el punto falla aunque el valor sea el mismo; la "necesidad" con
+`atol = 0` llega al largo de la ventana medida (1.500 velas, censurada) en
+siete series de 1h y en PAXG 4h, y a 420-560 en varias de 4h y 1d. No es
+convergencia: con un `atol` absoluto de `1e-9` la censura desaparece y el
+maximo baja a 292 (PAXG spot 1h). El guard ahora aplica al SRSI el mismo `atol`
+que al MACD, `RTOL x mediana(|rol|)` (~5e-3 sobre la escala 0-100), y con el el
+peor caso es 196 (PAXG spot 1h): el warmup de 300 deja 1,53x y no cambia.
+
+### Fijado en los tests
+
+Los tests no leen `data/`. Los peores casos estan versionados como recortes en
+`tests/fixtures/binance/warmup-*.csv` (generados por `make_warmup_fixtures.py`
+abriendo el store en solo lectura; procedencia, rango, filas y sha256 en
+`warmup_sources.json`). Cada recorte arranca 600 velas antes del peor inicio
+(o en el inicio de la serie, si esta mas cerca) y termina 400 despues de
+`s + need`, y se verifico que la necesidad medida sobre el recorte es la misma
+que con la serie completa:
+
+| Archivo | Filas | Rango | Fija |
+|---|---|---|---|
+| `warmup-usdm_perp-SOLUSDT-4h-2022-11-06.csv` | 898 | 2022-09-01 a 2023-01-28 | ema 100 |
+| `warmup-spot-XRPUSDT-1d-2025-01-12.csv` | 1.177 | 2023-05-23 a 2026-08-11 | macd 177 |
+| `warmup-spot-BTCUSDT-4h-2019-10-25.csv` | 1.171 | 2019-07-16 a 2020-01-28 (5 velas incompletas) | rsi 171 |
+| `warmup-spot-PAXGUSDT-1h-2024-04-13.csv` | 1.197 | 2024-03-19 a 2024-05-08 | atr 165, srsi 196 |
+| `warmup-spot-PAXGUSDT-1h-2025-10-17.csv` | 1.210 | 2025-09-22 a 2025-11-11 | adx 210 |
+| `warmup-usdm_perp-ETHUSDT-1h-2022-06-14.csv` | 1.275 | 2022-05-20 a 2022-07-12 | psar 275 |
+
+`MEASURED_NEED` y `KNOWN_WORST_STARTS` de `test_warmup_sufficiency.py` apuntan
+a estos recortes: con `need` alcanza, con `need - 1` falla, y el warmup del
+plugin deja al menos 1,2x. Bajar EMA a 5n, MACD a 6x o PSAR a 306 hace fallar
+`test_recursive_warmup_keeps_the_minimum_margin` (y el de cada regla).
+
+**MACD 195 no esta fijado, 177 si.** El 195 de XRP spot 1h depende del `atol`
+escalado a la mediana de la serie completa (2022-2026): en cualquier recorte de
+2025 la mediana del oscilador es mayor, el `atol` se afloja y la necesidad cae
+a 171. No hay recorte chico que lo reproduzca. Se fijo el peor caso que si se
+reproduce, XRP spot 1d (177), que tambien exige 7x: 6x = 210 < 1,2 x 177. El
+multiplicador se eligio sobre 195.
+
+### Limitaciones
+
+- **PSAR con aceleraciones lentas.** Con (0.01, 0.01, 0.1) la necesidad llega
+  a 605 velas en 1h (SOLUSDT spot, 2022-11-16 17:00), 419 en 4h (ETHUSDT spot)
+  y 348 en 1d (XRPUSDT spot). 330 no alcanza. `_warmup_psar` no escala con
+  `af`: es una limitacion documentada, no cubierta por ningun test (seccion
+  PSAR, advertencias).
+- Solo parametros canonicos. Los multiplicadores escalan con el periodo por
+  construccion (EWM), pero no se midio con periodos distintos.
+- Las necesidades dependen del regimen: una serie nueva puede pedir mas. El
+  margen de 1,2x es sobre lo observado, no una cota.

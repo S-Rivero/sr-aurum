@@ -8,6 +8,9 @@ vela a vela. Es el hot spot esperable de cualquier sweep que lo incluya.
 
 from __future__ import annotations
 
+import math
+from fractions import Fraction
+
 import numpy as np
 import pandas as pd
 
@@ -121,16 +124,19 @@ def _pipeline_psar(cfg: dict) -> list[dict]:
     ]
 
 
-# Medido en docs/research/REFERENCIA_INDICADORES.md, seccion PSAR (paso 15).
-# Peor caso de convergencia sobre todos los inicios del tramo real de BTCUSDT
-# (1h, y 4h y 1d resampleados): 153 velas, 1h, inicio s=861.
-_PSAR_MEASURED_CONVERGENCE = 153
-_PSAR_WARMUP_MARGIN = 2
+# Medido con el store real (paso 17): docs/research/REFERENCIA_INDICADORES.md,
+# seccion "Warmup medido con el store real (paso 17)". Peor caso de convergencia
+# sobre todos los inicios de 10 series spot/perp en 1h, 4h y 1d: 275 velas,
+# ETHUSDT perp 1h, inicio 2022-06-14 01:00. Margen 1,2x (decision del usuario,
+# paso 17), redondeado para arriba. Era 2 x 153 = 306 (paso 15, medido sobre
+# las 2.000 velas de BTCUSDT-1h-reference.csv).
+_PSAR_MEASURED_CONVERGENCE = 275
+_PSAR_WARMUP_MARGIN = Fraction(6, 5)
 
 
 def _warmup_psar(cfg: dict) -> int:
     """
-    PSAR — 2 x 153 = 306 velas, medido (docs/research/REFERENCIA_INDICADORES.md, seccion PSAR).
+    PSAR — ceil(1,2 x 275) = 330 velas, medido (docs/research/REFERENCIA_INDICADORES.md).
 
     El SAR es recursivo desde t0: una serie cargada desde `s` arranca con un
     estado inventado (alcista, SAR = low[s]) y tiene que reengancharse con la
@@ -140,17 +146,17 @@ def _warmup_psar(cfg: dict) -> int:
     vela. Lo que se midio es lo que importa: para cada inicio `s`, cuantas
     velas tarda `calc(data[s:])` en coincidir exactamente con `calc(data)`.
 
-    Sobre el tramo real de BTCUSDT (2.000 velas 1h; 4h y 1d resampleados):
-    mediana 17-25 velas, p95 41-91, p99 43-128, maximo 153 (1h; 4h: 135,
-    1d: 44, con solo 83 velas). Las rachas entre flips son mas cortas (maximo
-    50 en 1h) y no alcanzan como criterio. Margen: x2 sobre el maximo.
+    Con el store real (paso 17; BTC, ETH, SOL, XRP spot y perp, PAXG spot,
+    DOGE perp; 1h, 4h y 1d; todos los inicios): maximo 275 en 1h (ETHUSDT
+    perp, 2022-06-14), 251 en 4h, 157 en 1d. El tramo de 2.000 velas del paso
+    15 daba 153 y quedaba corto en 1h. 330 deja 1,2x sobre 1h y ~2x sobre 1d.
 
     Medido con los parametros canonicos (0.02, 0.02, 0.2). Con aceleraciones
-    menores las rachas se alargan (af 0.01/0.01/0.1 en 1h: racha maxima 118,
-    convergencia maxima 204): sigue debajo de 306, pero el numero no escala
-    con `af` y no se midio fuera de esos dos juegos.
+    lentas (0.01, 0.01, 0.1) la convergencia llega a 605 velas en 1h (SOLUSDT
+    spot), 419 en 4h y 348 en 1d: 330 NO alcanza. El warmup no escala con
+    `af`; es una limitacion documentada, no cubierta.
     """
-    return _PSAR_WARMUP_MARGIN * _PSAR_MEASURED_CONVERGENCE
+    return math.ceil(_PSAR_WARMUP_MARGIN * _PSAR_MEASURED_CONVERGENCE)
 
 
 _PSAR_PARAM_KEYS = ["timeframe", "psar_af_start", "psar_af_step", "psar_af_max"]

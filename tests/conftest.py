@@ -94,7 +94,12 @@ def load_btc_1h_reference() -> pd.DataFrame:
     Se lee igual que en reference/generate.py (`float_precision="round_trip"`):
     TA-Lib y sr-aurum tienen que ver exactamente los mismos `float64`.
     """
-    df = pd.read_csv(BTC_1H_REFERENCE_CSV, float_precision="round_trip")
+    return load_binance_ohlcv(BTC_1H_REFERENCE_CSV)
+
+
+def load_binance_ohlcv(path: Path) -> pd.DataFrame:
+    """Un CSV de velas de Binance con `open_time` en ms, como OHLCV `float` exacto (round trip)."""
+    df = pd.read_csv(path, float_precision="round_trip")
     df.index = pd.to_datetime(df["open_time"], unit="ms")
     df.index.name = "timestamp"
     return df[["open", "high", "low", "close", "volume"]]

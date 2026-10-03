@@ -45,7 +45,16 @@ cero una tolerancia relativa no significa nada (un error de 1e-6 sobre un
 valor de 1e-7 es 10 relativo). Para esos roles se suma un `atol` a la escala
 del propio oscilador: `RTOL * mediana(|valor|)` del rol sobre la serie
 completa. Es la misma exigencia relativa, medida contra el tamaño tipico del
-oscilador en vez de contra el punto. En el resto de los roles, `atol=0`.
+oscilador en vez de contra el punto.
+
+SRSI: el mismo `atol` (paso 17). `k` y `d` son `rolling().mean()` de un
+estocastico que se clava en 0 (o en 100) en las rachas; la suma movil de pandas
+acumula residuo de float y donde la serie completa da `k = 0` la cargada desde
+`s` da `k ~ 1e-13` (o al reves). Con `atol=0` eso nunca coincide (rtol sobre 0
+es 0): con el criterio literal, sobre el store real la "necesidad" llega al
+largo de la serie, y no es convergencia sino ruido de float. Con
+`RTOL * mediana(|rol|)` (~5e-3 sobre una escala 0-100) el peor inicio pide 196
+velas. En el resto de los roles, `atol=0`.
 
 LOS MULTIPLICADORES SALEN DE ACA
 --------------------------------
@@ -54,6 +63,14 @@ el paso 11 hasta que este test pasa con margen (decisiones del paso 11, D1).
 `KNOWN_WORST_STARTS` fija los peores inicios medidos con un barrido exhaustivo
 de `s` sobre los dos datasets: hypothesis explora, pero la regresion en esos
 puntos no depende de que la encuentre.
+
+En el paso 17 se re-midio con el store real (10 series spot/perp, 1h/4h/1d,
+todos los `s`; docs/research/REFERENCIA_INDICADORES.md, "Warmup medido con el
+store real"). Los peores casos reales estan en `REAL_DATASETS`: recortes
+versionados en `tests/fixtures/binance/warmup-*.csv` (procedencia en
+`warmup_sources.json`), con historia suficiente antes del peor `s` para que la
+necesidad medida sobre el recorte sea la de la serie completa. Los tests no
+leen `data/`. EMA paso de 5n a 6n, MACD de 6x a 7x y PSAR de 306 a 330.
 
 EL MARGEN ES UN DATO, NO UN COMENTARIO
 --------------------------------------
@@ -77,6 +94,8 @@ Lo mismo por regla, para los indicadores de su pipeline con el spec canonico.
 
 from __future__ import annotations
 
+import hashlib
+import json
 from functools import cache
 
 import numpy as np
@@ -89,12 +108,33 @@ import sr_aurum.rules  # noqa: F401  -- auto-registro
 from sr_aurum.rules import _adx, _atr, _bb, _ema, _macd, _psar, _rsi, _srsi, _volume, _williams_r
 from sr_aurum.rules.rule_classes import INDICATOR_CALC_CATALOG, RULES_SINGLETONS, IndicatorRule
 
-from .conftest import INDICATOR_SPECS, load_btc_1h_reference, load_ohlcv, params_for
+from .conftest import (
+    BINANCE_FIXTURES,
+    INDICATOR_SPECS,
+    load_binance_ohlcv,
+    load_btc_1h_reference,
+    load_ohlcv,
+    params_for,
+)
 
 RTOL = 1e-4
-# Roles con signo que cruzan el cero: atol a la escala del oscilador (ver docstring).
-SIGNED_ROLES = {("macd", "line"), ("macd", "signal"), ("macd", "hist")}
+# Roles con atol a la escala del propio rol (ver docstring): osciladores con
+# signo que cruzan el cero (MACD) y medias moviles que se clavan en 0 (SRSI).
+SCALED_ATOL_ROLES = {("macd", "line"), ("macd", "signal"), ("macd", "hist"), ("srsi", "k"), ("srsi", "d")}
 DATASETS = {"synthetic": load_ohlcv, "btcusdt_1h": load_btc_1h_reference}
+
+# Recortes del store real con los peores inicios medidos en el paso 17 (ver
+# docstring y `warmup_sources.json`). No entran al barrido de hypothesis: fijan
+# puntos, no exploran.
+REAL_DATASETS = {
+    "solusdt_perp_4h": "warmup-usdm_perp-SOLUSDT-4h-2022-11-06.csv",
+    "xrpusdt_spot_1d": "warmup-spot-XRPUSDT-1d-2025-01-12.csv",
+    "btcusdt_spot_4h": "warmup-spot-BTCUSDT-4h-2019-10-25.csv",
+    "paxgusdt_spot_1h_2024": "warmup-spot-PAXGUSDT-1h-2024-04-13.csv",
+    "paxgusdt_spot_1h_2025": "warmup-spot-PAXGUSDT-1h-2025-10-17.csv",
+    "ethusdt_perp_1h": "warmup-usdm_perp-ETHUSDT-1h-2022-06-14.csv",
+}
+WARMUP_SOURCES = BINANCE_FIXTURES / "warmup_sources.json"
 
 # kind -> warmup del spec, con la funcion del plugin. Explicito a proposito: un
 # kind nuevo sin entrada hace fallar test_every_registered_kind_has_a_warmup.
@@ -132,6 +172,8 @@ def _spec(kind: str, params: tuple = ()) -> dict:
 
 @cache
 def _data(ds: str) -> pd.DataFrame:
+    if ds in REAL_DATASETS:
+        return load_binance_ohlcv(BINANCE_FIXTURES / REAL_DATASETS[ds])
     return DATASETS[ds]()
 
 
@@ -142,7 +184,7 @@ def _full(kind: str, ds: str, params: tuple = ()) -> dict[str, np.ndarray]:
 
 
 def _atol(kind: str, rol: str, full: np.ndarray) -> float:
-    if (kind, rol) not in SIGNED_ROLES:
+    if (kind, rol) not in SCALED_ATOL_ROLES:
         return 0.0
     return RTOL * float(np.nanmedian(np.abs(full)))
 
@@ -229,6 +271,15 @@ KNOWN_WORST_STARTS = [
     # PSAR (paso 15): peores inicios de un barrido exhaustivo de s con el flip acotado.
     ("psar", "btcusdt_1h", 861),
     ("psar", "synthetic", 105),
+    # Paso 17: peores inicios reales del store (s es la fila en el recorte; la
+    # fecha y la procedencia estan en warmup_sources.json).
+    ("ema", "solusdt_perp_4h", 398),
+    ("macd", "xrpusdt_spot_1d", 600),
+    ("rsi", "btcusdt_spot_4h", 600),
+    ("atr", "paxgusdt_spot_1h_2024", 600),
+    ("srsi", "paxgusdt_spot_1h_2024", 601),
+    ("adx", "paxgusdt_spot_1h_2025", 600),
+    ("psar", "ethusdt_perp_1h", 600),
 ]
 
 
@@ -243,18 +294,52 @@ def test_warmup_is_sufficient_at_known_worst_starts(kind, ds, s):
 # no se deriva de ningun multiplicador de los plugins.
 MARGEN_MINIMO = 1.2
 
-# kind recursivo -> (dataset, peor s, velas que hacen falta desde ese s). Medido
-# con un barrido de s sobre los dos datasets (reporte v0.6, tabla del REDISEÑO)
-# y re-medido al escribir esto: con `need` alcanza y con `need - 1` falla.
+# kind recursivo -> (dataset, peor s, velas que hacen falta desde ese s). Peor
+# caso real del paso 17: barrido de todos los s sobre 10 series del store en
+# 1h/4h/1d, fijado en un recorte que reproduce la necesidad de la serie
+# completa (con `need` alcanza y con `need - 1` falla, en el recorte y en la
+# serie completa). Hasta el paso 17 eran los peores de BTCUSDT-1h-reference
+# (ema 72, macd 173, rsi 146, atr 137, srsi 190, adx 198, psar 153).
+#
+# MACD: el maximo del store es 195 (XRPUSDT spot 1h, 2025-02-02) con el `atol`
+# escalado a la mediana de TODA la serie (2022-2026). En un recorte de 2025 la
+# mediana del oscilador es mayor y la necesidad cae a 171: no se reproduce
+# fuera de la serie completa. Se fija el peor caso que si se reproduce, 177
+# (XRPUSDT spot 1d), que tambien exige 7x: 6x = 210 < 1,2 x 177.
 MEASURED_NEED = {
-    "ema": ("btcusdt_1h", 1552, 72),
-    "macd": ("btcusdt_1h", 1555, 173),
-    "rsi": ("btcusdt_1h", 254, 146),
-    "atr": ("btcusdt_1h", 1549, 137),
-    "srsi": ("btcusdt_1h", 211, 190),
-    "adx": ("btcusdt_1h", 1555, 198),
-    "psar": ("btcusdt_1h", 861, 153),
+    "ema": ("solusdt_perp_4h", 398, 100),  # 2022-11-06 08:00
+    "macd": ("xrpusdt_spot_1d", 600, 177),  # 2025-01-12
+    "rsi": ("btcusdt_spot_4h", 600, 171),  # 2019-10-25 00:00
+    "atr": ("paxgusdt_spot_1h_2024", 600, 165),  # 2024-04-13 19:00
+    "srsi": ("paxgusdt_spot_1h_2024", 601, 196),  # 2024-04-13 20:00
+    "adx": ("paxgusdt_spot_1h_2025", 600, 210),  # 2025-10-17 08:00
+    "psar": ("ethusdt_perp_1h", 600, 275),  # 2022-06-14 01:00
 }
+
+
+def test_real_worst_cases_match_their_sources():
+    """
+    Cada caso real fijado aca es el que dice `warmup_sources.json`: mismo
+    archivo, misma fila, misma fecha del peor inicio y misma necesidad, y el
+    CSV versionado es el que se genero (sha256).
+    """
+    sources = json.loads(WARMUP_SOURCES.read_text(encoding="utf-8"))
+    assert set(sources) == set(REAL_DATASETS.values())
+    ds_of = {f: ds for ds, f in REAL_DATASETS.items()}
+    listed = {}
+    for name, meta in sources.items():
+        data = _data(ds_of[name])
+        assert hashlib.sha256((BINANCE_FIXTURES / name).read_bytes()).hexdigest() == meta["sha256"], name
+        assert len(data) == meta["rows"], name
+        assert str(data.index[0])[:16] == meta["first_open_time"], name
+        assert str(data.index[-1])[:16] == meta["last_open_time"], name
+        for w in meta["worst_starts"]:
+            assert str(data.index[w["s"]])[:16] == w["open_time"], (name, w)
+            listed[w["kind"]] = (ds_of[name], w["s"], w["need"])
+    assert listed == MEASURED_NEED
+    real = {(k, ds, s) for k, ds, s in KNOWN_WORST_STARTS if ds in REAL_DATASETS}
+    assert real == {(k, ds, s) for k, (ds, s, _) in MEASURED_NEED.items()}
+
 
 # Ventanas rolling: la necesidad es exacta, period - 1 velas antes del primer valor.
 WINDOW_KINDS = {"bb", "volume", "williams_r"}
@@ -404,53 +489,68 @@ def test_rule_warmup_keeps_the_minimum_margin(rule_name, kind, warmup):
         # (s=1555) pide 198 velas y 14n = 196 sigue sin alcanzar.
         ("adx", "btcusdt_1h", 1555, 14 * 14),
         ("macd", "btcusdt_1h", 1408, 35 * 4),
+        # Paso 17, sobre los peores casos reales: los multiplicadores de antes del
+        # paso 11 (EMA 4n, MACD 4x, Wilder 7n), el ADX 14n y un PSAR por rachas
+        # (2 x la racha maxima del recorte, 46) fallan.
+        ("ema", "solusdt_perp_4h", 398, 21 * 4),
+        ("macd", "xrpusdt_spot_1d", 600, 35 * 4),
+        ("rsi", "btcusdt_spot_4h", 600, 14 * 7),
+        ("adx", "paxgusdt_spot_1h_2025", 600, 14 * 14),
+        ("psar", "ethusdt_perp_1h", 600, 2 * 46),
     ],
 )
 def test_the_guard_catches_a_short_warmup(kind, ds, s, old_warmup):
     """
-    Meta-test: con los multiplicadores viejos (Wilder 7n, ADX 14n, MACD 4x) el guard falla.
+    Meta-test: con warmups viejos o cortos (Wilder 7n, ADX 14n, MACD 4x, EMA 4n,
+    PSAR por rachas) el guard falla, tambien sobre los recortes reales.
 
     Sin esto, un guard que dejara de comparar (tolerancia de mas, rol salteado)
-    seguiria verde sin probar nada.
+    seguiria verde sin probar nada. Los multiplicadores del paso 11 (EMA 5n,
+    MACD 6x) y el PSAR del paso 15 (306) no estan aca: alcanzan para la
+    necesidad pero no dejan el margen, y los atrapan
+    `test_recursive_warmup_keeps_the_minimum_margin` y
+    `test_psar_warmup_is_measured`.
     """
     with pytest.raises(AssertionError, match="WARMUP INSUFICIENTE"):
         assert_warmup_sufficient(kind, ds, s, warmup=old_warmup)
 
 
-# Peor inicio del barrido exhaustivo sobre el tramo real (docs/research/REFERENCIA_INDICADORES.md,
-# seccion PSAR): desde s=861 hacen falta exactamente 153 velas para reengancharse.
-_PSAR_WORST_START = 861
+# Peor inicio real del PSAR (paso 17): ETHUSDT perp 1h, 2022-06-14 01:00, fila
+# 600 del recorte. Desde ahi hacen falta exactamente 275 velas para reengancharse.
+_PSAR_WORST = ("ethusdt_perp_1h", 600)
 
 
 def test_psar_warmup_is_measured():
     """
-    El warmup del PSAR sale de la medicion sobre BTCUSDT real, no de una heuristica (F1.10, deuda 3).
+    El warmup del PSAR sale de la medicion sobre el store real, no de una heuristica (F1.10, deuda 3).
 
-    1. El maximo de velas entre flips consecutivos del tramo real es menor que
+    1. El maximo de velas entre flips consecutivos del recorte real es menor que
        `_warmup_psar` (seccion 6 del diseño): dentro del warmup siempre hay un flip.
     2. Las rachas solas no alcanzan: desde el peor inicio medido, un warmup del
        doble de la racha maxima todavia falla, y hacen falta exactamente las
-       velas de convergencia documentadas (153). Si el calculo cambia y la
+       velas de convergencia documentadas (275). Si el calculo cambia y la
        medicion deja de valer, esto falla y hay que volver a medir.
     3. La constante del plugin es la medicion (`MEASURED_NEED`, escrita aca) y el
-       warmup deja al menos `MARGEN_MINIMO` sobre ella. No se compara contra
+       warmup deja al menos `MARGEN_MINIMO` sobre ella: 330 >= 1,2 x 275. El 306
+       del paso 15 (2 x 153) falla. No se compara contra
        `_PSAR_WARMUP_MARGIN * medido`: eso es tautologico ante un cambio del
        margen del plugin (PS14 del mutation testing v0.6).
     """
     warmup = WARMUP_OF_KIND["psar"](INDICATOR_SPECS["psar"])
-    trend = _full("psar", "btcusdt_1h")["trend"]
+    ds, worst_start = _PSAR_WORST
+    trend = _full("psar", ds)["trend"]
     flips = np.flatnonzero(trend[1:] != trend[:-1]) + 1
     longest_run = int(np.diff(flips).max())
-    assert flips.size > 100, f"solo {flips.size} flips en el tramo real"
+    assert flips.size > 100, f"solo {flips.size} flips en el recorte real"
     assert longest_run < warmup, f"racha de {longest_run} velas entre flips, warmup {warmup}"
 
-    _, worst_start, measured = MEASURED_NEED["psar"]
-    assert worst_start == _PSAR_WORST_START
+    assert MEASURED_NEED["psar"][:2] == _PSAR_WORST
+    measured = MEASURED_NEED["psar"][2]
     assert _psar._PSAR_MEASURED_CONVERGENCE == measured, "la constante del plugin no es la medicion"
     assert warmup >= MARGEN_MINIMO * measured, (
         f"psar: warmup {warmup} < MARGEN_MINIMO ({MARGEN_MINIMO}) x {measured}"
     )
-    assert_warmup_sufficient("psar", "btcusdt_1h", _PSAR_WORST_START, warmup=measured)
+    assert_warmup_sufficient("psar", ds, worst_start, warmup=measured)
     for short in (measured - 1, 2 * longest_run):
         with pytest.raises(AssertionError, match="WARMUP INSUFICIENTE"):
-            assert_warmup_sufficient("psar", "btcusdt_1h", _PSAR_WORST_START, warmup=short)
+            assert_warmup_sufficient("psar", ds, worst_start, warmup=short)
