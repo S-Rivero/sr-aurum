@@ -110,7 +110,8 @@ aparecieron cuatro cosas que este diseño no preveia:
   6x -> 7x(slow + signal), PSAR 306 -> 330; RSI, ATR, ADX y SRSI sin cambio, y
   el SRSI pasa a llevar el mismo `atol` que el MACD
   (`docs/research/REFERENCIA_INDICADORES.md`, "Warmup medido con el store real
-  (paso 17)").
+  (paso 17)"). **Margen subido a 1,5x** (Santi, 2026-10-02), misma medicion:
+  EMA 8n, MACD 9x, RSI 19n, ATR 18n, ADX 23n, PSAR 413; SRSI sin cambio (300).
 - **ADX:** TA-Lib siembra el suavizado de DM y TR con la **suma** de las
   primeras `period - 1` velas (convencion de Wilder), no con una SMA. La
   siembra del paso 12 no alcanza para el ADX; se agranda el paso 13.
@@ -1173,8 +1174,8 @@ propaga con su traceback.
 | `src/sr_aurum/rules/_helpers.py` | `_apply_ewm` siembra con la SMA de los primeros `period` valores (estandar y Wilder). `_calculate_true_range` devuelve NaN en la primera vela (sin cierre previo), como TA-Lib. | F1.10, deuda 1. |
 | `src/sr_aurum/rules/_adx.py` | Empate exacto de DM anula los dos. Se elimina la dependencia del orden de las dos asignaciones. Suavizado de DM y TR sembrado con la suma de las primeras `period - 1` velas, como TA-Lib (decisiones del paso 11). | F1.10, deuda 2. |
 | `src/sr_aurum/rules/_bb.py` | `rolling().std(ddof=0)`. | Discrepancia nueva (D1). |
-| `src/sr_aurum/rules/_{ema,macd,rsi,atr,srsi,adx}.py` | `_warmup_*` con multiplicadores mas grandes, fijados por `test_warmup_is_sufficient` (paso 11). Paso 17: re-medidos con el store real, EMA 6n y MACD 7x (1,2x sobre el peor caso), fijados con recortes reales en `tests/fixtures/binance/warmup-*.csv`. | Invariante 6 (decisiones del paso 11). |
-| `src/sr_aurum/rules/_psar.py` | `_warmup_psar` devuelve el numero medido, con la referencia a la medicion en el docstring (paso 15: 2 x 153 = 306; paso 17, con el store real: ceil(1,2 x 275) = 330). En la vela del flip, el SAR se acota con los extremos de esa vela y la anterior (decisiones del paso 11). Inicializacion: opcional alinear con TA-Lib. | F1.10, deuda 3. |
+| `src/sr_aurum/rules/_{ema,macd,rsi,atr,srsi,adx}.py` | `_warmup_*` con multiplicadores mas grandes, fijados por `test_warmup_is_sufficient` (paso 11). Paso 17: re-medidos con el store real, EMA 6n y MACD 7x (1,2x sobre el peor caso), fijados con recortes reales en `tests/fixtures/binance/warmup-*.csv`. Margen 1,5x (Santi, 2026-10-02): EMA 8n, MACD 9x, RSI 19n, ATR 18n, ADX 23n, SRSI sin cambio. | Invariante 6 (decisiones del paso 11). |
+| `src/sr_aurum/rules/_psar.py` | `_warmup_psar` devuelve el numero medido, con la referencia a la medicion en el docstring (paso 15: 2 x 153 = 306; paso 17, con el store real: ceil(1,2 x 275) = 330; margen 1,5x, 2026-10-02: ceil(1,5 x 275) = 413). En la vela del flip, el SAR se acota con los extremos de esa vela y la anterior (decisiones del paso 11). Inicializacion: opcional alinear con TA-Lib. | F1.10, deuda 3. |
 | `tests/fixtures/indicators/*.csv` | Regenerados **despues** de que cada correccion pase la referencia, un kind por commit, con el cambio anotado en el mensaje. | `CLAUDE.md` seccion 4. |
 | `tests/conftest.py` | Rutas de los fixtures nuevos (`reference/`, `binance/`, `external/`). `INDICATOR_SPECS` y `PARAM_POOL` no cambian. | |
 | `tests/test_indicator_parity.py` | Docstring: la cadena de evidencia ahora termina en TA-Lib. La logica no cambia. | |

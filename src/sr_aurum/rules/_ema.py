@@ -44,19 +44,21 @@ def _pipeline_ema_pair(cfg: dict) -> list[dict]:
 #    tests/test_warmup_sufficiency.py (rtol=1e-4 entre cargar desde el principio
 #    y cargar solo el warmup). Re-medido con el store real (paso 17, 10 series,
 #    1h/4h/1d, todos los inicios): el peor inicio pide 100 velas con n=21
-#    (~4,8n, SOLUSDT perp 4h, 2022-11-06); 6n = 126 deja 1,26x. Era 4n hasta el
-#    paso 11 y 5n hasta el 17 (docs/research/REFERENCIA_INDICADORES.md).
+#    (~4,8n, SOLUSDT perp 4h, 2022-11-06). Margen minimo 1,5x sobre ese peor
+#    caso, multiplicador redondeado para arriba (decision de Santi, 2026-10-02):
+#    1,5 x 4,76 = 7,14 -> 8n = 168, deja 1,68x. Era 4n hasta el paso 11, 5n
+#    hasta el 17 y 6n con margen 1,2x (docs/research/REFERENCIA_INDICADORES.md).
 # ---------------------------------------------------------------------------
 
 
 def _warmup_ema_single(cfg: dict) -> int:
-    """EMA — 1 nivel, multiplicador 6."""
-    return int(cfg["ema_period"]) * 6
+    """EMA — 1 nivel, multiplicador 8."""
+    return int(cfg["ema_period"]) * 8
 
 
 def _warmup_ema_pair(cfg: dict) -> int:
-    """Par de EMAs — domina el periodo mas largo, multiplicador 6."""
-    return max(int(cfg["ema_fast"]), int(cfg["ema_slow"])) * 6
+    """Par de EMAs — domina el periodo mas largo, multiplicador 8."""
+    return max(int(cfg["ema_fast"]), int(cfg["ema_slow"])) * 8
 
 
 # ---------------------------------------------------------------------------

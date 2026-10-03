@@ -31,9 +31,14 @@ def _pipeline_atr(cfg: dict) -> list[dict]:
 
 def _warmup_atr(cfg: dict) -> int:
     """
-    ATR — Wilder, 1 nivel: period * 15.
+    ATR — Wilder, 1 nivel: period * 18.
 
-    Fijado por tests/test_warmup_sufficiency.py (rtol=1e-4): el peor inicio
-    medido pide ~11n; 15n deja margen. Era 7n (paso 11).
+    Fijado por tests/test_warmup_sufficiency.py (rtol=1e-4). Medido con el
+    store real (paso 17, 10 series, 1h/4h/1d, todos los inicios): el peor
+    inicio pide 165 velas con n=14 (~11,8n, PAXGUSDT spot 1h, 2024-04-13).
+    Margen minimo 1,5x, multiplicador redondeado para arriba (decision de
+    Santi, 2026-10-02): 1,5 x 11,8 = 17,7 -> 18n = 252, deja 1,53x. Era 7n
+    hasta el paso 11 y 15n con margen 1,2x
+    (docs/research/REFERENCIA_INDICADORES.md).
     """
-    return int(cfg["atr_period"]) * 15
+    return int(cfg["atr_period"]) * 18

@@ -77,14 +77,19 @@ def _pipeline_rsi(cfg: dict) -> list[dict]:
 # 3. Warmup func
 #    Wilder (alpha = 1/n): residuo ~ e^(-k/n). Con 7n (e^-7 ~ 0.09%) el RSI
 #    difiere hasta 1e-2 relativo segun donde arranque la carga. El
-#    multiplicador lo fija tests/test_warmup_sufficiency.py (rtol=1e-4): el peor
-#    inicio medido pide ~12n; 15n deja margen. Era 7n (paso 11).
+#    multiplicador lo fija tests/test_warmup_sufficiency.py (rtol=1e-4). Medido
+#    con el store real (paso 17, 10 series, 1h/4h/1d, todos los inicios): el
+#    peor inicio pide 171 velas con n=14 (~12,2n, BTCUSDT spot 4h, 2019-10-25).
+#    Margen minimo 1,5x, multiplicador redondeado para arriba (decision de
+#    Santi, 2026-10-02): 1,5 x 12,2 = 18,3 -> 19n = 266, deja 1,56x. Era 7n
+#    hasta el paso 11 y 15n con margen 1,2x
+#    (docs/research/REFERENCIA_INDICADORES.md).
 # ---------------------------------------------------------------------------
 
 
 def _warmup_rsi(cfg: dict) -> int:
-    """RSI — Wilder, 1 nivel: period * 15."""
-    return int(cfg["rsi_period"]) * 15
+    """RSI — Wilder, 1 nivel: period * 19."""
+    return int(cfg["rsi_period"]) * 19
 
 
 # ---------------------------------------------------------------------------

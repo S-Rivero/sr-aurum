@@ -55,10 +55,14 @@ def _warmup_srsi(cfg: dict) -> int:
     """
     SRSI — warmup del RSI base (Wilder x20) mas las ventanas encadenadas.
 
-    El RSI base pide mas que el RSI solo (x15): el estocastico divide por el
-    rango max-min del RSI en la ventana, que puede ser chico, y amplifica el
-    residuo. Fijado por tests/test_warmup_sufficiency.py (rtol=1e-4): el peor
-    inicio medido pide ~14n + ventanas; 20n deja margen. Era 7n (paso 11).
+    El RSI base pide mas que el RSI solo (196 contra 171 velas en el peor caso
+    real, paso 17): el estocastico divide por el rango max-min del RSI en la
+    ventana, que puede ser chico, y amplifica el residuo. Fijado por
+    tests/test_warmup_sufficiency.py (rtol=1e-4, con el `atol` escalado del
+    paso 17). Medido con el store real (paso 17): el peor inicio pide 196
+    velas (PAXGUSDT spot 1h, 2024-04-13). Con el margen minimo de 1,5x
+    (decision de Santi, 2026-10-02) hacen falta 294: 20n + ventanas = 300 deja
+    1,53x y no cambia (19n + ventanas = 286 no alcanzaria). Era 7n (paso 11).
     """
     return (
         int(cfg["srsi_rsi_period"]) * 20

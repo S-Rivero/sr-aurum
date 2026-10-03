@@ -127,16 +127,17 @@ def _pipeline_psar(cfg: dict) -> list[dict]:
 # Medido con el store real (paso 17): docs/research/REFERENCIA_INDICADORES.md,
 # seccion "Warmup medido con el store real (paso 17)". Peor caso de convergencia
 # sobre todos los inicios de 10 series spot/perp en 1h, 4h y 1d: 275 velas,
-# ETHUSDT perp 1h, inicio 2022-06-14 01:00. Margen 1,2x (decision del usuario,
-# paso 17), redondeado para arriba. Era 2 x 153 = 306 (paso 15, medido sobre
-# las 2.000 velas de BTCUSDT-1h-reference.csv).
+# ETHUSDT perp 1h, inicio 2022-06-14 01:00. Margen 1,5x (decision de Santi,
+# 2026-10-02), redondeado para arriba. Era 2 x 153 = 306 (paso 15, medido sobre
+# las 2.000 velas de BTCUSDT-1h-reference.csv) y ceil(1,2 x 275) = 330 (paso 17,
+# margen 1,2x).
 _PSAR_MEASURED_CONVERGENCE = 275
-_PSAR_WARMUP_MARGIN = Fraction(6, 5)
+_PSAR_WARMUP_MARGIN = Fraction(3, 2)
 
 
 def _warmup_psar(cfg: dict) -> int:
     """
-    PSAR — ceil(1,2 x 275) = 330 velas, medido (docs/research/REFERENCIA_INDICADORES.md).
+    PSAR — ceil(1,5 x 275) = 413 velas, medido (docs/research/REFERENCIA_INDICADORES.md).
 
     El SAR es recursivo desde t0: una serie cargada desde `s` arranca con un
     estado inventado (alcista, SAR = low[s]) y tiene que reengancharse con la
@@ -149,12 +150,12 @@ def _warmup_psar(cfg: dict) -> int:
     Con el store real (paso 17; BTC, ETH, SOL, XRP spot y perp, PAXG spot,
     DOGE perp; 1h, 4h y 1d; todos los inicios): maximo 275 en 1h (ETHUSDT
     perp, 2022-06-14), 251 en 4h, 157 en 1d. El tramo de 2.000 velas del paso
-    15 daba 153 y quedaba corto en 1h. 330 deja 1,2x sobre 1h y ~2x sobre 1d.
+    15 daba 153 y quedaba corto en 1h. 413 deja 1,5x sobre 1h y 2,6x sobre 1d.
 
     Medido con los parametros canonicos (0.02, 0.02, 0.2). Con aceleraciones
     lentas (0.01, 0.01, 0.1) la convergencia llega a 605 velas en 1h (SOLUSDT
-    spot), 419 en 4h y 348 en 1d: 330 NO alcanza. El warmup no escala con
-    `af`; es una limitacion documentada, no cubierta.
+    spot), 419 en 4h y 348 en 1d: 413 NO alcanza en 1h ni en 4h. El warmup no
+    escala con `af`; es una limitacion documentada, no cubierta.
     """
     return math.ceil(_PSAR_WARMUP_MARGIN * _PSAR_MEASURED_CONVERGENCE)
 

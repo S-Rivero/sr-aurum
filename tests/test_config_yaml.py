@@ -57,8 +57,9 @@ def test_smoke_yaml_loads_and_resolves():
     assert strategy.spec.risk.sl_pct == 0.05
     assert strategy.spec.risk.tp_pct == 0.10
     # El PSAR domina el warmup de 4h con su warmup medido con el store real
-    # (ceil(1,2 x 275), paso 17; era 2 x 153 = 306 en el paso 15).
-    assert strategy.warmup_reqs["4h"] == 330
+    # (ceil(1,5 x 275), margen 1,5x desde 2026-10-02; era 2 x 153 = 306 en el
+    # paso 15 y ceil(1,2 x 275) = 330 en el 17).
+    assert strategy.warmup_reqs["4h"] == 413
 
 
 def test_smoke_yaml_has_no_lookahead_rule():

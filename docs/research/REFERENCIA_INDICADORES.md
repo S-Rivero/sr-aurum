@@ -126,33 +126,36 @@ escala con `af`: un juego de aceleraciones mas lento que estos no esta medido.
 
 ### Numero elegido
 
-**Vigente: `_warmup_psar = ceil(1,2 x 275) = 330` velas (paso 17).** La
+**Vigente: `_warmup_psar = ceil(1,5 x 275) = 413` velas (margen 1,5x, Santi,
+2026-10-02; era `ceil(1,2 x 275) = 330` en el paso 17).** La
 medicion de arriba, sobre 2.000 velas de un solo regimen, daba 153 y el paso 15
 eligio `2 x 153 = 306`. Re-medido con el store real (seccion "Warmup medido con
 el store real (paso 17)"), el peor caso es 275 velas (ETHUSDT perp 1h, inicio
 2022-06-14 01:00): 306 alcanzaba con solo 1,11x. Se aplico el margen minimo de
-1,2x de los demas kinds. `test_psar_warmup_is_measured` verifica, sobre el
-recorte `warmup-usdm_perp-ETHUSDT-1h-2022-06-14.csv`, que desde ese inicio
-hacen falta exactamente 275 velas (274 fallan), que un warmup basado en rachas
-(2 x 46, la racha maxima del recorte) falla, y que el warmup deja 1,2x.
+los demas kinds, 1,2x en el paso 17 y 1,5x desde el 2026-10-02.
+`test_psar_warmup_is_measured` verifica, sobre el recorte
+`warmup-usdm_perp-ETHUSDT-1h-2022-06-14.csv`, que desde ese inicio hacen falta
+exactamente 275 velas (274 fallan), que un warmup basado en rachas (2 x 46, la
+racha maxima del recorte) falla, y que el warmup deja 1,5x.
 
 Historia del numero: 300 en Aurum (sin medicion), 306 en el paso 15 (2 x 153,
-tramo de referencia), 330 en el paso 17 (1,2 x 275, store real). Respecto del
-306 la historia extra sube 24 velas del timeframe (24 h en 1h, 4 dias en 4h,
-24 dias en 1d).
+tramo de referencia), 330 en el paso 17 (1,2 x 275, store real), 413 con el
+margen 1,5x (2026-10-02). Respecto del 330 la historia extra sube 83 velas del
+timeframe (83 h en 1h, ~14 dias en 4h, 83 dias en 1d).
 
 ### Advertencias de muestra
 
 - **Resueltas en el paso 17.** La medicion del paso 15 era de 83 dias de un
   solo regimen y en 1d tenia 6 rachas. El store real cubre 10 series y hasta 8
-  años: en 1d el peor caso es 157 velas (ETHUSDT perp, 2023-07-07), y 330
-  alcanza con 2,1x. La advertencia de que el numero no estaba medido en 1d
-  queda cerrada.
+  años: en 1d el peor caso es 157 velas (ETHUSDT perp, 2023-07-07), y 413
+  alcanza con 2,6x (330 alcanzaba con 2,1x). La advertencia de que el numero
+  no estaba medido en 1d queda cerrada.
 - **Aceleraciones lentas: limitacion abierta.** Con (0.01, 0.01, 0.1) la
   convergencia llega a 605 velas en 1h (SOLUSDT spot, 2022-11-16), 419 en 4h y
-  348 en 1d: 330 no alcanza en ningun timeframe. `_warmup_psar` no depende de
-  `af`: una regla con un PSAR mas lento que el canonico carga menos historia
-  de la que necesita, y ningun test lo detecta.
+  348 en 1d: 413 no alcanza en 1h ni en 4h (330 no alcanzaba en ninguno).
+  `_warmup_psar` no depende de `af`: una regla con un PSAR mas lento que el
+  canonico puede cargar menos historia de la que necesita, y ningun test lo
+  detecta.
 - **1m, 5m, 15m** siguen medidos solo sobre dos dias de datos (tabla de
   arriba). El paso 17 re-midio solo 1h, 4h y 1d.
 
@@ -184,40 +187,66 @@ sobre las 2.000 velas de `BTCUSDT-1h-reference.csv`.
 
 ### Resultado y warmup elegido
 
-Decision del usuario: margen minimo 1,2x sobre el peor caso real, redondeando
-el multiplicador de `n` para arriba. EMA pasa de 5n a **6n** y MACD de
-6x(slow + signal) a **7x**; PSAR de 306 a **330**. RSI, ATR, ADX y SRSI no
-cambian. Peor caso por kind y timeframe sobre las 10 series (canonicos: EMA 21,
-MACD 12/26/9, RSI/ATR/ADX 14, SRSI 14/14/3/3, PSAR 0.02/0.02/0.2):
+Decision del usuario en el paso 17: margen minimo 1,2x sobre el peor caso
+real, redondeando el multiplicador de `n` para arriba. EMA paso de 5n a 6n y
+MACD de 6x(slow + signal) a 7x; PSAR de 306 a 330. RSI, ATR, ADX y SRSI no
+cambiaron.
 
-| Kind | TF | Warmup antes | Warmup paso 17 | Peor caso | Donde (inicio) | Ratio |
-|---|---|---|---|---|---|---|
-| ema | 1h | 105 | 126 | 93 | SOL perp, 2022-11-09 16:00 | 1,35 |
-| ema | 4h | 105 | 126 | **100** | SOL perp, 2022-11-06 08:00 | **1,26** |
-| ema | 1d | 105 | 126 | 96 | ETH spot, 2021-05-03 (empatan SOL spot y ETH perp) | 1,31 |
-| macd | 1h | 210 | 245 | **195** | XRP spot, 2025-02-02 20:00 | **1,26** |
-| macd | 4h | 210 | 245 | 188 | PAXG spot, 2026-01-27 08:00 | 1,30 |
-| macd | 1d | 210 | 245 | 177 | XRP spot y perp, 2025-01-12 | 1,38 |
-| rsi | 1h | 210 | 210 | 166 | PAXG spot, 2024-04-13 20:00 | 1,27 |
-| rsi | 4h | 210 | 210 | **171** | BTC spot, 2019-10-25 00:00 | **1,23** |
-| rsi | 1d | 210 | 210 | 145 | BTC spot, 2023-03-09 | 1,45 |
-| atr | 1h | 210 | 210 | **165** | PAXG spot, 2024-04-13 19:00 | **1,27** |
-| atr | 4h | 210 | 210 | 159 | SOL perp, 2022-11-08 12:00 | 1,32 |
-| atr | 1d | 210 | 210 | 146 | PAXG spot, 2024-04-10 | 1,44 |
-| srsi | 1h | 300 | 300 | **196** | PAXG spot, 2024-04-13 20:00 | **1,53** |
-| srsi | 4h | 300 | 300 | 173 | XRP spot, 2023-07-12 20:00 | 1,73 |
-| srsi | 1d | 300 | 300 | 168 | SOL perp, 2022-11-05 | 1,79 |
-| adx | 1h | 280 | 280 | **210** | PAXG spot, 2025-10-17 08:00 | **1,33** |
-| adx | 4h | 280 | 280 | 204 | XRP perp, 2023-07-12 16:00 | 1,37 |
-| adx | 1d | 280 | 280 | 192 | PAXG spot, 2024-04-10 | 1,46 |
-| psar | 1h | 306 | 330 | **275** | ETH perp, 2022-06-14 01:00 | **1,20** |
-| psar | 4h | 306 | 330 | 251 | XRP perp, 2023-08-17 20:00 | 1,31 |
-| psar | 1d | 306 | 330 | 157 | ETH perp, 2023-07-07 | 2,10 |
+**Vigente: margen minimo 1,5x (decision de Santi, 2026-10-02)**, misma
+medicion, mismo redondeo: EMA **8n** (1,5 x 100/21 = 7,14), MACD
+**9x**(slow + signal) (1,5 x 195/35 = 8,36), RSI **19n** (1,5 x 171/14 =
+18,3), ATR **18n** (1,5 x 165/14 = 17,7), ADX **23n** (1,5 x 210/14 = 22,5),
+PSAR **413** (ceil(1,5 x 275)). SRSI no cambia: hacen falta 1,5 x 196 = 294 y
+20n + ventanas = 300 alcanza (19n + ventanas = 286 no).
 
-Con los warmups de antes, EMA quedaba en 1,05x (105 / 100), MACD en 1,08x
-(210 / 195) y PSAR en 1,11x (306 / 275): alcanzaban, sin el margen que piden
-los demas kinds. El costo es historia al inicio de la carga: EMA(200) en 1d pasa
-de 1.000 a 1.200 velas; MACD(12, 26, 9) de 210 a 245; PSAR de 306 a 330.
+Peor caso por kind y timeframe sobre las 10 series (canonicos: EMA 21,
+MACD 12/26/9, RSI/ATR/ADX 14, SRSI 14/14/3/3, PSAR 0.02/0.02/0.2). "Ratio" es
+warmup vigente / peor caso:
+
+| Kind | TF | Warmup antes | Paso 17 (1,2x) | Vigente (1,5x) | Peor caso | Donde (inicio) | Ratio |
+|---|---|---|---|---|---|---|---|
+| ema | 1h | 105 | 126 | 168 | 93 | SOL perp, 2022-11-09 16:00 | 1,81 |
+| ema | 4h | 105 | 126 | 168 | **100** | SOL perp, 2022-11-06 08:00 | **1,68** |
+| ema | 1d | 105 | 126 | 168 | 96 | ETH spot, 2021-05-03 (empatan SOL spot y ETH perp) | 1,75 |
+| macd | 1h | 210 | 245 | 315 | **195** | XRP spot, 2025-02-02 20:00 | **1,62** |
+| macd | 4h | 210 | 245 | 315 | 188 | PAXG spot, 2026-01-27 08:00 | 1,68 |
+| macd | 1d | 210 | 245 | 315 | 177 | XRP spot y perp, 2025-01-12 | 1,78 |
+| rsi | 1h | 210 | 210 | 266 | 166 | PAXG spot, 2024-04-13 20:00 | 1,60 |
+| rsi | 4h | 210 | 210 | 266 | **171** | BTC spot, 2019-10-25 00:00 | **1,56** |
+| rsi | 1d | 210 | 210 | 266 | 145 | BTC spot, 2023-03-09 | 1,83 |
+| atr | 1h | 210 | 210 | 252 | **165** | PAXG spot, 2024-04-13 19:00 | **1,53** |
+| atr | 4h | 210 | 210 | 252 | 159 | SOL perp, 2022-11-08 12:00 | 1,58 |
+| atr | 1d | 210 | 210 | 252 | 146 | PAXG spot, 2024-04-10 | 1,73 |
+| srsi | 1h | 300 | 300 | 300 | **196** | PAXG spot, 2024-04-13 20:00 | **1,53** |
+| srsi | 4h | 300 | 300 | 300 | 173 | XRP spot, 2023-07-12 20:00 | 1,73 |
+| srsi | 1d | 300 | 300 | 300 | 168 | SOL perp, 2022-11-05 | 1,79 |
+| adx | 1h | 280 | 280 | 322 | **210** | PAXG spot, 2025-10-17 08:00 | **1,53** |
+| adx | 4h | 280 | 280 | 322 | 204 | XRP perp, 2023-07-12 16:00 | 1,58 |
+| adx | 1d | 280 | 280 | 322 | 192 | PAXG spot, 2024-04-10 | 1,68 |
+| psar | 1h | 306 | 330 | 413 | **275** | ETH perp, 2022-06-14 01:00 | **1,50** |
+| psar | 4h | 306 | 330 | 413 | 251 | XRP perp, 2023-08-17 20:00 | 1,65 |
+| psar | 1d | 306 | 330 | 413 | 157 | ETH perp, 2023-07-07 | 2,63 |
+
+Con los warmups de antes del paso 17, EMA quedaba en 1,05x (105 / 100), MACD en
+1,08x (210 / 195) y PSAR en 1,11x (306 / 275): alcanzaban, sin el margen que
+piden los demas kinds.
+
+**Costo del margen 1,5x.** Es historia al inicio de la carga (del backtest y de
+live), no tiempo de ejecucion. En 1d, una vela es un dia:
+
+| Caso tipico | Margen 1,2x | Margen 1,5x | Dias extra en 1d |
+|---|---|---|---|
+| EMA(21) | 126 | 168 | +42 |
+| EMA(200) | 1.200 | 1.600 | +400 |
+| MACD(12, 26, 9) | 245 | 315 | +70 |
+| RSI(14) | 210 | 266 | +56 |
+| ATR(14) | 210 | 252 | +42 |
+| ADX(14) | 280 | 322 | +42 |
+| SRSI(14, 14, 3, 3) | 300 | 300 | 0 |
+| PSAR (0.02, 0.02, 0.2) | 330 | 413 | +83 |
+
+Una estrategia con EMA(200) en 1d no decide hasta ~4,4 años despues del inicio
+de la serie (con 1,2x eran ~3,3).
 
 ### SRSI y su `atol`
 
@@ -254,24 +283,28 @@ que con la serie completa:
 
 `MEASURED_NEED` y `KNOWN_WORST_STARTS` de `test_warmup_sufficiency.py` apuntan
 a estos recortes: con `need` alcanza, con `need - 1` falla, y el warmup del
-plugin deja al menos 1,2x. Bajar EMA a 5n, MACD a 6x o PSAR a 306 hace fallar
-`test_recursive_warmup_keeps_the_minimum_margin` (y el de cada regla).
+plugin deja al menos `MARGEN_MINIMO` = 1,5x. Bajar cualquier multiplicador al
+valor del margen 1,2x (EMA 6n, MACD 7x, RSI o ATR 15n, ADX 20n, PSAR 330)
+hace fallar `test_recursive_warmup_keeps_the_minimum_margin` (y el de cada
+regla; el PSAR tambien `test_psar_warmup_is_measured`).
 
 **MACD 195 no esta fijado, 177 si.** El 195 de XRP spot 1h depende del `atol`
 escalado a la mediana de la serie completa (2022-2026): en cualquier recorte de
 2025 la mediana del oscilador es mayor, el `atol` se afloja y la necesidad cae
 a 171. No hay recorte chico que lo reproduzca. Se fijo el peor caso que si se
-reproduce, XRP spot 1d (177), que tambien exige 7x: 6x = 210 < 1,2 x 177. El
-multiplicador se eligio sobre 195.
+reproduce, XRP spot 1d (177). Con margen 1,5x exige 8x: 7x = 245 < 1,5 x 177 =
+265,5. El multiplicador se eligio sobre 195 (1,5 x 195 = 292,5 > 8x = 280, de
+ahi 9x), y que sea 9x y no 8x no lo fija ningun test.
 
 ### Limitaciones
 
 - **PSAR con aceleraciones lentas.** Con (0.01, 0.01, 0.1) la necesidad llega
   a 605 velas en 1h (SOLUSDT spot, 2022-11-16 17:00), 419 en 4h (ETHUSDT spot)
-  y 348 en 1d (XRPUSDT spot). 330 no alcanza. `_warmup_psar` no escala con
+  y 348 en 1d (XRPUSDT spot). 413 no alcanza en 1h ni en 4h. `_warmup_psar`
+  no escala con
   `af`: es una limitacion documentada, no cubierta por ningun test (seccion
   PSAR, advertencias).
 - Solo parametros canonicos. Los multiplicadores escalan con el periodo por
   construccion (EWM), pero no se midio con periodos distintos.
 - Las necesidades dependen del regimen: una serie nueva puede pedir mas. El
-  margen de 1,2x es sobre lo observado, no una cota.
+  margen de 1,5x es sobre lo observado, no una cota.

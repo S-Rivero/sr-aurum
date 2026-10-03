@@ -64,14 +64,17 @@ def _pipeline_adx(cfg: dict) -> list[dict]:
 
 def _warmup_adx(cfg: dict) -> int:
     """
-    ADX — Wilder, 2 niveles encadenados (DI y luego ADX): period * 20.
+    ADX — Wilder, 2 niveles encadenados (DI y luego ADX): period * 23.
 
-    Fijado por tests/test_warmup_sufficiency.py (rtol=1e-4): el peor inicio
-    medido (BTCUSDT 1h real) pedia ~16n en el paso 11; con la siembra SMA
-    (paso 12) y la de Wilder por suma (paso 13) pide 198 velas (s=1555).
-    20n deja margen. Era 14n (paso 11).
+    Fijado por tests/test_warmup_sufficiency.py (rtol=1e-4). Medido con el
+    store real (paso 17, 10 series, 1h/4h/1d, todos los inicios): el peor
+    inicio pide 210 velas con n=14 (15n, PAXGUSDT spot 1h, 2025-10-17).
+    Margen minimo 1,5x, multiplicador redondeado para arriba (decision de
+    Santi, 2026-10-02): 1,5 x 15 = 22,5 -> 23n = 322, deja 1,53x. Era 14n
+    hasta el paso 11 y 20n con margen 1,2x
+    (docs/research/REFERENCIA_INDICADORES.md).
     """
-    return int(cfg["adx_period"]) * 20
+    return int(cfg["adx_period"]) * 23
 
 
 def _eval_adx_strong_trend(df: pd.DataFrame, cfg: dict) -> pd.Series:

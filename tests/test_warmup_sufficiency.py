@@ -70,7 +70,10 @@ store real"). Los peores casos reales estan en `REAL_DATASETS`: recortes
 versionados en `tests/fixtures/binance/warmup-*.csv` (procedencia en
 `warmup_sources.json`), con historia suficiente antes del peor `s` para que la
 necesidad medida sobre el recorte sea la de la serie completa. Los tests no
-leen `data/`. EMA paso de 5n a 6n, MACD de 6x a 7x y PSAR de 306 a 330.
+leen `data/`. EMA paso de 5n a 6n, MACD de 6x a 7x y PSAR de 306 a 330 con
+margen 1,2x. Con el margen subido a 1,5x (Santi, 2026-10-02) y la misma
+medicion: EMA 8n, MACD 9x, RSI 19n, ATR 18n, ADX 23n, PSAR 413; SRSI sin
+cambio (300).
 
 EL MARGEN ES UN DATO, NO UN COMENTARIO
 --------------------------------------
@@ -270,6 +273,8 @@ KNOWN_WORST_STARTS = [
     ("adx", "btcusdt_1h", 1555),
     # PSAR (paso 15): peores inicios de un barrido exhaustivo de s con el flip acotado.
     ("psar", "btcusdt_1h", 861),
+    # Con PSAR 413 (margen 1,5x), s + warmup = 518 supera las 500 filas del
+    # sintetico: este inicio queda sin puntos que comparar (su necesidad es 69).
     ("psar", "synthetic", 105),
     # Paso 17: peores inicios reales del store (s es la fila en el recorte; la
     # fecha y la procedencia estan en warmup_sources.json).
@@ -290,9 +295,10 @@ def test_warmup_is_sufficient_at_known_worst_starts(kind, ds, s):
 
 
 # Margen minimo del warmup sobre la necesidad medida de un kind recursivo.
-# Decision del usuario (arreglo del mutation testing v0.6). Literal a proposito:
-# no se deriva de ningun multiplicador de los plugins.
-MARGEN_MINIMO = 1.2
+# Decision del usuario (arreglo del mutation testing v0.6): 1,2 en el paso 17,
+# 1,5 desde el 2026-10-02 (Santi). Literal a proposito: no se deriva de ningun
+# multiplicador de los plugins.
+MARGEN_MINIMO = 1.5
 
 # kind recursivo -> (dataset, peor s, velas que hacen falta desde ese s). Peor
 # caso real del paso 17: barrido de todos los s sobre 10 series del store en
@@ -305,7 +311,9 @@ MARGEN_MINIMO = 1.2
 # escalado a la mediana de TODA la serie (2022-2026). En un recorte de 2025 la
 # mediana del oscilador es mayor y la necesidad cae a 171: no se reproduce
 # fuera de la serie completa. Se fija el peor caso que si se reproduce, 177
-# (XRPUSDT spot 1d), que tambien exige 7x: 6x = 210 < 1,2 x 177.
+# (XRPUSDT spot 1d). Con margen 1,5x exige 8x: 7x = 245 < 1,5 x 177 = 265,5.
+# El 9x del plugin sale del 195 (1,5 x 195 = 292,5 > 8x = 280); que sea 9x y
+# no 8x no lo fija ningun test.
 MEASURED_NEED = {
     "ema": ("solusdt_perp_4h", 398, 100),  # 2022-11-06 08:00
     "macd": ("xrpusdt_spot_1d", 600, 177),  # 2025-01-12
@@ -506,7 +514,8 @@ def test_the_guard_catches_a_short_warmup(kind, ds, s, old_warmup):
 
     Sin esto, un guard que dejara de comparar (tolerancia de mas, rol salteado)
     seguiria verde sin probar nada. Los multiplicadores del paso 11 (EMA 5n,
-    MACD 6x) y el PSAR del paso 15 (306) no estan aca: alcanzan para la
+    MACD 6x), los del margen 1,2x del paso 17 (EMA 6n, MACD 7x, RSI y ATR
+    15n, ADX 20n) y los PSAR 306 y 330 no estan aca: alcanzan para la
     necesidad pero no dejan el margen, y los atrapan
     `test_recursive_warmup_keeps_the_minimum_margin` y
     `test_psar_warmup_is_measured`.
@@ -531,10 +540,10 @@ def test_psar_warmup_is_measured():
        velas de convergencia documentadas (275). Si el calculo cambia y la
        medicion deja de valer, esto falla y hay que volver a medir.
     3. La constante del plugin es la medicion (`MEASURED_NEED`, escrita aca) y el
-       warmup deja al menos `MARGEN_MINIMO` sobre ella: 330 >= 1,2 x 275. El 306
-       del paso 15 (2 x 153) falla. No se compara contra
-       `_PSAR_WARMUP_MARGIN * medido`: eso es tautologico ante un cambio del
-       margen del plugin (PS14 del mutation testing v0.6).
+       warmup deja al menos `MARGEN_MINIMO` sobre ella: 413 >= 1,5 x 275. El
+       330 del paso 17 (1,2 x 275) y el 306 del paso 15 (2 x 153) fallan. No
+       se compara contra `_PSAR_WARMUP_MARGIN * medido`: eso es tautologico
+       ante un cambio del margen del plugin (PS14 del mutation testing v0.6).
     """
     warmup = WARMUP_OF_KIND["psar"](INDICATOR_SPECS["psar"])
     ds, worst_start = _PSAR_WORST

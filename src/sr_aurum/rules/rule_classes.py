@@ -272,7 +272,7 @@ class IndicatorRule(ExplicitRule):
         lambda cfg: [{"kind": "rsi", "timeframe": cfg["timeframe"],
                       "period": cfg["rsi_period"], "cols": {"rsi": "rsi_14"}}]
     warmup_func : velas de calentamiento que necesita la regla.
-        lambda cfg: cfg["rsi_period"] * 15
+        lambda cfg: cfg["rsi_period"] * 19
     """
 
     __slots__ = ("_pipeline_indicators_func", "_warmup_func")
