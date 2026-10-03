@@ -57,6 +57,7 @@ def test_data_package_is_not_gitignored():
     assert not _git_check_ignore("src/sr_aurum/data/timeframes.py")
 
 
+@pytest.mark.slow
 def test_root_data_dir_is_still_gitignored():
     """Anclar la regla no puede dejar entrar los zips crudos ni las bases."""
     assert _git_check_ignore("data/raw/binance/spot/BTCUSDT/klines/x.zip")

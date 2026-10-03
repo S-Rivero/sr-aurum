@@ -132,8 +132,15 @@ Si no, fallan `test_every_rule_param_is_covered` y
 | `test_persistence.py` | Pragmas de SQLite y migraciones. |
 
 ```bash
-pytest
+pytest                  # TODO, slow incluido. Obligatorio antes de commitear; es lo que corre el CI.
+pytest -m "not slow"    # Solo para iterar mientras se trabaja. No vale para commitear.
 ```
+
+**Que es `slow`:** una funcion de test cuyos casos suman mas de 1 s, o con
+algun caso de mas de 0,3 s, medido con `pytest --durations=0`. En la practica:
+barridos exhaustivos de truncamiento, property tests de hypothesis, subprocesos
+(`python -m`, `git`) y servidores de loopback. Un test nuevo que cruce el umbral
+lleva `@pytest.mark.slow`; el marker nunca justifica saltearse la suite completa.
 
 **Los fixtures de paridad NO son fuente de verdad.** Prueban que el port no
 cambio numeros. La cadena es: motor viejo de Aurum, plugins de Aurum, estos

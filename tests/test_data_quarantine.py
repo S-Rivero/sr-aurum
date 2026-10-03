@@ -141,6 +141,7 @@ def _count(conn, table: str) -> int:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("a", REAL, ids=_IDS)
 def test_real_anomaly_is_quarantined_and_the_rest_of_the_file_is_ingested(market, tmp_path, a):
     routes: dict = {}
@@ -170,6 +171,7 @@ def test_real_anomaly_is_quarantined_and_the_rest_of_the_file_is_ingested(market
     assert rep.last_ts_ms == a.ts_ms + 2 * _MIN
 
 
+@pytest.mark.slow
 def test_quarantine_is_idempotent_across_runs(market, tmp_path):
     a = REAL[1]
     routes: dict = {}
@@ -182,6 +184,7 @@ def test_quarantine_is_idempotent_across_runs(market, tmp_path):
     assert _count(market, "candle_quarantine") == 1
 
 
+@pytest.mark.slow
 def test_crash_between_candles_and_log_does_not_duplicate_the_quarantine(market, tmp_path, monkeypatch):
     """
     La cuarentena va en la transaccion de ingest_log. Si el proceso cae antes,
@@ -208,6 +211,7 @@ def test_crash_between_candles_and_log_does_not_duplicate_the_quarantine(market,
     assert (_count(market, "ingest_log"), _count(market, "candle_quarantine")) == (1, 1)
 
 
+@pytest.mark.slow
 def test_a_failed_quarantine_write_rolls_back_the_ingest_log_row(market, tmp_path, monkeypatch):
     """Atomicidad: si la cuarentena no se pudo escribir, el archivo no figura como ingerido."""
     a = REAL[0]
@@ -229,6 +233,7 @@ def test_insert_quarantine_requires_the_callers_transaction(market):
         insert_quarantine(market, "spot", "BTCUSDT", "klines-1m", [q], now_ms=0)
 
 
+@pytest.mark.slow
 def test_rerun_after_the_real_cut_resumes_from_the_failed_file(market, tmp_path, monkeypatch):
     """
     Exactamente el estado que dejo el sync real: los meses anteriores
@@ -506,6 +511,7 @@ def test_gap_report_lists_quarantined_candles(market, tmp_path):
     assert read_quarantine(market, "spot", "BTCUSDT")[0].raw.startswith("1710374520000,")
 
 
+@pytest.mark.slow
 def test_cli_sync_prints_the_quarantine(tmp_path):
     a = REAL[0]  # BTCUSDT-1m-2019-06.zip fila 9914
     universe = tmp_path / "universe.yaml"

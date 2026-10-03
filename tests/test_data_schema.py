@@ -550,6 +550,7 @@ def test_external_meta_domains(external, col, val):
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.slow
 def test_data_package_does_not_import_strategy_code():
     """
     El store no importa config ni rules. Se corre en un proceso limpio: en

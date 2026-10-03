@@ -88,6 +88,7 @@ def _decimal_text(sign: bool, int_part: int, frac: str) -> str:
 _frac = st.text(alphabet="0123456789", min_size=0, max_size=8)
 
 
+@pytest.mark.slow
 @given(sign=st.booleans(), int_part=st.integers(0, 10**12), frac=_frac)
 def test_scaled_roundtrip_is_exact(sign, int_part, frac):
     """
@@ -104,6 +105,7 @@ def test_scaled_roundtrip_is_exact(sign, int_part, frac):
     assert f"{back:.8f}" == f"{expected:.8f}"
 
 
+@pytest.mark.slow
 @settings(max_examples=150, deadline=None)
 @given(int_part=st.integers(0, 9 * 10**10), frac=_frac)
 def test_float_border_is_correctly_rounded(tmp_path_factory, int_part, frac):

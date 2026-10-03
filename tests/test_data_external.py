@@ -515,6 +515,7 @@ def test_bar_is_invisible_until_date_plus_lag(conn):
     assert before.attrs["publication_lag_days"] == 14
 
 
+@pytest.mark.slow
 @settings(max_examples=60, deadline=None)
 @given(
     days=st.lists(st.integers(0, 60), min_size=1, max_size=25, unique=True),

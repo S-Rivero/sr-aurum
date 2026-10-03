@@ -965,6 +965,7 @@ def test_fetcher_rejects_a_response_from_another_host(scripted):
         urlopen_fetcher(_URL)
 
 
+@pytest.mark.slow
 def test_real_opener_does_not_follow_redirects(monkeypatch):
     """
     A1: el opener del modulo no sigue una 3xx (urllib reenviaria los headers al
@@ -1052,6 +1053,7 @@ def _bypass_proxies(monkeypatch) -> None:
     monkeypatch.setenv("no_proxy", "127.0.0.1,localhost")
 
 
+@pytest.mark.slow
 def test_real_response_without_content_length_is_read_in_blocks(monkeypatch):
     """
     A14 con http.client de verdad: HTTP/1.0 sin Content-Length, servidor en
@@ -1141,6 +1143,7 @@ class _TinyChunks:
         return out
 
 
+@pytest.mark.slow
 def test_small_chunks_do_not_multiply_the_memory():
     """
     A19: con una lista de bloques y `b"".join`, cada bloque de 2 bytes cuesta
@@ -1447,6 +1450,7 @@ def test_404_before_listing_is_tolerated_and_after_is_reported(market, tmp_path)
     assert sum("2024-03-" in url and url.endswith(".zip.CHECKSUM") for url in http.calls) == 31
 
 
+@pytest.mark.slow
 def test_monthly_404_falls_back_to_daily(market, tmp_path):
     """Un mes que Data Vision solo tiene en diarios no queda como hueco."""
     routes: dict = {}

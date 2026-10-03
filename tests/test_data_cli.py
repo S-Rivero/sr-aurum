@@ -288,6 +288,7 @@ def test_subcommand_is_required():
     assert exc.value.code == 2
 
 
+@pytest.mark.slow
 def test_module_entry_point_runs():
     """`python -m sr_aurum.data --help` en un proceso limpio: __main__ esta cableado."""
     res = subprocess.run([sys.executable, "-m", "sr_aurum.data", "--help"], capture_output=True, text=True)
@@ -421,6 +422,7 @@ def _run_module(args: list[str], cwd) -> subprocess.CompletedProcess:
     )
 
 
+@pytest.mark.slow
 def test_module_exit_codes_reach_the_shell(tmp_path):
     """
     `python -m sr_aurum.data`, como lo llama el cron, devuelve el codigo de

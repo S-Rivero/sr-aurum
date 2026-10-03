@@ -129,6 +129,7 @@ def test_resample_matches_binance_1h_4h_1d(tf, expected_labels, n_base):
 _BASE = _synthetic(3 * 1440, drop=[5, 6, 7, 700, 1439, 1440, 2000])
 
 
+@pytest.mark.slow
 @settings(max_examples=60, deadline=None)
 @given(t=st.integers(1, len(_BASE)), tf=st.sampled_from(["5m", "1h", "4h", "1d"]))
 def test_resample_is_prefix_invariant(t, tf):
@@ -422,6 +423,7 @@ def _signals(strategy, base: pd.DataFrame) -> tuple[pd.Series, pd.Series]:
 _FULL = [_signals(s, _LIVE_BASE) for s in _STRATS]
 
 
+@pytest.mark.slow
 @settings(max_examples=25, deadline=None, suppress_health_check=[HealthCheck.too_slow])
 @given(t=st.integers(_LIVE_START, len(_LIVE_BASE) - 1), which=st.sampled_from([0, 1]))
 def test_evaluate_tree_on_truncated_frames_matches_full(t, which):

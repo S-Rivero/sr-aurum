@@ -252,6 +252,7 @@ def test_every_registered_kind_has_a_warmup():
     assert set(WARMUP_OF_KIND) == set(INDICATOR_CALC_CATALOG) == set(INDICATOR_SPECS)
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("ds", sorted(DATASETS))
 @pytest.mark.parametrize("kind", KINDS)
 @settings(max_examples=40, deadline=None)

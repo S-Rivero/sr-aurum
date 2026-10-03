@@ -149,6 +149,7 @@ def assert_calc_truncation_invariant_for_every_t(calc, df, what: str) -> None:
             assert_prefix_invariant(full[rol], truncated[rol], t, f"{what}, rol {rol}")
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("kind", KINDS)
 def test_calc_is_truncation_invariant_for_every_t(kind, ohlcv):
     """
@@ -161,6 +162,7 @@ def test_calc_is_truncation_invariant_for_every_t(kind, ohlcv):
     )
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("kind", KINDS)
 @_SETTINGS
 @given(t=st.integers(min_value=_T_MIN, max_value=_T_MAX))
@@ -198,6 +200,7 @@ def assert_rule_truncation_invariant(rule, ohlcv, t: int) -> None:
     )
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("rule_name", INDICATOR_RULES)
 @_SETTINGS
 @given(t=st.integers(min_value=_T_MIN, max_value=_T_MAX))
