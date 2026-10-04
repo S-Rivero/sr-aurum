@@ -4,7 +4,7 @@ Documento vivo. Define **las escalas** (cuanto capital, que instrumentos, cuanto
 drawdown, donde corre) y **el orden de construccion**. El detalle de
 implementacion de cada fase se escribe cuando le toca, no antes.
 
-Estado: Fase 0 completa. Fase 1 en diseño.
+Estado: Fase 1 cerrada (datos). Fase 2 (venue) por diseñar.
 
 ---
 

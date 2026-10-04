@@ -8,8 +8,11 @@ maximo. El CAGR solo no es optimizable, porque cualquier estrategia con edge
 positivo aumenta su CAGR subiendo leverage hasta reventar. El drawdown es la
 restriccion que hace que el problema este bien planteado.
 
-Estado: **Fase 0**. Existe el stack de senales, con tests. No hay ledger, ni
-conexion a exchange, ni motor de backtest completo. No opera.
+Estado: **Fase 1 cerrada**. Existe el stack de senales y la capa de datos:
+store de velas 1m de Binance con checksum, huecos explicados, funding
+historico, series externas, mediciones de PAXG, e indicadores verificados
+contra TA-Lib. No hay ledger, ni conexion a exchange para operar, ni motor de
+backtest completo. No opera.
 
 ---
 
@@ -54,7 +57,7 @@ from sr_aurum.backtest import run_backtest
 
 strategy = load_strategy("config/strategies/dev_smoke.yaml")
 print(strategy.base_tf)        # 1h
-print(strategy.warmup_reqs)    # {'1h': 140, '4h': 300}
+print(strategy.warmup_reqs)    # {'1h': 315, '4h': 413}
 
 result = run_backtest(strategy, {"1h": df_1h, "4h": df_4h})
 ```
@@ -91,13 +94,16 @@ Esa regla no se porto.
 
 ```
 config/strategies/   Config de estrategias en YAML. Fuente de verdad, versionada.
+config/data/         Universo de velas, series externas y huecos explicados.
 src/sr_aurum/
   rules/             Arbol de reglas + plugins de indicadores.
   pipeline/          Calculo de indicadores, plan de carga de velas.
   config/            Schema Pydantic + loader YAML.
   persistence/       SQLite: conexion y migraciones.
   backtest/          Semilla del SimulatedVenue.
-tests/               128 tests.
+  data/              Velas 1m, resampleo, huecos, funding, series externas.
+                     CLI: python -m sr_aurum.data --help
+tests/               1179 tests.
 .claude/agents/      Gates de revision: estrategia, ledger, seguridad.
 docs/PLAN_FASE_0.md  Auditoria del proyecto anterior y plan del port.
 ```
@@ -135,7 +141,7 @@ capital y los minimos de notional no hay muestra ni fills representativos.
 ## Desarrollo
 
 ```bash
-pytest                    # 128 tests
+pytest                    # 1179 tests
 ruff check .
 ruff format .
 ```

@@ -5,4 +5,10 @@ requerimientos de `../FASES.md`. Se aprueba antes de escribir codigo.
 
 | Fase | Diseño | Estado |
 |---|---|---|
-| 1. Datos | `FASE_1_DISENO.md` | En revision. Pendientes marcados con [SANTI] y [VERIFICAR] adentro del documento. |
+| 1. Datos | `FASE_1_DISENO.md` | Cerrada. 18 pasos de construccion (seccion 7), rama `Fase_1-Datos`. |
+
+Los reportes de los gates de cada fase (design-reviewer, mutation-tester,
+security-reviewer) estan en `../reportes_agentes/<agente>/`, uno por pasada y
+con version en el nombre (p. ej. `REPORTE_MUTACION_FASE1_v0.6.md`). Los resultados de
+la corrida real de la Fase 1 estan en `../research/`: `HUECOS.md`,
+`RESULTADO_PAXG.md` y `REFERENCIA_INDICADORES.md`.
