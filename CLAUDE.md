@@ -175,6 +175,7 @@ Si no, fallan `test_every_rule_param_is_covered` y
 ```bash
 pytest                  # TODO, slow incluido. Obligatorio antes de commitear; es lo que corre el CI.
 pytest -m "not slow"    # Solo para iterar mientras se trabaja. No vale para commitear.
+pytest -n auto --dist loadfile   # TODO, en paralelo (pytest-xdist): ~25 s en vez de ~60. Vale para commitear.
 ```
 
 **Que es `slow`:** una funcion de test cuyos casos suman mas de 1 s, o con
@@ -182,6 +183,11 @@ algun caso de mas de 0,3 s, medido con `pytest --durations=0`. En la practica:
 barridos exhaustivos de truncamiento, property tests de hypothesis, subprocesos
 (`python -m`, `git`) y servidores de loopback. Un test nuevo que cruce el umbral
 lleva `@pytest.mark.slow`; el marker nunca justifica saltearse la suite completa.
+
+**En paralelo:** `--dist loadfile` mantiene juntos los tests de cada archivo,
+que es el orden en que se escribieron. El CI corre en serie, sin `-n`. Un test
+nuevo no puede depender de un puerto fijo, de una ruta fuera de `tmp_path` ni
+de estado global que deje otro test.
 
 **Los fixtures de paridad NO son fuente de verdad.** Prueban que el port no
 cambio numeros. La cadena es: motor viejo de Aurum, plugins de Aurum, estos
