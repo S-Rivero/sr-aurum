@@ -421,6 +421,72 @@ def test_adx_box_without_directional_movement_gives_zero_dx():
     _assert_matches_talib(got, {13: (np.nan,) * 3, 14: (0.0, 0.0, np.nan), 27: (0.0,) * 3, 39: (0.0,) * 3})
 
 
+# "Solo el cero exacto": 20 velas con movimiento y despues un tramo largo sin
+# movimiento. El suavizado de Wilder decae (x 13/14 por vela) sin llegar nunca
+# a 0, asi que el cociente sigue valiendo: TA-Lib no usa un epsilon.
+_MOVE_CLOSE = [100.0 + (k * 7 % 5) + 0.5 * k for k in range(20)]
+_MOVE_HIGH = [c + 1.0 + 0.5 * (k % 3) for k, c in enumerate(_MOVE_CLOSE)]
+_MOVE_LOW = [c - 1.0 - 0.5 * (k % 2) for k, c in enumerate(_MOVE_CLOSE)]
+# Valores de TA-Lib 0.8.1, copiados a mano (este modulo no importa talib), con
+# el mismo comando que `_FLAT_TALIB` sobre las velas de cada test.
+#
+# 400 velas totalmente planas (OHLC = ultimo cierre) despues del movimiento:
+# TR, DM+ y DM- suavizados decaen juntos, y DI = DM_s / TR_s queda constante.
+_DECAY_FLAT_TALIB = {
+    19: (42.73890505342802, 23.531115231475855, np.nan),
+    20: (42.73890505342802, 23.531115231475855, np.nan),
+    27: (42.738905053428034, 23.53111523147586, 27.106848908173763),
+    100: (42.73890505342807, 23.531115231475887, 28.97573597302873),
+    300: (42.73890505342812, 23.53111523147586, 28.98413149315625),
+    419: (42.738905053428184, 23.531115231475887, 28.98413149622564),
+}
+# 600 velas con el high y el low de la ultima vela con movimiento: el TR no
+# decae y los DI si, hasta ~1e-18, pero DX = |DI+ - DI-| / (DI+ + DI-) no cambia.
+_DECAY_BOX_TALIB = {
+    19: (42.73890505342802, 23.531115231475855, np.nan),
+    20: (40.2739478013063, 22.17396316902062, np.nan),
+    27: (25.99975744627564, 14.3149031940317, 27.106848908173763),
+    100: (0.13269662547019012, 0.0730598872587773, 28.97573597302873),
+    419: (7.181604784836839e-12, 3.95403601303443e-12, 28.98413149622564),
+    619: (2.6259401726884123e-18, 1.4457857710029577e-18, 28.984131496225995),
+}
+
+
+def test_adx_smoothed_tr_that_decays_without_reaching_zero_keeps_the_quotient():
+    """
+    AX5: despues del movimiento, 400 velas planas. El TR suavizado baja de 1e-9
+    a unas 330 velas de empezar el tramo pero nunca es 0: DI sigue siendo DM_s / TR_s,
+    como en TA-Lib. Con un epsilon en lugar del cero exacto DI caeria a 0 y el
+    ADX se iria a ~100.
+    """
+    n = 400
+    last = _MOVE_CLOSE[-1]
+    got = _adx_of(_MOVE_HIGH + [last] * n, _MOVE_LOW + [last] * n, _MOVE_CLOSE + [last] * n)
+    _assert_matches_talib(got, _DECAY_FLAT_TALIB)
+    for rol in ("di_plus", "di_minus"):
+        tail = got[rol][20:]
+        assert np.allclose(tail, tail[0], rtol=RTOL, atol=0.0), f"{rol} no queda constante en el tramo plano"
+
+
+def test_adx_di_sum_that_decays_without_reaching_zero_keeps_the_dx():
+    """
+    AX9: despues del movimiento, 600 velas con el mismo high y low. DI+ + DI-
+    decae hasta ~4e-18 sin ser 0: DX sigue siendo el cociente y el ADX queda en
+    ~28,98, como en TA-Lib. Con un epsilon DX caeria a 0 y el ADX con el.
+    """
+    n = 600
+    got = _adx_of(
+        _MOVE_HIGH + [_MOVE_HIGH[-1]] * n,
+        _MOVE_LOW + [_MOVE_LOW[-1]] * n,
+        _MOVE_CLOSE + [_MOVE_CLOSE[-1]] * n,
+    )
+    _assert_matches_talib(got, _DECAY_BOX_TALIB)
+    # Los DI de la cola son menores que ATOL: lo que se afirma de ellos es que
+    # no son 0 (el caso es "decae sin llegar a 0"), y del ADX que no se mueve.
+    assert 0.0 < got["di_plus"][-1] + got["di_minus"][-1] < 1e-17
+    assert np.allclose(got["adx"][300:], got["adx"][300], rtol=1e-6, atol=0.0)
+
+
 # ---------------------------------------------------------------------------
 # BB: desviacion poblacional (paso 14)
 # ---------------------------------------------------------------------------
