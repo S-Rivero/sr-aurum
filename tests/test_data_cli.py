@@ -20,7 +20,7 @@ from sr_aurum.data.download import DumpRef
 from sr_aurum.data.schema import open_external_db, open_market_db
 
 from .conftest import EXTERNAL_FIXTURES
-from .test_data_download import FakeHttp, _serve
+from .test_data_download import FakeHttp, _checksum, _serve
 from .test_data_funding import FakeFapi, _payload
 
 _CLOCK = lambda: datetime(2024, 3, 1, 10, 0, tzinfo=UTC)  # noqa: E731  hoy UTC = 2024-03-01
@@ -134,6 +134,38 @@ def test_cli_sync_lists_files_without_published_checksum(files):
     main(_sync_args(files), http=FakeHttp(routes), clock=_CLOCK, out=out)
     assert f"sin verificar: {ref.filename}" in out.getvalue()
     assert "ingest_log: 1 archivos sin verificar" in out.getvalue()
+    # CL10: aparece el .CHECKSUM; la corrida lo dice por archivo y el total baja a 0.
+    routes[ref.checksum_url] = _checksum(routes[ref.url], ref.filename)
+    out = io.StringIO()
+    assert main(_sync_args(files), http=FakeHttp(routes), clock=_CLOCK, out=out) == 0
+    text = out.getvalue()
+    assert f"    re-verificado: {ref.filename}\n" in text
+    assert "sin verificar: " not in text
+    assert "ingest_log: 0 archivos sin verificar (checksum_verified = 0)" in text
+    out = io.StringIO()
+    main(_sync_args(files), http=FakeHttp(routes), clock=_CLOCK, out=out)
+    assert "re-verificado" not in out.getvalue()  # ya verificado: no se vuelve a anunciar
+
+
+def test_cli_sync_counts_unverified_files_of_the_whole_database(files):
+    """
+    CL8: la linea `ingest_log:` cuenta la base, no esta corrida. Un archivo sin
+    verificar de una serie que salio del universo no aparece en ningun reporte
+    de la corrida, y se sigue contando: no desaparece en silencio.
+    """
+    routes = _two_months()
+    ref = _monthly("2024-02")
+    routes[ref.checksum_url] = None
+    assert main(_sync_args(files), http=FakeHttp(routes), clock=_CLOCK, out=io.StringIO()) == 0
+    files["universe"].write_text(
+        "series:\n  - {venue: spot, symbol: BTCUSDT, since: 2024-01-01}\n", encoding="utf-8"
+    )
+    out = io.StringIO()
+    assert main(_sync_args(files), http=FakeHttp(routes), clock=_CLOCK, out=out) == 0
+    text = out.getvalue()
+    assert "spot BTCUSDT: 0 archivos nuevos" in text and "PAXGUSDT" not in text.split("# Reporte")[0]
+    assert "0 sin .CHECKSUM publicado" in text  # en esta corrida, ninguno
+    assert "ingest_log: 1 archivos sin verificar (checksum_verified = 0)" in text
 
 
 def test_cli_failures_never_print_a_query_string():

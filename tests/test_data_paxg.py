@@ -732,6 +732,24 @@ def test_cli_paxg_report_failure_never_prints_a_query_string(stores, monkeypatch
     assert out.getvalue() == "FALLA: x.zip: bajado de https://fapi.binance.com/x?<redactado>\n"
 
 
+def test_cli_paxg_report_lets_an_unexpected_error_propagate(stores, monkeypatch):
+    """
+    CL6: `FALLA:` y codigo 1 son para un insumo inconsistente o un zip ilegible.
+    Un error inesperado (un bug) se propaga con su traceback: no se disfraza de
+    falla de datos.
+    """
+    import sr_aurum.data.cli as cli
+
+    def buggy(market, external, *, raw_dir):
+        raise RuntimeError("bug inesperado")
+
+    monkeypatch.setattr(cli, "paxg_report", buggy)
+    out = io.StringIO()
+    with pytest.raises(RuntimeError, match="bug inesperado"):
+        main(_report_args(stores), http=FakeHttp({}), out=out)
+    assert out.getvalue() == ""
+
+
 def test_paxg_report_counts_an_undecodable_checksum_as_not_matching(stores):
     """Un .CHECKSUM que no es UTF-8 no es un traceback: el zip queda "no coincide"."""
     folder = dump_path(
