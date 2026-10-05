@@ -748,6 +748,155 @@ def test_unreadable_zip_is_a_dump_format_error(tmp_path, body):
         parse_agg_trades(p)
 
 
+def _deflated_zip(name: str, lines: list[str]) -> tuple[bytes, int]:
+    """(zip con el CSV comprimido con deflate, posicion del primer byte del flujo comprimido)."""
+    csv_name = name.removesuffix(".zip") + ".csv"
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        info = zipfile.ZipInfo(csv_name, date_time=_ZIP_DATE_TIME)
+        info.compress_type = zipfile.ZIP_DEFLATED
+        zf.writestr(info, "\n".join(lines) + "\n")
+    data = buf.getvalue()
+    assert data[26:30] == len(csv_name).to_bytes(2, "little") + b"\x00\x00"  # largo del nombre, sin extra
+    return data, 30 + len(csv_name)
+
+
+def test_a_corrupt_deflate_stream_is_a_dump_format_error(tmp_path):
+    """
+    Z15: un zip con el flujo deflate roto no da `BadZipFile` sino `zlib.error`,
+    que no es error de serie: saldria crudo y cortaria el sync entero. El
+    primer byte del flujo en 0x00 declara un bloque "stored" con largos invalidos.
+    """
+    data, stream = _deflated_zip(_REF.filename, [_kline_row(i) for i in range(400)])
+    broken = bytearray(data)
+    broken[stream] = 0x00
+    p = tmp_path / _REF.filename
+    p.write_bytes(bytes(broken))
+    with pytest.raises(zlib.error):  # lo que lanza zipfile: el caso es el de zlib, no otro
+        zipfile.ZipFile(p).read(_REF.filename.removesuffix(".zip") + ".csv")
+    with pytest.raises(DumpFormatError, match="zip ilegible"):
+        parse_klines(p)
+    with pytest.raises(DumpFormatError, match="zip ilegible"):
+        dl._check_zip_integrity(bytes(broken), _REF)
+    agg = tmp_path / "PAXGUSDT-aggTrades-2024-03.zip"
+    data, stream = _deflated_zip(agg.name, [f"{i},100.5,2,{i},{i},{_T0 + i},true" for i in range(400)])
+    agg.write_bytes(data[:stream] + b"\x00" + data[stream + 1 :])
+    with pytest.raises(DumpFormatError, match="zip ilegible"):
+        parse_agg_trades(agg)
+    # y como error de serie de un zip sin .CHECKSUM: no se escribe nada
+    http = FakeHttp({_REF.url: bytes(broken), _REF.checksum_url: None})
+    with pytest.raises(DumpFormatError, match="zip ilegible"):
+        fetch_dump(_REF, tmp_path / "raw", http=http)
+    assert _leftovers(tmp_path / "raw") == []
+
+
+def _zip_whose_member_claims_more_bytes_than_the_file_has(name: str, lines: list[str]) -> bytes:
+    """
+    Dos entradas del directorio central apuntan al MISMO header local (copias
+    "identicas": mismo nombre base, tamaño y CRC) y declaran mas bytes de los
+    que el archivo tiene. zipfile solo avisa ("Overlapped entries") para la
+    primera, y al leerla el archivo se termina antes: `EOFError`.
+    """
+    base = _zip(name, lines)
+    cd, eocd = base.find(b"PK\x01\x02"), base.find(b"PK\x05\x06")
+    assert 0 < cd < eocd and base.count(b"PK\x01\x02") == 1
+    claimed = (4 * len(base)).to_bytes(4, "little")
+    first = bytearray(base[cd:eocd])
+    first[20:24] = first[24:28] = claimed  # tamaño comprimido y descomprimido
+    csv_name = bytes(first[46:])
+    copy_name = b"fsx-data/" + csv_name
+    copy = first[:46] + copy_name
+    copy[28:30] = len(copy_name).to_bytes(2, "little")
+    directory = bytes(first) + bytes(copy)
+    tail = bytearray(base[eocd:])
+    tail[8:10] = tail[10:12] = (2).to_bytes(2, "little")  # dos entradas
+    tail[12:16] = len(directory).to_bytes(4, "little")
+    return base[:cd] + directory + bytes(tail)
+
+
+def test_a_member_that_ends_before_its_declared_size_is_a_dump_format_error(tmp_path):
+    """
+    Z14: `EOFError` de zipfile (el miembro declara mas bytes de los que quedan
+    en el archivo) tampoco es error de serie. El mutation-tester v0.7 no logro
+    provocarlo; se llega con dos entradas que comparten header local.
+    """
+    data = _zip_whose_member_claims_more_bytes_than_the_file_has(
+        _REF.filename, [_kline_row(i) for i in range(3)]
+    )
+    p = tmp_path / _REF.filename
+    p.write_bytes(data)
+    with pytest.warns(UserWarning, match="Overlapped entries"), pytest.raises(EOFError):
+        zipfile.ZipFile(p).read(_REF.filename.removesuffix(".zip") + ".csv")
+    with pytest.warns(UserWarning, match="Overlapped entries"):
+        with pytest.raises(DumpFormatError, match="zip ilegible"):
+            parse_klines(p)
+        with pytest.raises(DumpFormatError, match="zip ilegible"):
+            dl._check_zip_integrity(data, _REF)
+
+
+def test_a_single_member_that_is_not_a_csv_is_rejected(tmp_path):
+    """Z9: un zip con un solo miembro que no es `.csv` no se lee como CSV, aunque su contenido lo sea."""
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr(zipfile.ZipInfo("leeme.txt", date_time=_ZIP_DATE_TIME), _ROW0)
+    p = tmp_path / _REF.filename
+    p.write_bytes(buf.getvalue())
+    with pytest.raises(DumpFormatError, match="un solo CSV"):
+        parse_klines(p)
+    with pytest.raises(DumpFormatError, match="un solo CSV"):
+        dl._check_zip_integrity(buf.getvalue(), _REF)
+
+
+def test_copies_with_the_same_crc_and_another_declared_size_are_rejected(tmp_path):
+    """
+    Z7: "copias identicas" es mismo tamaño Y mismo CRC. Dos entradas con el
+    mismo CRC y distinto `file_size` declarado no lo son (el caso `otro-tamano`
+    de arriba cambia el contenido, y con el el CRC: no distingue).
+    """
+    data = bytearray(
+        _multi_zip(
+            [("BTCUSDT-1m-2024-03-14.csv", _ROW0, _DEFL), (_FSX + "BTCUSDT-1m-2024-03-14.csv", _ROW0, _DEFL)]
+        )
+    )
+    second = data.find(b"PK\x01\x02", data.find(b"PK\x01\x02") + 1)
+    assert second > 0
+    data[second + 24 : second + 28] = (len(_ROW0) + 1).to_bytes(4, "little")  # file_size de la copia
+    first, copy = zipfile.ZipFile(io.BytesIO(bytes(data))).infolist()
+    assert first.CRC == copy.CRC and (first.file_size, copy.file_size) == (len(_ROW0), len(_ROW0) + 1)
+    p = tmp_path / _REF.filename
+    p.write_bytes(bytes(data))
+    with pytest.raises(DumpFormatError, match="un solo CSV"):
+        parse_klines(p)
+    with pytest.raises(DumpFormatError, match="un solo CSV"):
+        dl._check_zip_integrity(bytes(data), _REF)
+
+
+@pytest.mark.parametrize(
+    "ref",
+    [_REF, DumpRef("spot", "PAXGUSDT", "aggTrades", None, "2024-03", "monthly")],
+    ids=["klines", "aggTrades"],
+)
+def test_unverified_zip_with_a_csv_over_the_cap_is_not_written(tmp_path, monkeypatch, ref):
+    """
+    Z4: sin `.CHECKSUM`, lo unico que frena un zip con un CSV mas grande que el
+    tope es el rechazo por el `file_size` declarado: no se escribe ni queda
+    como cache. Importa para aggTrades, que al bajarse no pasan por el parseo.
+    """
+    data = _zip(ref.filename, [_kline_row(i) for i in range(3)])
+    size = zipfile.ZipFile(io.BytesIO(data)).infolist()[0].file_size
+    caps = {"klines": 2 << 30, "aggTrades": 2 << 30}
+    monkeypatch.setattr(dl, "MAX_CSV_BYTES", caps | {ref.dataset: size - 1})
+    http = FakeHttp({ref.url: data, ref.checksum_url: None})
+    with pytest.raises(DumpFormatError, match=rf"mide {size} bytes, tope {size - 1} para {ref.dataset}"):
+        fetch_dump(ref, tmp_path, http=http)
+    assert _leftovers(tmp_path) == []
+    # justo en el tope se acepta, sin verificar
+    monkeypatch.setattr(dl, "MAX_CSV_BYTES", caps | {ref.dataset: size})
+    got = fetch_dump(ref, tmp_path, http=http)
+    assert got is not None and not got.checksum_verified
+    assert [p.name for p in _leftovers(tmp_path)] == [ref.filename]
+
+
 def test_unverified_zip_with_bad_crc_is_not_written(tmp_path):
     """A6: sin .CHECKSUM, un zip con el CRC roto no se guarda (ni queda como cache)."""
     data = bytearray(_zip(_REF.filename, [_kline_row(i) for i in range(50)]))
