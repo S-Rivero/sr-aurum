@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import sqlite3
 from dataclasses import dataclass
 from datetime import date
 
@@ -233,6 +234,25 @@ def test_insert_quarantine_requires_the_callers_transaction(market):
         insert_quarantine(market, "spot", "BTCUSDT", "klines-1m", [q], now_ms=0)
 
 
+def test_insert_quarantine_duplicate_is_loud_and_keeps_the_first_row(market):
+    """
+    CA7b, CA7c: registrar dos veces la misma (venue, symbol, dataset, archivo,
+    fila) es un bug y hace ruido. No se silencia (`OR IGNORE`) ni pisa el motivo
+    y la fila cruda ya guardados (`OR REPLACE`).
+    """
+    name, ts = "BTCUSDT-1m-2019-06.zip", 1_559_347_200_000
+    first = QuarantinedRow(name, 7, ts, "motivo original", "fila,original")
+    again = QuarantinedRow(name, 7, ts + _MIN, "OTRO motivo", "OTRA,fila")
+    market.execute("BEGIN")
+    insert_quarantine(market, "spot", "BTCUSDT", "klines-1m", [first], now_ms=1)
+    with pytest.raises(sqlite3.IntegrityError, match="UNIQUE"):
+        insert_quarantine(market, "spot", "BTCUSDT", "klines-1m", [again], now_ms=2)
+    market.commit()
+    assert read_quarantine(market, "spot", "BTCUSDT") == [first]
+    stamps = market.execute("SELECT quarantined_at_ms FROM candle_quarantine").fetchall()
+    assert [r[0] for r in stamps] == [1]
+
+
 @pytest.mark.slow
 def test_rerun_after_the_real_cut_resumes_from_the_failed_file(market, tmp_path, monkeypatch):
     """
@@ -371,10 +391,23 @@ _GOOD = _row_at(_D0 + _MIN)
         ),  # grilla
         _fields(_GOOD, open_time=str((_D0 + _MIN) * 1000 + 1)),  # µs no multiplo de 1000
         _fields(_GOOD, close_time=str((_D0 + _MIN) * 1000 + 59_999_999)),  # open ms, close µs
+        _fields(_GOOD, open_time=str((_D0 + _MIN) * 1000)),  # open µs, close ms (K7)
         _fields(_GOOD, open_time="4102444800000", close_time="4102444859999"),  # 2100: fuera de rango
         _fields(_GOOD, open_time="1499999940000", close_time="1499999999999"),  # antes de Binance
     ],
-    ids=["cols", "nan", "decimals", "count", "close_txt", "grid", "us1000", "units", "max", "min"],
+    ids=[
+        "cols",
+        "nan",
+        "decimals",
+        "count",
+        "close_txt",
+        "grid",
+        "us1000",
+        "units",
+        "units_us_ms",
+        "max",
+        "min",
+    ],
 )
 def test_a_structural_error_still_fails_the_whole_file(market, tmp_path, bad):
     """
@@ -391,6 +424,43 @@ def test_a_structural_error_still_fails_the_whole_file(market, tmp_path, bad):
     routes: dict = {}
     _publish(routes, ref, lines)
     with pytest.raises(DumpFormatError):
+        _sync_day(market, tmp_path, routes)
+    assert (_count(market, "candles"), _count(market, "candle_quarantine"), _count(market, "ingest_log")) == (
+        0,
+        0,
+        0,
+    )
+
+
+@pytest.mark.parametrize(
+    ("open_time", "close_time"),
+    [
+        # open en µs, close en ms
+        (str((_D0 + _MIN) * 1000), str(_D0 + _MIN + 59_999)),
+        # open en ms, close en µs. El close "natural" ((open + 59.999 ms) en µs)
+        # da un span multiplo de un minuto y cae por "otro intervalo"; un tick
+        # menos lo saca de ahi y deja solo el chequeo de unidades.
+        (str(_D0 + _MIN), str((_D0 + _MIN) * 1000 + 59_999_998)),
+    ],
+    ids=["open-us-close-ms", "open-ms-close-us"],
+)
+def test_mixed_units_between_open_and_close_fail_the_file_and_are_never_quarantine(
+    market, tmp_path, open_time, close_time
+):
+    """
+    K7: `open_time` y `close_time` en unidades distintas es estructura (un
+    archivo roto), no un valor imposible. Entre filas validas, el archivo falla
+    entero nombrando la fila y el motivo; sin el chequeo esa fila caeria en "no
+    es una vela de 1m" e iria a cuarentena, con el archivo ingerido para siempre.
+    """
+    lines = _day(5)
+    lines[2] = _fields(lines[2], open_time=open_time, close_time=close_time)
+    with pytest.raises(DumpFormatError, match=r"fila 3: open/close .* en unidades distintas"):
+        parse_klines(_write(tmp_path, lines))
+    ref = DumpRef("spot", "BTCUSDT", "klines", "1m", "2024-03-14", "daily")
+    routes: dict = {}
+    _publish(routes, ref, lines)
+    with pytest.raises(DumpFormatError, match="en unidades distintas"):
         _sync_day(market, tmp_path, routes)
     assert (_count(market, "candles"), _count(market, "candle_quarantine"), _count(market, "ingest_log")) == (
         0,

@@ -281,6 +281,39 @@ def test_corrupt_cached_zip_is_downloaded_again(tmp_path):
     assert got.path.read_bytes() == data
 
 
+def test_cached_zip_without_local_checksum_is_compared_with_the_published_one(tmp_path):
+    """
+    F7: en disco hay un zip VALIDO pero distinto del publicado, sin `.CHECKSUM`
+    al lado (quedo de una corrida en la que Binance no lo publicaba, o de un
+    corte entre escribir el zip y su `.CHECKSUM`). Cuando el `.CHECKSUM` aparece
+    no se lo da por verificado: se compara, se descarta y se vuelve a bajar.
+    """
+    data, routes = _served()
+    stale = _zip(_REF.filename, [_kline_row(i) for i in range(5)])
+    assert stale != data
+    zip_path = dump_path(_REF, tmp_path)
+    zip_path.parent.mkdir(parents=True)
+    zip_path.write_bytes(stale)
+    http = FakeHttp(routes)
+    got = fetch_dump(_REF, tmp_path, http=http)
+    assert http.calls == [_REF.checksum_url, _REF.url]  # el zip se vuelve a pedir
+    assert got is not None and got.checksum_verified
+    assert zip_path.read_bytes() == data  # en disco queda el publicado
+    assert got.sha256 == hashlib.sha256(zip_path.read_bytes()).hexdigest()  # y el sha es el del disco
+    assert sorted(p.name for p in _leftovers(tmp_path)) == [_REF.filename, _REF.filename + ".CHECKSUM"]
+
+
+def test_cached_zip_that_differs_from_the_published_one_is_not_kept_on_404(tmp_path):
+    """F7: si el zip publicado ya no esta (404), el zip viejo que no coincide tampoco queda en disco."""
+    data, routes = _served()
+    del routes[_REF.url]
+    zip_path = dump_path(_REF, tmp_path)
+    zip_path.parent.mkdir(parents=True)
+    zip_path.write_bytes(_zip(_REF.filename, [_kline_row(i) for i in range(5)]))
+    assert fetch_dump(_REF, tmp_path, http=FakeHttp(routes)) is None
+    assert _leftovers(tmp_path) == []
+
+
 def test_zip_404_returns_none(tmp_path):
     http = FakeHttp({})
     assert fetch_dump(_REF, tmp_path, http=http) is None
@@ -1641,6 +1674,68 @@ def test_checksum_published_later_reverifies_against_the_kept_zip(market, tmp_pa
     http = FakeHttp(routes)
     assert _sync(market, raw, http, **kw).reverified == []
     assert http.calls == []  # verificado: ni disco ni red
+
+
+def test_reverification_marks_only_the_file_whose_checksum_appeared(market, tmp_path):
+    """
+    R7: dos diarios de una serie ingeridos sin `.CHECKSUM`; se publica el de uno
+    solo. El otro sigue sin verificar (nadie comparo nada) y se sigue listando.
+    La misma serie en el perpetuo tiene los mismos nombres de archivo y los
+    mismos bytes (mismo sha256): tampoco se marca, el `WHERE` lleva la venue.
+    """
+    raw = tmp_path / "raw"
+    days = ("2024-03-01", "2024-03-02")
+    spot = [_d(day) for day in days]
+    perp = [DumpRef("usdm_perp", "PAXGUSDT", "klines", "1m", day, "daily") for day in days]
+    assert [r.filename for r in spot] == [r.filename for r in perp]
+    routes: dict = {}
+    for ref in (*spot, *perp):
+        _serve(routes, ref, checksum=False)
+    assert routes[spot[0].url] == routes[perp[0].url]
+
+    def sync(venue: str, http: FakeHttp):
+        return sync_symbol(
+            market,
+            venue=venue,
+            symbol="PAXGUSDT",
+            since=date(2024, 3, 1),
+            until=None,
+            raw_dir=raw,
+            http=http,
+            today=date(2024, 3, 3),
+        )
+
+    def marks() -> list[tuple]:
+        rows = market.execute(
+            "SELECT venue, filename, checksum_verified FROM ingest_log ORDER BY venue, filename"
+        )
+        return [tuple(r) for r in rows]
+
+    names = [r.filename for r in spot]
+    for venue in ("spot", "usdm_perp"):
+        assert sync(venue, FakeHttp(routes)).unverified == names
+    assert dl.count_unverified(market) == 4
+
+    routes[spot[0].checksum_url] = _checksum(routes[spot[0].url], spot[0].filename)
+    rep = sync("spot", FakeHttp(routes))
+    assert (rep.reverified, rep.unverified) == ([names[0]], [names[1]])
+    assert marks() == [
+        ("spot", names[0], 1),
+        ("spot", names[1], 0),
+        ("usdm_perp", names[0], 0),
+        ("usdm_perp", names[1], 0),
+    ]
+    assert dl.count_unverified(market) == 3
+
+    # La corrida siguiente sigue pidiendo el .CHECKSUM del otro, y solo ese.
+    http = FakeHttp(routes)
+    rep = sync("spot", http)
+    assert (rep.reverified, rep.unverified) == ([], [names[1]])
+    assert http.calls == [spot[1].checksum_url]
+    http = FakeHttp(routes)
+    assert sync("usdm_perp", http).unverified == names
+    assert http.calls == [perp[0].checksum_url, perp[1].checksum_url]
+    assert dl.count_unverified(market) == 3
 
 
 def test_reverification_mismatch_fails_loud_and_keeps_the_mark(market, tmp_path):
