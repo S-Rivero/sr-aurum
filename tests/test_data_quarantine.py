@@ -489,6 +489,22 @@ def test_impossible_values_are_quarantined(tmp_path, over):
     assert (q.row, q.ts_ms, q.raw) == (2, _D0 + _MIN, lines[1])
 
 
+def test_a_row_with_two_impossible_values_keeps_both_reasons(tmp_path):
+    """
+    K10: una fila con el `close_time` roto y `taker_buy_volume > volume` guarda
+    los dos motivos, en ese orden, no solo el primero: la cuarentena es lo unico
+    que queda de la fila para quien audite.
+    """
+    lines = _day(3)
+    lines[1] = _fields(_broken_close(lines[1]), taker_buy_volume="5.00000000")  # volume = 1
+    (q,) = parse_klines(_write(tmp_path, lines)).quarantined
+    t = _D0 + _MIN
+    assert q.reason == (
+        f"open/close {t}/{t + 13_524} no es una vela de 1m; "
+        f"taker_buy_volume 500000000 > volume 100000000 en ts_ms={t}"
+    )
+
+
 def test_row_numbers_count_from_the_first_row_after_the_header(tmp_path):
     lines = _day(3)
     lines[2] = _broken_close(lines[2])

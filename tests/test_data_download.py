@@ -328,6 +328,42 @@ def test_atomic_write_replaces_existing_file(tmp_path):
     assert [p.name for p in dest.parent.iterdir()] == ["x.zip"]
 
 
+def test_atomic_write_leaves_no_temporary_file_when_it_fails(tmp_path, monkeypatch):
+    """F8: si el `os.replace` falla (disco lleno, destino bloqueado) no queda un `.part` en la carpeta."""
+    dest = tmp_path / "a" / "x.zip"
+    dl._atomic_write(dest, b"uno")
+
+    def no_space(src, dst):
+        raise OSError("disco lleno")
+
+    monkeypatch.setattr(dl.os, "replace", no_space)
+    with pytest.raises(OSError, match="disco lleno"):
+        dl._atomic_write(dest, b"dos")
+    assert [p.name for p in dest.parent.iterdir()] == ["x.zip"]
+    assert dest.read_bytes() == b"uno"  # el destino anterior queda intacto
+
+
+def test_local_checksum_state(tmp_path):
+    """
+    F9: "ok" es el `.CHECKSUM` con el sha256 del zip Y con su nombre. El sha
+    correcto que nombra otro archivo es "no coincide", igual que otro sha u
+    otro formato.
+    """
+    zip_path = tmp_path / _REF.filename
+    data = _zip(_REF.filename, [_kline_row(0)])
+    zip_path.write_bytes(data)
+    chk = tmp_path / (_REF.filename + ".CHECKSUM")
+    assert dl.local_checksum_state(zip_path) == "sin .CHECKSUM"
+    chk.write_bytes(_checksum(data, _REF.filename))
+    assert dl.local_checksum_state(zip_path) == "ok"
+    chk.write_bytes(_checksum(data, "BTCUSDT-1m-2024-03-13.zip"))  # el sha del zip, otro nombre
+    assert dl.local_checksum_state(zip_path) == "no coincide"
+    chk.write_bytes(_checksum(data + b"x", _REF.filename))  # el nombre del zip, otro sha
+    assert dl.local_checksum_state(zip_path) == "no coincide"
+    chk.write_bytes(hashlib.sha256(data).hexdigest().encode())  # sin nombre
+    assert dl.local_checksum_state(zip_path) == "no coincide"
+
+
 # ---------------------------------------------------------------------------
 # parse_klines
 # ---------------------------------------------------------------------------
@@ -987,6 +1023,19 @@ def test_parse_agg_trades_rejects_time_out_of_range(tmp_path, ts):
         parse_agg_trades(p)
 
 
+@pytest.mark.parametrize("ts", [1_500_000_000_000_000, 1_500_000_000_000], ids=["us", "ms"])
+def test_parse_agg_trades_time_range_includes_its_lower_edge(tmp_path, ts):
+    """
+    A4c: el rango de `transact_time` es [2017-07-14 02:40 UTC, 2100-01-01), con
+    el borde inferior ADENTRO, igual que el de las velas. Un tick antes, afuera.
+    """
+    p = _write_zip(tmp_path, [f"1,100.5,2,1,1,{ts},true,true"], name="X-aggTrades-2024-03.zip")
+    assert parse_agg_trades(p)["ts_us"].tolist() == [1_500_000_000_000_000]
+    p = _write_zip(tmp_path, [f"1,100.5,2,1,1,{ts - 1},true,true"], name="X-aggTrades-2024-03.zip")
+    with pytest.raises(DumpFormatError, match="fuera de rango"):
+        parse_agg_trades(p)
+
+
 @pytest.mark.parametrize("second_id", [1, 0])
 def test_parse_agg_trades_rejects_ids_that_do_not_increase(tmp_path, second_id):
     p = _write_zip(
@@ -1151,11 +1200,20 @@ def test_allowlist_covers_every_url_the_phase_builds():
         dl._check_url(url)
 
 
-def test_fetcher_turns_a_redirect_into_fetch_error_without_retry(scripted):
-    scripted["script"] = [_http_error(302)]
-    with pytest.raises(FetchError, match="redireccion rechazada"):
+@pytest.mark.parametrize("code", [300, 301, 302, 307, 399])
+def test_fetcher_turns_a_redirect_into_fetch_error_without_retry(scripted, code):
+    """D24: toda la clase 3xx, desde el 300, sale con el mensaje de redireccion."""
+    scripted["script"] = [_http_error(code)]
+    with pytest.raises(FetchError, match=rf"redireccion rechazada \(HTTP {code}\)"):
         urlopen_fetcher(_URL)
     assert (scripted["calls"], scripted["waits"]) == (1, [])
+
+
+def test_fetcher_does_not_call_a_4xx_a_redirect(scripted):
+    scripted["script"] = [_http_error(400)]
+    with pytest.raises(FetchError) as exc:
+        urlopen_fetcher(_URL)
+    assert str(exc.value).endswith(": HTTP 400") and "redireccion" not in str(exc.value)
 
 
 def test_fetcher_rejects_a_response_from_another_host(scripted):
@@ -1213,6 +1271,16 @@ def test_fetcher_rejects_a_declared_content_length_over_the_cap(scripted):
     with pytest.raises(FetchError, match="Content-Length"):
         urlopen_fetcher(_URL)
     assert (scripted["calls"], scripted["waits"]) == (1, [])
+
+
+def test_fetcher_accepts_a_declared_content_length_of_exactly_the_cap(scripted, monkeypatch):
+    """D11: el tope es inclusivo. Exactamente `MAX_RESPONSE_BYTES` se acepta; un byte mas, no."""
+    monkeypatch.setattr(dl, "MAX_RESPONSE_BYTES", 4)
+    scripted["script"] = [_Resp(b"abcd", _URL, {"Content-Length": "4"})]
+    assert urlopen_fetcher(_URL) == b"abcd"
+    scripted["script"] = [_Resp(b"abcde", _URL, {"Content-Length": "5"})]
+    with pytest.raises(FetchError, match="Content-Length 5 > tope 4 bytes"):
+        urlopen_fetcher(_URL)
 
 
 def test_fetcher_caps_the_bytes_read_without_content_length(scripted, monkeypatch):
