@@ -56,11 +56,28 @@ def _kline_row(i: int, *, us: bool = False, span_ms: int = 59_999) -> str:
     )
 
 
+# Fecha fija de las entradas de los zips de prueba. `writestr(nombre, ...)` guarda
+# la hora local del momento, con resolucion de 2 s: el mismo contenido generado
+# dos veces daba bytes (y sha256) distintos si el reloj cruzaba un limite de 2 s,
+# y un test que regenera un zip y compara su sha fallaba al azar (H0, v0.7).
+_ZIP_DATE_TIME = (2024, 1, 1, 0, 0, 0)
+
+
 def _zip(name: str, lines: list[str]) -> bytes:
+    """Zip de prueba con un CSV. Determinista: mismo nombre y lineas, mismos bytes."""
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as zf:
-        zf.writestr(name.removesuffix(".zip") + ".csv", "\n".join(lines) + "\n")
+        info = zipfile.ZipInfo(name.removesuffix(".zip") + ".csv", date_time=_ZIP_DATE_TIME)
+        zf.writestr(info, "\n".join(lines) + "\n")
     return buf.getvalue()
+
+
+def test_test_zips_do_not_carry_the_wall_clock():
+    """H0: la unica parte de un zip de prueba que dependia del reloj es la hora de la entrada."""
+    data = _zip(_REF.filename, [_kline_row(0)])
+    (info,) = zipfile.ZipFile(io.BytesIO(data)).infolist()
+    assert info.date_time == _ZIP_DATE_TIME
+    assert _zip(_REF.filename, [_kline_row(0)]) == data
 
 
 def _checksum(data: bytes, name: str) -> bytes:
@@ -1512,7 +1529,9 @@ def test_sync_reports_progress_one_line_per_file(market, tmp_path):
     run()  # segunda corrida: nada nuevo, y el .CHECKSUM que falta se sigue pidiendo
     assert lines[1] == f"{head} [2/5] PAXGUSDT-1m-2024-01.zip: ya ingerido"
     assert lines[-2] == f"{head} [4/5] PAXGUSDT-1m-2024-03-01.zip: ya ingerido, sigue sin .CHECKSUM publicado"
-    _serve(routes, _d("2024-03-01"))
+    # El .CHECKSUM se calcula sobre el zip YA publicado, no sobre uno regenerado (H0).
+    published = _d("2024-03-01")
+    routes[published.checksum_url] = _checksum(routes[published.url], published.filename)
     run()
     assert (
         lines[-2] == f"{head} [4/5] PAXGUSDT-1m-2024-03-01.zip: ya ingerido, .CHECKSUM publicado y coincide"
