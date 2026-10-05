@@ -1,8 +1,11 @@
 # Plan de arreglos del mutation-tester v0.7
 
-Estado: **aprobado por Santi el 2026-10-04, pendiente de ejecutar.** Se ejecuta
-cuando Santi diga "Implementa". Fuente: `REPORTE_MUTACION_FASE1_v0.7.md` (mismo
-directorio), contra `993739e`. Rama `Fase_1-Datos`, sin push.
+Estado: **en ejecucion desde el 2026-10-04** (Santi dijo "Implementa"). Un
+agente ejecuta los tres lotes en serie sobre `8f28bab`; el avance se ve en
+`git log` (un commit por lote o grupo). Si la sesion se corta, se retoma desde
+el primer lote o grupo que no tenga commit: no hace falta volver a aprobarlo.
+Fuente: `REPORTE_MUTACION_FASE1_v0.7.md` (mismo directorio), contra `993739e`.
+Rama `Fase_1-Datos`, sin push.
 
 Todo es trabajo de tests: el codigo de produccion se comporta bien en los 36
 sobrevivientes. Si un arreglo exigiera tocar `src/`, el agente para y consulta.
