@@ -1329,6 +1329,37 @@ def test_redaction_ignores_the_case_of_the_scheme():
     )
 
 
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        # el fragmento solo
+        (
+            "fallo GET https://fapi.binance.com/x#signature=SECRETO",
+            "fallo GET https://fapi.binance.com/x?<redactado>",
+        ),
+        # el fragmento seguido de un query
+        (
+            "fallo GET https://fapi.binance.com/x#frag?signature=SECRETO",
+            "fallo GET https://fapi.binance.com/x?<redactado>",
+        ),
+        # el query seguido de un fragmento
+        (
+            "fallo GET https://fapi.binance.com/x?signature=SECRETO#frag y sigue",
+            "fallo GET https://fapi.binance.com/x?<redactado> y sigue",
+        ),
+        # ya redactada: no se vuelve a tocar
+        (
+            "fallo GET https://fapi.binance.com/x?<redactado>",
+            "fallo GET https://fapi.binance.com/x?<redactado>",
+        ),
+    ],
+    ids=["fragmento", "fragmento-y-query", "query-y-fragmento", "ya-redactada"],
+)
+def test_redaction_also_removes_the_fragment(text, expected):
+    """D7: `redact_urls` saca el query string y tambien el fragmento (`#...`)."""
+    assert dl.redact_urls(text) == expected
+
+
 def test_invalid_url_from_http_client_is_not_retried_and_not_echoed(scripted):
     """A13: InvalidURL es determinista (no se reintenta) y su mensaje trae el selector con la firma."""
     import http.client
@@ -1368,10 +1399,56 @@ def test_fetch_errors_never_carry_the_query_string(scripted, error):
     assert "https://fapi.binance.com/fapi/v1/order?<redactado>" in str(exc.value)
 
 
-def test_url_outside_the_allowlist_is_reported_without_query(scripted):
+def test_fetch_error_past_the_deadline_never_carries_the_query_string(scripted, monkeypatch):
+    """
+    D19: la rama del deadline arma su propio detalle con el ultimo error, igual
+    que la del fallo final. Tampoco lleva el query (la firma) de una URL.
+    """
+    clock = _Clock()
+    monkeypatch.setattr(dl, "_monotonic", clock)
+
+    def late_error(request, timeout):
+        scripted["calls"] += 1
+        clock.t += dl.MAX_DOWNLOAD_SECONDS - 1  # el reintento ya no entra en el tope
+        raise urllib.error.URLError(f"fallo contra {_SIGNED}")
+
+    monkeypatch.setattr(dl, "_urlopen", late_error)
+    with pytest.raises(FetchError, match="tope de 3600 s") as exc:
+        urlopen_fetcher(_SIGNED)
+    assert (scripted["calls"], scripted["waits"]) == (1, [])
+    msg = str(exc.value)
+    assert "deadbeef" not in msg and "signature" not in msg and "timestamp" not in msg
+    # el detalle del ultimo error esta, redactado
+    assert "URLError" in msg
+    assert msg.count("https://fapi.binance.com/fapi/v1/order?<redactado>") == 2
+
+
+def test_response_from_another_url_is_reported_without_its_query(scripted):
+    """D21: la URL final de una respuesta que vino de otro lado se imprime sin query."""
+    scripted["script"] = [_Resp(b"ok", "https://mirror.example/y?signature=deadbeef&timestamp=1")]
+    with pytest.raises(FetchError, match="otra URL") as exc:
+        urlopen_fetcher(_URL)
+    msg = str(exc.value)
+    assert "deadbeef" not in msg and "signature" not in msg
+    assert "'https://mirror.example/y?<redactado>'" in msg
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://evil.example/x?signature=deadbeef",
+        "https://evil.example/x#signature=deadbeef",  # D9: tambien el fragmento
+        "https://evil.example/x#frag?signature=deadbeef",
+        "http://fapi.binance.com/x#signature=deadbeef",  # el otro rechazo (no es https)
+    ],
+    ids=["query", "fragmento", "fragmento-y-query", "http-con-fragmento"],
+)
+def test_url_outside_the_allowlist_is_reported_without_query(scripted, url):
     with pytest.raises(ValueError) as exc:
-        urlopen_fetcher("https://evil.example/x?signature=deadbeef")
-    assert "deadbeef" not in str(exc.value)
+        urlopen_fetcher(url)
+    assert scripted["calls"] == 0
+    assert "deadbeef" not in str(exc.value) and "signature" not in str(exc.value)
+    assert "/x'" in str(exc.value)  # la URL se muestra cortada en el path
 
 
 @pytest.mark.parametrize(

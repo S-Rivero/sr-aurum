@@ -20,7 +20,7 @@ import pytest
 
 from sr_aurum.data.candles import SCALE, Candle, insert_candles
 from sr_aurum.data.cli import main
-from sr_aurum.data.download import DumpRef, dump_path, parse_agg_trades
+from sr_aurum.data.download import DumpFormatError, DumpRef, dump_path, parse_agg_trades
 from sr_aurum.data.external import DailyBar, insert_daily
 from sr_aurum.data.manifest import ExternalSeries
 from sr_aurum.data.paxg import (
@@ -643,6 +643,22 @@ def test_cli_paxg_report_bad_zip_exits_1_without_traceback(stores, kind):
     assert code == 1
     assert out.getvalue().startswith("FALLA: PAXGUSDT-aggTrades-2024-01-13.zip")
     assert not out_file.exists()
+
+
+def test_cli_paxg_report_failure_never_prints_a_query_string(stores, monkeypatch):
+    """
+    CL3: defensa en profundidad. Hoy ningun mensaje de `paxg-report` lleva una
+    URL; si alguno la lleva, `FALLA:` sale sin el query (la firma, en la Fase 2).
+    """
+    import sr_aurum.data.cli as cli
+
+    def broken(market, external, *, raw_dir):
+        raise DumpFormatError("x.zip: bajado de https://fapi.binance.com/x?signature=SECRETO&timestamp=1")
+
+    monkeypatch.setattr(cli, "paxg_report", broken)
+    out = io.StringIO()
+    assert main(_report_args(stores), http=FakeHttp({}), out=out) == 1
+    assert out.getvalue() == "FALLA: x.zip: bajado de https://fapi.binance.com/x?<redactado>\n"
 
 
 def test_paxg_report_counts_an_undecodable_checksum_as_not_matching(stores):
