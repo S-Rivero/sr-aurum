@@ -245,6 +245,52 @@ def test_effective_spread_orders_by_time_before_pairing():
     pd.testing.assert_frame_equal(effective_spread(shuffled), effective_spread(trades))
 
 
+_T_SPREAD = 1_704_708_000_000_000  # 2024-01-08 10:00:00 UTC, en µs
+
+
+def _three_trades(rows: list[tuple[int, int, float, bool]]) -> pd.DataFrame:
+    """Filas (agg_trade_id, segundos desde las 10:00, precio, is_buyer_maker), en el orden dado."""
+    return pd.DataFrame(
+        {
+            "agg_trade_id": [r[0] for r in rows],
+            "price": [int(r[2] * SCALE) for r in rows],
+            "ts_us": [_T_SPREAD + r[1] * 1_000_000 for r in rows],
+            "is_buyer_maker": [r[3] for r in rows],
+        }
+    )
+
+
+def _spread_row(trades: pd.DataFrame) -> tuple[int, int, int, int, float]:
+    (row,) = effective_spread(trades).itertuples(index=False)
+    return (row.trades, row.buys, row.sells, row.switches, row.spread)
+
+
+def test_effective_spread_orders_by_time_not_by_id():
+    """
+    P1: el orden de los trades es por tiempo. Tres trades, calculados a mano,
+    donde el id 2 es ANTERIOR en el tiempo al id 1:
+
+      por tiempo: venta 100 (id 2), compra 101 (id 1), venta 100,5 (id 3)
+        -> 2 cambios de lado: (101 - 100) y (101 - 100,5); spread medio 0,75
+      por id:     compra 101, venta 100, venta 100,5
+        -> 1 cambio de lado: (101 - 100); spread 1,0
+    """
+    trades = _three_trades([(1, 1, 101.0, False), (2, 0, 100.0, True), (3, 2, 100.5, True)])
+    assert _spread_row(trades) == (3, 1, 2, 2, 0.75)
+
+
+def test_effective_spread_breaks_time_ties_by_agg_trade_id():
+    """
+    P1b: tres trades en el MISMO microsegundo, entregados fuera de orden de id.
+    A igualdad de tiempo manda `agg_trade_id`, que crece estrictamente:
+
+      por id:        venta 100 (1), compra 101 (2), venta 100,5 (3) -> 2 cambios, spread 0,75
+      como vinieron: venta 100,5 (3), venta 100 (1), compra 101 (2) -> 1 cambio, spread 1,0
+    """
+    trades = _three_trades([(3, 0, 100.5, True), (1, 0, 100.0, True), (2, 0, 101.0, False)])
+    assert _spread_row(trades) == (3, 1, 2, 2, 0.75)
+
+
 def _us_rows(ms_rows: list[str], offsets: list[int]) -> list[str]:
     """Las mismas filas con `transact_time` en µs mas un resto sub-milisegundo (spot desde 2025-01)."""
     out = []
@@ -586,6 +632,31 @@ def test_paxg_report_says_which_zips_are_not_verified(stores):
 def test_paxg_report_accepts_consecutive_days(stores):
     """Ids contiguos (9 y 10) en dias distintos no son superposicion: cuentan las dos horas."""
     _agg_file(stores["raw"], "PAXGUSDT-aggTrades-2024-01-13.zip", _agg_rows("2024-01-13", 10))
+    text = _report(stores)
+    assert "Fuente: 2 archivos" in text
+    assert "| spread por hora, bps (todas) | 2 |" in text
+
+
+def test_paxg_report_rejects_two_dumps_that_share_exactly_one_trade(stores):
+    """
+    P2: el ultimo `agg_trade_id` de un dump (9) es el primero del otro. Un solo
+    trade compartido ya es el mismo trade contado dos veces: los rangos de ids
+    de dos dumps distintos son disjuntos, no contiguos con un extremo en comun.
+    """
+    _agg_file(stores["raw"], "PAXGUSDT-aggTrades-2024-01-13.zip", _agg_rows("2024-01-13", 9))
+    with pytest.raises(AggTradesOverlap) as exc:
+        _report(stores)
+    msg = str(exc.value)
+    assert "PAXGUSDT-aggTrades-2024-01-12.zip (ids 0 a 9)" in msg
+    assert "PAXGUSDT-aggTrades-2024-01-13.zip (ids 9 a 18)" in msg
+
+
+def test_paxg_report_compares_id_ranges_in_id_order_not_in_name_order(stores):
+    """
+    P7: un archivo que por nombre va ANTES (el 11) y por ids va despues (20 a
+    29, contra 0 a 9 del 12). No comparten ningun trade: no es superposicion.
+    """
+    _agg_file(stores["raw"], "PAXGUSDT-aggTrades-2024-01-11.zip", _agg_rows("2024-01-11", 20))
     text = _report(stores)
     assert "Fuente: 2 archivos" in text
     assert "| spread por hora, bps (todas) | 2 |" in text
