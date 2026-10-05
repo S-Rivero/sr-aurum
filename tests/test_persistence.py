@@ -168,3 +168,83 @@ def test_migrations_run_sorted_even_if_declared_out_of_order(conn):
         (1, "CREATE TABLE a (id INTEGER PRIMARY KEY);"),
     ]
     assert migrate(conn, migrations) == 2
+
+
+def test_migrate_rejects_an_open_transaction_and_leaves_it_to_the_caller(conn):
+    """
+    E6: `executescript` hace COMMIT de lo pendiente antes de correr. Con una
+    transaccion abierta, `migrate` confirmaria en silencio el trabajo a medio
+    hacer de quien llama: lo rechaza, y el rollback de quien llama lo deshace.
+    """
+    conn.execute("CREATE TABLE a (id INTEGER PRIMARY KEY)")
+    conn.commit()
+    conn.execute("INSERT INTO a (id) VALUES (1)")  # abre una transaccion
+    assert conn.in_transaction
+    with pytest.raises(RuntimeError, match="transaccion abierta"):
+        migrate(conn, [(1, "CREATE TABLE b (id INTEGER PRIMARY KEY);")])
+    assert conn.in_transaction  # sigue siendo de quien llama
+    conn.rollback()
+    assert conn.execute("SELECT count(*) FROM a").fetchone()[0] == 0
+    assert schema_version(conn) == 0
+    assert _tables(conn) == {"a"}
+
+
+def _tables(conn) -> set[str]:
+    return {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+
+
+def test_a_keyboard_interrupt_halfway_rolls_back_the_migration(conn):
+    """
+    E7: un Ctrl-C a mitad de una migracion no deja la transaccion abierta. Si
+    quedara, un commit posterior de quien sigue usando la conexion confirmaria
+    media migracion sin su numero de version.
+    """
+
+    def step(c):
+        c.execute("CREATE TABLE b (id INTEGER PRIMARY KEY)")
+        raise KeyboardInterrupt
+
+    with pytest.raises(KeyboardInterrupt):
+        migrate(conn, [(1, step)])
+    assert not conn.in_transaction
+    conn.commit()  # lo que haria quien sigue usando la conexion
+    assert _tables(conn) == set()
+    assert schema_version(conn) == 0
+
+
+class _FailsSettingTheVersion(sqlite3.Connection):
+    """Conexion que falla al fijar `user_version`, como un disco lleno en ese punto."""
+
+    def execute(self, sql, *args):
+        if sql.startswith("PRAGMA user_version ="):
+            raise sqlite3.OperationalError("falla simulada al fijar la version")
+        return super().execute(sql, *args)
+
+
+def test_a_callable_migration_and_its_version_are_one_transaction(tmp_path):
+    """
+    E8: en una migracion callable el `PRAGMA user_version` va DENTRO de la
+    transaccion. Si fuera despues del commit y fallara, la migracion quedaria
+    aplicada con la version anterior y el reintento la aplicaria de nuevo.
+    """
+    flaky = sqlite3.connect(tmp_path / "state.db", factory=_FailsSettingTheVersion)
+    try:
+
+        def step(c):
+            c.execute("CREATE TABLE b (id INTEGER PRIMARY KEY)")
+            c.execute("INSERT INTO b (id) VALUES (1)")
+
+        with pytest.raises(sqlite3.OperationalError, match="falla simulada"):
+            migrate(flaky, [(1, step)])
+        assert not flaky.in_transaction
+        assert _tables(flaky) == set()
+        assert schema_version(flaky) == 0
+    finally:
+        flaky.close()
+    # el reintento, ya sin la falla, aplica limpio
+    c = connect(tmp_path / "state.db")
+    try:
+        assert migrate(c, [(1, step)]) == 1
+        assert c.execute("SELECT count(*) FROM b").fetchone()[0] == 1
+    finally:
+        c.close()
