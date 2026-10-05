@@ -214,6 +214,11 @@ publicos. Detalle en `docs/reportes_agentes/security-reviewer/`.
   tope por archivo.
 - **Cuarentena A6.** Validar que `open_time` caiga dentro del periodo del
   archivo (dia o mes del `DumpRef`), para velas y cuarentena.
+- **Mutacion R7v2 (v0.8).** Ningun test fija `filename` por separado en el
+  `WHERE` del `UPDATE` de `_reverify`: sin el, dos archivos de una serie con
+  los mismos bytes quedarian verificados al aparecer el `.CHECKSUM` de uno.
+  Falta un caso con el mismo zip bajo dos nombres. Se cruza con A6: `sync`
+  ingiere un zip cuyo nombre dice un dia y sus velas son de otro.
 
 ---
 
