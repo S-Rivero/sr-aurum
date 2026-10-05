@@ -15,7 +15,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 import sr_aurum.data
-from sr_aurum.data.candles import SCALE, Candle, insert_candles
+from sr_aurum.data.candles import SCALE, Candle, QuarantinedRow, insert_candles, insert_quarantine
 from sr_aurum.data.gaps import (
     Gap,
     GapError,
@@ -23,6 +23,7 @@ from sr_aurum.data.gaps import (
     classify,
     find_gaps,
     gaps_for_series,
+    quarantine_known_gaps,
     render_gap_report,
     summarize_gaps,
 )
@@ -165,6 +166,103 @@ def test_classify_applies_only_to_its_series_and_wildcards():
 
 
 # ---------------------------------------------------------------------------
+# quarantine_known_gaps
+#
+# La especificacion es una propiedad, no una lista de casos: los huecos
+# conocidos que salen de la cuarentena cubren EXACTAMENTE los minutos en
+# cuarentena, ni uno mas, y cada uno es un tramo maximo de minutos
+# consecutivos. Un hueco conocido mas ancho que la cuarentena "explica" un
+# hueco real: es el reporte que sostiene "0 huecos sin explicar".
+# ---------------------------------------------------------------------------
+
+_QFILES = ("BTCUSDT-1m-2024-03-15.zip", "BTCUSDT-1m-2024-03.zip")
+
+
+def _qrows(counts: dict[int, int]) -> list[QuarantinedRow]:
+    """`counts[minuto]` filas en cuarentena por minuto (una por archivo), con fila = minuto + 1."""
+    return [
+        QuarantinedRow(_QFILES[k], m + 1, _T0 + m * _STEP, "motivo", "fila,cruda")
+        for m, n in counts.items()
+        for k in range(n)
+    ]
+
+
+def _known_minutes(known: list[KnownGap]) -> list[tuple[int, int]]:
+    """Cada hueco conocido como (primer minuto, minuto final exclusivo), relativo a _T0."""
+    for k in known:
+        assert (k.start_ms - _T0) % _STEP == 0 and (k.end_ms - _T0) % _STEP == 0
+    return [((k.start_ms - _T0) // _STEP, (k.end_ms - _T0) // _STEP) for k in known]
+
+
+def _assert_exact_maximal_runs(known: list[KnownGap], minutes: set[int]) -> None:
+    spans = _known_minutes(known)
+    covered = [m for a, b in spans for m in range(a, b)]
+    assert all(a < b for a, b in spans)
+    assert sorted(covered) == sorted(minutes)  # la union es exactamente la cuarentena, sin repetir
+    assert spans == sorted(spans)
+    for a, b in spans:
+        # tramo maximo: los minutos de los dos bordes NO estan en cuarentena
+        assert a - 1 not in minutes and b not in minutes
+
+
+@pytest.mark.parametrize(
+    ("minutes", "expected"),
+    [
+        (set(), []),
+        ({2}, [(2, 3)]),
+        ({2, 3}, [(2, 4)]),
+        ({2, 9}, [(2, 3), (9, 10)]),
+        ({2, 3, 9}, [(2, 4), (9, 10)]),
+        ({0, 2, 3, 4, 9, 10}, [(0, 1), (2, 5), (9, 11)]),
+    ],
+    ids=["vacio", "2", "2-3", "2-9", "2-3-9", "tres-tramos"],
+)
+def test_quarantine_known_gaps_are_the_maximal_runs_of_quarantined_minutes(minutes, expected):
+    """
+    G1, G2, G6: un minuto suelto da un hueco conocido de un minuto (no empieza
+    antes ni termina despues); dos tramos separados dan dos huecos, no uno
+    solo del primero al ultimo.
+    """
+    known = quarantine_known_gaps(
+        _qrows({m: 1 for m in sorted(minutes, reverse=True)}), venue="spot", symbol="BTCUSDT"
+    )
+    assert _known_minutes(known) == expected
+    _assert_exact_maximal_runs(known, minutes)
+    assert {(k.venue, k.symbol) for k in known} <= {("spot", "BTCUSDT")}
+
+
+@pytest.mark.slow
+@given(data=st.data(), counts=st.dictionaries(st.integers(0, 14), st.integers(1, 2), max_size=9))
+def test_quarantine_known_gaps_cover_exactly_the_quarantined_minutes(data, counts):
+    """
+    Propiedad: para cualquier conjunto de minutos en cuarentena (con una o dos
+    filas por minuto, entregadas en cualquier orden), la union de los
+    `KnownGap` es exactamente ese conjunto y cada uno es un tramo maximo.
+    El motivo nombra el archivo y la fila de cada vela del tramo, y de ninguna otra.
+    """
+    rows = data.draw(st.permutations(_qrows(counts)), label="rows")
+    known = quarantine_known_gaps(rows, venue="usdm_perp", symbol="ETHUSDT")
+    _assert_exact_maximal_runs(known, set(counts))
+    for k, (a, b) in zip(known, _known_minutes(known), strict=True):
+        assert (k.venue, k.symbol) == ("usdm_perp", "ETHUSDT")
+        cited = sorted(k.reason.removeprefix("en cuarentena: ").split("; "))
+        assert cited == sorted(f"{_QFILES[i]} fila {m + 1}" for m in range(a, b) for i in range(counts[m]))
+
+
+def test_quarantine_known_gaps_use_the_given_step():
+    """El tramo se mide en `step_ms`: con velas de 1h, dos horas seguidas son un solo hueco."""
+    hour = 3_600_000
+    rows = [
+        QuarantinedRow("x.zip", i + 1, _T0 + h * hour, "motivo", "cruda") for i, h in enumerate((1, 2, 5))
+    ]
+    known = quarantine_known_gaps(rows, venue="spot", symbol="BTCUSDT", step_ms=hour)
+    assert [(k.start_ms, k.end_ms) for k in known] == [
+        (_T0 + hour, _T0 + 3 * hour),
+        (_T0 + 5 * hour, _T0 + 6 * hour),
+    ]
+
+
+# ---------------------------------------------------------------------------
 # Serie almacenada y reporte
 # ---------------------------------------------------------------------------
 
@@ -221,6 +319,46 @@ def test_series_counts_explained_and_unexplained_gaps(conn):
     """La serie cuenta todos los huecos: 10 explicadas + 3 sin explicar = 13 (M32)."""
     (s,) = summarize_gaps(conn, [_entry("BTCUSDT", _D)], _two_gaps(conn), today=_NEXT)
     assert (s.n_gaps, s.n_missing) == (2, 13)
+
+
+def _quarantine(conn, minutes) -> None:
+    conn.execute("BEGIN")
+    insert_quarantine(conn, "spot", "BTCUSDT", "klines-1m", _qrows({m: 1 for m in minutes}), now_ms=0)
+    conn.commit()
+
+
+def _spans(gaps) -> list[tuple[int, int]]:
+    return [((g.start_ms - _T0) // _STEP, (g.end_ms - _T0) // _STEP) for g in gaps]
+
+
+@pytest.mark.parametrize(
+    ("quarantined", "missing", "explained", "unexplained"),
+    [
+        # falta de verdad el minuto justo DESPUES del que esta en cuarentena (G2)
+        ({2}, {3}, [], [(2, 4)]),
+        # falta de verdad el minuto justo ANTES del que esta en cuarentena (G6)
+        ({3}, {2}, [], [(2, 4)]),
+        # un tramo faltante de verdad ENTRE dos minutos en cuarentena (G1)
+        ({2, 9}, {4, 5, 6}, [(2, 3), (9, 10)], [(4, 7)]),
+        # y pegado a los dos: un solo hueco, mas ancho que cualquier cuarentena
+        ({2, 9}, {3, 4, 5, 6, 7, 8}, [], [(2, 10)]),
+    ],
+    ids=["falta-el-siguiente", "falta-el-anterior", "falta-un-tramo-entre-dos", "todo-pegado"],
+)
+def test_a_real_gap_next_to_quarantined_minutes_stays_unexplained(
+    conn, quarantined, missing, explained, unexplained
+):
+    """
+    G1, G2, G6: la cuarentena explica solo huecos hechos SOLO de minutos en
+    cuarentena. Un minuto que falta de verdad, pegado a uno en cuarentena o
+    entre dos, queda sin explicar: es la señal de error del store.
+    """
+    _store(conn, "spot", "BTCUSDT", [m for m in _FULL_DAY if m not in quarantined | missing])
+    _quarantine(conn, quarantined)
+    (s,) = summarize_gaps(conn, [_entry("BTCUSDT", _D)], [], today=_NEXT)
+    assert _spans(s.unexplained) == unexplained
+    assert _spans(g for g, _ in s.explained) == explained
+    assert sorted(q.ts_ms for q in s.quarantined) == sorted(_T0 + m * _STEP for m in quarantined)
 
 
 def test_series_without_data_has_no_first_candle(conn):
