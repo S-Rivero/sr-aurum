@@ -1,0 +1,179 @@
+{
+  "datasets": {
+    "btcusdt_1h": {
+      "first": "2024-01-01 00:00:00",
+      "last": "2024-03-24 07:00:00",
+      "rows": 2000,
+      "sha256": "c428d5f5eb87f1da8f3599551e406696dfc8b9fda647bcfca1504498976e9bdd",
+      "source": "tests/fixtures/binance/BTCUSDT-1h-reference.csv"
+    },
+    "synthetic": {
+      "first": "2024-01-01 00:00:00",
+      "last": "2024-01-21 19:00:00",
+      "rows": 500,
+      "sha256": "d918ad3ca76c7183f0e0486256bb4f929f1a434d48cd471486ef4b4ce23ddec1",
+      "source": "tests/fixtures/indicators/ohlcv.csv"
+    }
+  },
+  "generator": "tests/fixtures/reference/generate.py",
+  "kinds": {
+    "adx": {
+      "calls": {
+        "adx": "talib.ADX(high, low, close, timeperiod=14)",
+        "di_minus": "talib.MINUS_DI(high, low, close, timeperiod=14)",
+        "di_plus": "talib.PLUS_DI(high, low, close, timeperiod=14)"
+      },
+      "first_valid": {
+        "adx": 27,
+        "di_minus": 14,
+        "di_plus": 14
+      },
+      "no_reference": {},
+      "spec": {
+        "period": 14
+      }
+    },
+    "atr": {
+      "calls": {
+        "atr": "talib.ATR(high, low, close, timeperiod=14)"
+      },
+      "first_valid": {
+        "atr": 14
+      },
+      "no_reference": {},
+      "spec": {
+        "period": 14
+      }
+    },
+    "bb": {
+      "calls": {
+        "lower": "talib.BBANDS(close, timeperiod=20, nbdevup=2.0, nbdevdn=2.0, matype=SMA)[2]",
+        "middle": "talib.BBANDS(close, timeperiod=20, nbdevup=2.0, nbdevdn=2.0, matype=SMA)[1]",
+        "pctb": "derivado: (close - lower) / (upper - lower), con las bandas de talib.BBANDS",
+        "upper": "talib.BBANDS(close, timeperiod=20, nbdevup=2.0, nbdevdn=2.0, matype=SMA)[0]",
+        "width": "derivado: (upper - lower) / middle, con las bandas de talib.BBANDS"
+      },
+      "first_valid": {
+        "lower": 19,
+        "middle": 19,
+        "pctb": 19,
+        "upper": 19,
+        "width": 19
+      },
+      "no_reference": {},
+      "spec": {
+        "period": 20,
+        "std": 2.0
+      }
+    },
+    "ema": {
+      "calls": {
+        "ema": "talib.EMA(close, timeperiod=21)"
+      },
+      "first_valid": {
+        "ema": 20
+      },
+      "no_reference": {},
+      "spec": {
+        "period": 21
+      }
+    },
+    "macd": {
+      "calls": {
+        "hist": "derivado: line - signal, con line y signal de las talib.EMA de arriba (no talib.MACD)",
+        "line": "talib.EMA(close, timeperiod=12) - talib.EMA(close, timeperiod=26)",
+        "signal": "talib.EMA(line, timeperiod=9), line = talib.EMA(close, 12) - talib.EMA(close, 26)"
+      },
+      "first_valid": {
+        "hist": 33,
+        "line": 25,
+        "signal": 33
+      },
+      "no_reference": {},
+      "spec": {
+        "fast": 12,
+        "signal": 9,
+        "slow": 26
+      }
+    },
+    "psar": {
+      "calls": {
+        "psar": "abs(talib.SAREXT(high, low, startvalue=0.0, offsetonreverse=0.0, accelerationinitlong=0.02, accelerationlong=0.02, accelerationmaxlong=0.2, accelerationinitshort=0.02, accelerationshort=0.02, accelerationmaxshort=0.2)); == talib.SAR(high, low, acceleration=0.02, maximum=0.2)",
+        "trend": "sign(talib.SAREXT(... mismos parametros ...)): +1 largo, -1 corto"
+      },
+      "first_valid": {
+        "psar": 1,
+        "trend": 1
+      },
+      "no_reference": {},
+      "spec": {
+        "af_max": 0.2,
+        "af_start": 0.02,
+        "af_step": 0.02
+      }
+    },
+    "rsi": {
+      "calls": {
+        "rsi": "talib.RSI(close, timeperiod=14)"
+      },
+      "first_valid": {
+        "rsi": 14
+      },
+      "no_reference": {},
+      "spec": {
+        "period": 14
+      }
+    },
+    "srsi": {
+      "calls": {
+        "d": "talib.STOCH(rsi, rsi, rsi, fastk_period=14, slowk_period=3, slowk_matype=SMA, slowd_period=3, slowd_matype=SMA)[1] con rsi = talib.RSI(close, timeperiod=14)",
+        "k": "talib.STOCH(rsi, rsi, rsi, fastk_period=14, slowk_period=3, slowk_matype=SMA, slowd_period=3, slowd_matype=SMA)[0] con rsi = talib.RSI(close, timeperiod=14)"
+      },
+      "first_valid": {
+        "d": 31,
+        "k": 31
+      },
+      "no_reference": {},
+      "spec": {
+        "d": 3,
+        "k": 3,
+        "rsi_period": 14,
+        "stoch_period": 14
+      }
+    },
+    "volume": {
+      "calls": {
+        "ma": "talib.SMA(volume, timeperiod=20)",
+        "obv": "talib.OBV(close, volume); se compara salvo offset (D1)",
+        "ratio": "derivado: volume / talib.SMA(volume, timeperiod=20)"
+      },
+      "first_valid": {
+        "ma": 19,
+        "obv": 0,
+        "ratio": 19
+      },
+      "no_reference": {
+        "vwap": "sin referencia externa: loop naive en test_vwap_matches_naive_loop (D1)"
+      },
+      "spec": {
+        "period": 20
+      }
+    },
+    "williams_r": {
+      "calls": {
+        "willr": "talib.WILLR(high, low, close, timeperiod=14)"
+      },
+      "first_valid": {
+        "willr": 13
+      },
+      "no_reference": {},
+      "spec": {
+        "period": 14
+      }
+    }
+  },
+  "numpy_version": "2.4.4",
+  "talib_compatibility": 0,
+  "talib_version": "0.8.1",
+  "unstable_period": "0 para todas las funciones (default de TA-Lib, no se toca)"
+}

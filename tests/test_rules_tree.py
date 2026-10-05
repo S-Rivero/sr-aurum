@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import copy
 
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -14,6 +15,7 @@ from sr_aurum.rules.rule_classes import (
     RULES_SINGLETONS,
     IndicatorRule,
     RuleCategory,
+    _align_to_base,
     evaluate_tree,
 )
 
@@ -75,6 +77,72 @@ def test_mtf_alignment_no_lookahead():
     # Velas 00-03: la vela 4h de las 00:00 todavia no cerro -> False.
     # Velas 04-07: aplica la vela 4h CERRADA anterior (True de las 00:00) -> True.
     assert result.tolist() == [False] * 4 + [True] * 4
+
+
+def _align_by_row_shift(series: pd.Series, base_index: pd.Index) -> pd.Series:
+    """Semantica anterior de _align_to_base (Fase 0): shift(1) por fila + ffill."""
+    return series.shift(1).reindex(base_index, method="ffill").fillna(False).astype(bool)
+
+
+def test_alignment_ignores_the_forming_bucket():
+    """
+    El mismo frame superior con y sin su ultimo bucket da la misma serie
+    alineada. Es la situacion de live: la vela evaluada cae en un bucket de 4h
+    en formacion, que el resampleo descarta; el backtest, con la historia
+    completa, si lo tiene. Con shift(1) por fila, live veia una vela mas atras.
+    """
+    base_index = pd.date_range("2024-01-01 00:00", "2024-01-01 09:00", freq="1h", tz="UTC")
+    htf_index = pd.date_range("2024-01-01 00:00", periods=3, freq="4h", tz="UTC")  # 00, 04, 08
+    htf = pd.Series([True, False, True], index=htf_index)
+
+    with_tail = _align_to_base(htf, base_index, "4h")
+    without_tail = _align_to_base(htf.iloc[:-1], base_index, "4h")
+    pd.testing.assert_series_equal(with_tail, without_tail)
+    # 00-03: nada cerrado; 04-07: la de las 00 (True); 08-09: la de las 04 (False).
+    assert with_tail.tolist() == [False] * 4 + [True] * 4 + [False] * 2
+    # La semantica anterior no cumplia la propiedad.
+    assert not _align_by_row_shift(htf, base_index).equals(_align_by_row_shift(htf.iloc[:-1], base_index))
+
+
+@pytest.mark.parametrize(
+    "base_freq,htf,htf_freq",
+    [("1min", "5m", "5min"), ("5min", "1h", "1h"), ("1h", "4h", "4h"), ("15min", "1d", "1D")],
+)
+@pytest.mark.parametrize("seed", [0, 1, 2])
+def test_alignment_equals_previous_semantics_without_gaps(base_freq, htf, htf_freq, seed):
+    """
+    Sobre frames sin huecos, alinear por hora de cierre da lo mismo que el
+    shift(1) por fila de la Fase 0: los resultados del backtest no cambian.
+    """
+    rng = np.random.default_rng(seed)
+    htf_index = pd.date_range("2024-01-01", periods=40, freq=htf_freq, tz="UTC")
+    series = pd.Series(rng.random(40) < 0.5, index=htf_index)
+    base_index = pd.date_range(htf_index[0], htf_index[-1] + pd.Timedelta(htf_freq), freq=base_freq, tz="UTC")
+    base_index = base_index[:-1]
+    pd.testing.assert_series_equal(
+        _align_to_base(series, base_index, htf), _align_by_row_shift(series, base_index)
+    )
+
+
+def test_alignment_with_missing_bucket_uses_the_last_closed_one():
+    """
+    Con un bucket superior faltante, shift(1) por fila tomaba la fila previa
+    existente y veia una vela de mas atras. Por hora de cierre, la base de las
+    08:00 ve la vela de 4h de las 04:00 aunque la de las 08:00 no exista.
+    """
+    htf = pd.Series(
+        [False, True, False],
+        index=pd.DatetimeIndex(["2024-01-01 00:00", "2024-01-01 04:00", "2024-01-01 12:00"], tz="UTC"),
+    )
+    base_index = pd.date_range("2024-01-01 08:00", periods=4, freq="1h", tz="UTC")
+    assert _align_to_base(htf, base_index, "4h").tolist() == [True] * 4
+    assert _align_by_row_shift(htf, base_index).tolist() == [False] * 4
+
+
+def test_alignment_rejects_month_timeframe():
+    htf = pd.Series([True], index=pd.DatetimeIndex(["2024-01-01"], tz="UTC"))
+    with pytest.raises(ValueError, match="no tiene duracion fija"):
+        _align_to_base(htf, htf.index, "1M")
 
 
 # ---------------------------------------------------------------------------
@@ -215,7 +283,7 @@ def test_warmup_takes_the_max_per_timeframe():
     }
     pipeline_acc, warmup_acc, seen = {}, {}, set()
     RULES_SINGLETONS["and"].prepare_rule_cache(tree, pipeline_acc, warmup_acc, seen)
-    assert warmup_acc["1h"] == max(14 * 7, 200 * 4)
+    assert warmup_acc["1h"] == max(14 * 19, 200 * 8)
 
 
 # ---------------------------------------------------------------------------

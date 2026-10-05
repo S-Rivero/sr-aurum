@@ -22,7 +22,10 @@ def _calc_bb(df: pd.DataFrame, spec: dict) -> dict[str, pd.Series]:
     std_dev = float(spec["std"])
 
     middle = df["close"].rolling(window=period).mean()
-    std = df["close"].rolling(window=period).std()
+    # Desviacion POBLACIONAL (ddof=0), como TA-Lib y TradingView (F1.10, D1).
+    # El default de pandas es la muestral (ddof=1): no volver al default.
+    # Guard: test_bb_uses_population_std.
+    std = df["close"].rolling(window=period).std(ddof=0)
 
     upper = middle + (std * std_dev)
     lower = middle - (std * std_dev)

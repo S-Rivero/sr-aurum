@@ -7,6 +7,7 @@
 # un backtest que no se puede reproducir no es evidencia de nada.
 annotated-types==0.8.0
 colorama==0.4.6
+execnet==2.1.2
 hypothesis==6.145.1
 iniconfig==2.3.0
 numpy==2.4.4
@@ -17,6 +18,7 @@ pydantic==2.12.4
 pydantic_core==2.41.5
 Pygments==2.21.0
 pytest==9.0.3
+pytest-xdist==3.8.0
 python-dateutil==2.9.0.post0
 PyYAML==6.0.3
 ruff==0.14.5

@@ -61,23 +61,40 @@ def migrate(conn: sqlite3.Connection, migrations: Sequence[Migration]) -> int:
     """
     Aplica las migraciones pendientes en orden y devuelve la version final.
 
-    Cada migracion corre en su propia transaccion: si falla, la base queda en
-    la version anterior y no a mitad de camino.
+    Cada migracion y su `PRAGMA user_version = N` corren en UNA transaccion
+    con BEGIN explicito (en SQLite la DDL es transaccional): si una sentencia
+    falla a la mitad, se hace ROLLBACK y la base queda exactamente en la
+    version anterior, sin objetos a medio crear, y el reintento aplica limpio.
+
+    Por que el BEGIN va dentro del script: `executescript` hace COMMIT de lo
+    pendiente antes de correr y despues corre en autocommit, asi que un BEGIN
+    previo desde Python no lo cubre. Consecuencia: una migracion SQL no puede
+    llevar su propio BEGIN/COMMIT, y una migracion callable no puede llamar a
+    `executescript` (cerraria la transaccion); tiene que usar `execute`.
     """
     current = schema_version(conn)
     for version, step in sorted(migrations, key=lambda m: m[0]):
         if version <= current:
             continue
+        if conn.in_transaction:
+            raise RuntimeError("migrate: la conexion tiene una transaccion abierta")
+        # user_version no acepta parametros ligados; version es int validado.
+        set_version = f"PRAGMA user_version = {int(version)};"
         try:
             if callable(step):
+                conn.execute("BEGIN")
                 step(conn)
+                conn.execute(set_version)
+                conn.commit()
             else:
-                conn.executescript(step)
-            # user_version no acepta parametros ligados; version es int validado.
-            conn.execute(f"PRAGMA user_version = {int(version)}")
-            conn.commit()
-        except Exception:
-            conn.rollback()
+                # El "\n;" cierra una ultima sentencia sin punto y coma (o tras
+                # un comentario de linea); una sentencia vacia no hace nada.
+                conn.executescript(f"BEGIN;\n{step}\n;\n{set_version}\nCOMMIT;")
+        except BaseException:
+            # Limpieza y re-raise, no se traga nada. BaseException para que un
+            # Ctrl-C a mitad de migracion tambien deje la version anterior.
+            if conn.in_transaction:
+                conn.rollback()
             raise
         current = version
     return current

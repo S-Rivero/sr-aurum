@@ -18,6 +18,14 @@ import pandas as pd
 import pytest
 
 FIXTURES = Path(__file__).parent / "fixtures" / "indicators"
+# Recortes de dumps reales de Binance (ver make_resample_fixture.py).
+BINANCE_FIXTURES = Path(__file__).parent / "fixtures" / "binance"
+# Recortes de series externas reales (ver make_stooq_fixture.py).
+EXTERNAL_FIXTURES = Path(__file__).parent / "fixtures" / "external"
+# Referencia externa TA-Lib (F1.10, ver reference/generate.py).
+REFERENCE_FIXTURES = Path(__file__).parent / "fixtures" / "reference"
+# Tramo real de BTCUSDT 1h (2.000 velas) sobre el que se genero la referencia.
+BTC_1H_REFERENCE_CSV = BINANCE_FIXTURES / "BTCUSDT-1h-reference.csv"
 
 # Specs canonicas por kind de indicador (las que usa el generador de fixtures).
 INDICATOR_SPECS: dict[str, dict] = {
@@ -74,7 +82,30 @@ def params_for(rule) -> dict:
     return {k: PARAM_POOL[k] for k in rule.required_for_validation()}
 
 
+def load_ohlcv() -> pd.DataFrame:
+    """El OHLCV sintetico congelado contra el que se generaron los fixtures."""
+    return pd.read_csv(FIXTURES / "ohlcv.csv", index_col="timestamp", parse_dates=True)
+
+
+def load_btc_1h_reference() -> pd.DataFrame:
+    """
+    El tramo real de BTCUSDT 1h como OHLCV `float`.
+
+    Se lee igual que en reference/generate.py (`float_precision="round_trip"`):
+    TA-Lib y sr-aurum tienen que ver exactamente los mismos `float64`.
+    """
+    return load_binance_ohlcv(BTC_1H_REFERENCE_CSV)
+
+
+def load_binance_ohlcv(path: Path) -> pd.DataFrame:
+    """Un CSV de velas de Binance con `open_time` en ms, como OHLCV `float` exacto (round trip)."""
+    df = pd.read_csv(path, float_precision="round_trip")
+    df.index = pd.to_datetime(df["open_time"], unit="ms")
+    df.index.name = "timestamp"
+    return df[["open", "high", "low", "close", "volume"]]
+
+
 @pytest.fixture(scope="session")
 def ohlcv() -> pd.DataFrame:
     """El OHLCV sintetico congelado contra el que se generaron los fixtures."""
-    return pd.read_csv(FIXTURES / "ohlcv.csv", index_col="timestamp", parse_dates=True)
+    return load_ohlcv()

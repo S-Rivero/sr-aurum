@@ -176,6 +176,50 @@ La capa que habla con el exchange. Es donde entra el dinero al sistema y donde
 
 `security-reviewer`.
 
+### Pendientes heredados de la Fase 1 (security-reviewer)
+
+Diferidos a proposito por riesgo practico bajo en una descarga de datos
+publicos. Detalle en `docs/reportes_agentes/security-reviewer/`.
+
+- **A7 (v0.1).** Rate limit compartido: un ban 418 de Binance causado por un job
+  de datos deja ciego al bot si comparten la IPv4 de la whitelist. Presupuesto
+  de peso que respete `Retry-After`, o datos desde otra IP.
+- **A9 (v0.1).** URI de SQLite armada interpolando la ruta
+  (`persistence/engine.py`): usar `Path.as_uri()`.
+- **A10 (v0.1).** TA-Lib instalado a mano, fuera del lock: tenerlo en cuenta en
+  la maquina que tenga el `.env`.
+- **A11 (v0.1).** `file_sha256` del CSV de Stooq se pisa en cada corrida: sin
+  historial de procedencia.
+- **A20 (v0.3/v0.4).** El deadline de descarga no cubre TLS, status, headers ni
+  trailers. Todo proceso que corra desatendido nace con tope externo
+  (`timeout` en el cron o `RuntimeMaxSec=` en systemd). Hasta entonces, las
+  corridas manuales se cortan con Ctrl-C.
+- **A23 (v0.4), cerrado con otra regla.** `testzip` abre todas las entradas
+  del zip, y una entrada de directorio con bzip2/lzma descomprimia sin tope
+  (solo camino sin `.CHECKSUM`). Proponia exigir una sola entrada, pero un zip
+  real verificado (`PAXGUSDT-aggTrades-2021-12.zip`) trae el mismo CSV dos
+  veces. Regla: `_csv_member` mira metodo (solo deflate o stored), cifrado y
+  tope de tamaño en TODAS las entradas antes de abrir ninguna, y las
+  entradas de directorio ya no se ignoran. Se acepta un solo CSV o varias
+  copias identicas del CSV esperado (mismo nombre base, `file_size` y CRC);
+  se lee la primera. Eso cierra el riesgo de entradas extra no deflate/stored.
+- **A24 (v0.4), cerrado.** Una entrada cifrada salia como `RuntimeError` y
+  cortaba todo el `sync`: `_csv_member` la rechaza con `DumpFormatError`.
+- **A25 (v0.4).** El mensaje de rechazo de URL puede dejar ver parte de un
+  password con `/`, `?` o `#`: mostrar solo el host.
+- **Cuarentena A4.** El motivo de cuarentena se arma con texto crudo de la
+  fila: armarlo con los enteros parseados, imprimir con `repr()` y poner tope
+  de largo a `raw_row` (`CHECK (length(raw_row) <= 1024)`).
+- **Cuarentena A5.** Tope de cuarentena por serie y mes, o alerta, ademas del
+  tope por archivo.
+- **Cuarentena A6.** Validar que `open_time` caiga dentro del periodo del
+  archivo (dia o mes del `DumpRef`), para velas y cuarentena.
+- **Mutacion R7v2 (v0.8).** Ningun test fija `filename` por separado en el
+  `WHERE` del `UPDATE` de `_reverify`: sin el, dos archivos de una serie con
+  los mismos bytes quedarian verificados al aparecer el `.CHECKSUM` de uno.
+  Falta un caso con el mismo zip bajo dos nombres. Se cruza con A6: `sync`
+  ingiere un zip cuyo nombre dice un dia y sus velas son de otro.
+
 ---
 
 ## Fase 3 — Ledger

@@ -21,6 +21,7 @@ dependencies = [
 dev = [
     "pytest==9.0.3",
     "hypothesis==6.145.1",
+    "pytest-xdist==3.8.0",
     "ruff==0.14.5",
 ]
 
@@ -30,6 +31,11 @@ where = ["src"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q --strict-markers"
+# `pytest` a secas corre TODO, slow incluido: es la suite que vale para
+# commitear y la que corre el CI. `pytest -m "not slow"` es solo para iterar.
+markers = [
+    "slow: suma > 1 s o algun caso > 0,3 s (barridos, hypothesis, subprocesos, loopback). Ver CLAUDE.md seccion 4.",
+]
 filterwarnings = ["error::FutureWarning"]
 
 [tool.ruff]

@@ -4,7 +4,7 @@ Documento vivo. Define **las escalas** (cuanto capital, que instrumentos, cuanto
 drawdown, donde corre) y **el orden de construccion**. El detalle de
 implementacion de cada fase se escribe cuando le toca, no antes.
 
-Estado: Fase 0 completa. Fase 1 en diseño.
+Estado: Fase 1 cerrada (datos). Fase 2 (venue) por diseñar.
 
 ---
 
@@ -27,6 +27,19 @@ serio.
 con base de evidencia larga. El agresivo todavia no tiene estrategia definida.
 Se pesa hacia donde hay mas evidencia, no hacia donde hay mas expectativa.
 
+**Que es cada sleeve (Santi, 2026-10-01).** Los sleeves se definen por el
+perfil de la estrategia, no por el activo:
+
+- **Conservador:** estrategias que priorizan una tasa de acierto alta.
+- **Agresivo:** estrategias que priorizan el profit.
+
+Cualquiera de los dos puede operar cualquier instrumento del universo; el oro
+no es exclusivo del conservador. *Pendiente:* el motivo del reparto 75/25 de
+arriba ("el conservador es el unico con evidencia larga") venia de que el
+conservador era el oro con su serie larga; con esta definicion hay que
+revisarlo. Y como se formaliza "priorizar acierto" sin chocar con la seccion 3
+(la tasa de acierto nunca se mira sola) queda abierto, ver `CLAUDE.md` seccion 10.
+
 ### Sizing
 
 **Fraccion del equity del sleeve, nunca un monto fijo en dolares.** Un monto
@@ -39,12 +52,29 @@ instrumento.
 
 Con DCA, **la posicion es la escalera completa, no el primer escalon.**
 
-### Drawdown maximo: 25%
+### Drawdown maximo: 30% conservador, 50% agresivo
 
-Decidido. Objetivo de diseño en backtest: **17%**.
+Decidido. Se mide **por sleeve**, sobre el equity de cada sleeve,
+mark-to-market, de pico a valle; no es la perdida de una operacion.
+
+| Sleeve | Maximo en vivo | Objetivo de diseño en backtest |
+|---|---|---|
+| Conservador | **30%** | **20%** |
+| Agresivo | **50%** | **33%** |
 
 El drawdown en vivo suele ser alrededor de 1,5 veces el del backtest, porque la
-estrategia se eligio sobre esos datos. Diseñar contra 17% para tolerar 25%.
+estrategia se eligio sobre esos datos. Por eso el objetivo de backtest es el
+maximo dividido 1,5.
+
+Con el reparto 75/25, si los dos sleeves tocan su maximo a la vez la cuenta
+cae 0,75 x 30% + 0,25 x 50% = **35%**. Es el peor caso de la cuenta, no un
+limite aparte.
+
+**Historia del numero.** Hasta el 2026-10-01 era 25% de la cuenta (backtest
+17%); ese dia paso brevemente a 70% de la cuenta, y el mismo dia Santi lo
+reemplazo por el limite por sleeve de esta tabla. El motivo: el 25% descartaba
+de entrada estrategias mas arriesgadas que pueden ser las mas rentables; el
+research tiene que poder considerarlas y decidir por cuanto rinden.
 
 Que controla: **el riesgo por operacion y el tope de exposicion agregada.** Con
 sizing por riesgo, el drawdown sale del riesgo por operacion multiplicado por la
@@ -89,8 +119,8 @@ Si el stop queda demasiado cerca de la liquidacion, una mecha liquida la
 posicion antes de que el stop se ejecute, y se pierde el margen entero en vez de
 la perdida planificada. Con stops intradiarios de 2% o 3%, 5x queda holgado.
 
-**Interaccion con el drawdown.** El limite de 25% se mide sobre el equity total,
-no por operacion. El apalancamiento no lo relaja: si el sizing por riesgo esta
+**Interaccion con el drawdown.** El limite (30% / 50% por sleeve) se mide sobre
+el equity del sleeve, no por operacion. El apalancamiento no lo relaja: si el sizing por riesgo esta
 bien hecho, el drawdown depende del riesgo por operacion y de la racha, no del
 apalancamiento.
 
@@ -105,7 +135,7 @@ Definido por la investigacion. Detalle en `research/RESULTADO_UNIVERSO.md`.
 | SOL | Spot y perpetuo | Ambos | |
 | XRP | Spot y perpetuo | Ambos | |
 | DOGE | Perpetuo | Agresivo | Sin spot en el universo |
-| PAXG | Spot | Conservador | Oro. Solo largo |
+| PAXG | Spot | Ambos | Oro. Solo largo (spot) |
 
 **El universo es lo que se mantiene, no lo que se opera siempre.** Que simbolos
 estan activos para cada estrategia es configuracion en su YAML. Tener la serie
@@ -116,7 +146,7 @@ vez o restringir por estrategia se decide con el research, no ahora.
 acumulado se come la ventaja de comision del perpetuo, y en estres puede pasar a
 cobrarse cada hora. Se opera **PAXG**: de los dos tokens de oro disponibles, el
 emisor es una trust company regulada, lo que importa cuando el activo queda
-quieto semanas. Solo largo, solo conservador.
+quieto semanas. Solo largo (en spot no hay corto).
 
 Pendiente de medir en Fase 1: spread de PAXG y su premio o descuento contra el
 oro spot, y si conviene el par contra USDC, que tiene promocion de comision

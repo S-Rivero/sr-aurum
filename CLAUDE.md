@@ -12,23 +12,36 @@ bien planteado.
 
 ## 0. Que existe hoy
 
-**Fase 0 cerrada. El sistema NO opera y no toca dinero.**
+**Fase 1 cerrada. El sistema NO opera y no toca dinero.**
 
 | Existe | No existe todavia |
 |---|---|
 | Arbol de reglas con Singletons y alineacion MTF | Ledger |
-| 10 indicadores, 26 reglas como plugins | Conexion a exchange |
-| Config de estrategias en YAML con validacion | Store de velas |
-| Pipeline de indicadores y calculo de warmup | Motor de backtest real |
+| 10 indicadores, 26 reglas como plugins | Conexion a exchange con claves u ordenes (Fase 2) |
+| Config de estrategias en YAML con validacion | Puerto de venue y CostModel |
+| Pipeline de indicadores y calculo de warmup | Motor de backtest real (`TradingLoop`) |
 | Backtest semilla, sin ledger ni sizing | Research |
-| Engine de SQLite con migraciones | Cualquier cosa que mande una orden |
+| Engine de SQLite con migraciones atomicas | Cualquier cosa que mande una orden |
+| Store de velas 1m (`market.db`) desde los dumps de Binance Data Vision con checksum, precios como enteros exactos, cuarentena de velas imposibles | |
+| Resampleo verificado contra el 1h de Binance, `load_frames` y `FrameCache` | |
+| Huecos detectados y explicados: 51, 0 sin explicar (`docs/research/HUECOS.md`) | |
+| Historico de funding con timestamps reales (API publica, solo lectura) | |
+| Series externas en `external.db`: oro largo y set de validacion cruzada | |
+| Mediciones de PAXG: premio, spread, USDT/USDC, fin de semana (`docs/research/RESULTADO_PAXG.md`) | |
+| Indicadores verificados contra TA-Lib, warmups medidos con el store real y margen 1,5x (`docs/research/REFERENCIA_INDICADORES.md`) | |
+| CLI `python -m sr_aurum.data` (`sync`, `funding`, `gaps`, `external`, `paxg-aggtrades`, `paxg-report`) | |
 
 Varias invariantes de la seccion 1 hablan de modulos que todavia no se
 escribieron. **Estan ahi como contrato para cuando se escriban, no como
 descripcion de lo que hay.** No importes `sr_aurum.ledger` ni
-`sr_aurum.venue`: no existen.
+`sr_aurum.venue`: no existen. Las unicas llamadas de red son GET publicos e
+idempotentes de datos (`data/download.py`, `data/funding.py`,
+`data/external.py`); la capa de ordenes no los reusa (docstring de
+`download.py`).
 
-Lo que sigue: diseñar la Fase 1. Ver seccion 6.
+Lo que sigue: diseñar la Fase 2 (Venue) con `docs/PLANTILLA_DISENO_FASE.md`,
+incluidos los pendientes heredados de la Fase 1 que lista `docs/FASES.md`.
+Ver seccion 6.
 
 ---
 
@@ -68,6 +81,11 @@ No se negocian. Un cambio que las rompa no entra, aunque los tests pasen.
 
 ```
 config/strategies/*.yaml   Config de estrategias. FUENTE DE VERDAD, versionada.
+config/data/               Config de datos, versionada:
+  universe.yaml              Series de velas 1m (venue, symbol, since).
+  external.yaml              Series externas: oro largo y validacion cruzada.
+  known_gaps.yaml            Huecos explicados, con motivo. La evidencia esta
+                             en docs/research/HUECOS.md.
 src/sr_aurum/
   rules/                   Arbol de reglas + plugins de indicadores.
     rule_classes.py          Rule / OperatorRule / ExplicitRule / IndicatorRule,
@@ -77,16 +95,39 @@ src/sr_aurum/
     _<indicador>.py          Un plugin por indicador. Se auto-registra.
   pipeline/                Calculo de indicadores y plan de carga de velas.
   config/                  Schema Pydantic + loader YAML.
-  persistence/             Conexion SQLite + migraciones por user_version.
+  persistence/             Conexion SQLite + migraciones atomicas por user_version.
   backtest/simple.py       Semilla del SimulatedVenue. NO es el motor final.
-tests/                     128 al cerrar Fase 0. Ver seccion 4.
-.claude/agents/            Los cuatro gates de revision. Ver seccion 9.
+  data/                    Datos de mercado (Fase 1). No importa config ni rules.
+    timeframes.py            Catalogo unico de timeframes (lo usa pipeline).
+    schema.py                DDL y migraciones de market.db y external.db.
+    candles.py               Alta y consulta de velas 1m como enteros; cuarentena.
+    download.py              Dumps de Data Vision con checksum, parseo, sync.
+    gaps.py                  Huecos: deteccion, clasificacion, reporte.
+    resample.py              1m -> superiores, load_frames, FrameCache.
+    funding.py               Historico de funding con timestamps reales.
+    external.py              Series diarias externas (Stooq, FRED, CSV).
+    manifest.py              Modelos y carga de config/data/*.yaml.
+    paxg.py                  Mediciones de PAXG (F1.11, F1.12).
+    cli.py, __main__.py      `python -m sr_aurum.data <subcomando>`.
+data/                      Estado local, FUERA de git (/data/ en .gitignore):
+                             market.db, external.db, raw/ con los zips.
+tests/                     1237 al cerrar Fase 1. Ver seccion 4.
+  fixtures/indicators/       Paridad: salida congelada de cada _calc_ (regresion).
+  fixtures/reference/        Referencia externa: TA-Lib, con generate.py y meta.json.
+  fixtures/binance/          Recortes reales de Binance: resampleo y peores
+                             inicios del warmup, con su procedencia.
+  fixtures/external/         Muestra de Stooq para external.py.
+.claude/agents/            Los cinco gates de revision. Ver seccion 9.
 docs/ROADMAP.md            Escalas y decisiones del proyecto. El POR QUE.
 docs/FASES.md              Requerimientos por fase. El QUE. LEER antes de cada fase.
 docs/PLANTILLA_DISENO_FASE.md  Como se pasa de requerimiento a diseño.
-docs/fases/                Diseños detallados, uno por fase.
+docs/ORQUESTADOR_FASES.md  Protocolo del PM que reparte los pasos de una fase.
+docs/fases/                Diseños detallados, uno por fase, e indice (README).
 docs/PLAN_FASE_0.md        Auditoria de Aurum y plan del port.
-docs/research/             Investigaciones de universo y hosting, con sus prompts.
+docs/research/             Investigaciones (universo, hosting, con sus prompts)
+                             y resultados de la Fase 1: HUECOS.md,
+                             RESULTADO_PAXG.md, REFERENCIA_INDICADORES.md.
+docs/reportes_agentes/     Reportes de los gates, por agente y version.
 ```
 
 **Config vs estado.** El YAML versionado es config: se lee, se rehidrata, se ve
@@ -132,8 +173,21 @@ Si no, fallan `test_every_rule_param_is_covered` y
 | `test_persistence.py` | Pragmas de SQLite y migraciones. |
 
 ```bash
-pytest
+pytest                  # TODO, slow incluido. Obligatorio antes de commitear; es lo que corre el CI.
+pytest -m "not slow"    # Solo para iterar mientras se trabaja. No vale para commitear.
+pytest -n auto --dist loadfile   # TODO, en paralelo (pytest-xdist): ~25 s en vez de ~60. Vale para commitear.
 ```
+
+**Que es `slow`:** una funcion de test cuyos casos suman mas de 1 s, o con
+algun caso de mas de 0,3 s, medido con `pytest --durations=0`. En la practica:
+barridos exhaustivos de truncamiento, property tests de hypothesis, subprocesos
+(`python -m`, `git`) y servidores de loopback. Un test nuevo que cruce el umbral
+lleva `@pytest.mark.slow`; el marker nunca justifica saltearse la suite completa.
+
+**En paralelo:** `--dist loadfile` mantiene juntos los tests de cada archivo,
+que es el orden en que se escribieron. El CI corre en serie, sin `-n`. Un test
+nuevo no puede depender de un puerto fijo, de una ruta fuera de `tmp_path` ni
+de estado global que deje otro test.
 
 **Los fixtures de paridad NO son fuente de verdad.** Prueban que el port no
 cambio numeros. La cadena es: motor viejo de Aurum, plugins de Aurum, estos
@@ -146,23 +200,43 @@ CSV, sr-aurum. En ningun eslabon hay una referencia externa.
 
 ---
 
-## 5. Deuda conocida, heredada del port
+## 5. Deuda conocida
 
-Esta escrita en el codigo donde corresponde. Se resuelve en Fase 1, contra
-referencia externa.
+**Resuelta en la Fase 1** contra TA-Lib (pasos 12 a 15): la siembra de los EWM
+(SMA del periodo), el empate de DM en el ADX (anula los dos) y el warmup del
+PSAR (medido con el store real: 275 velas, 413 con margen 1,5x). Ademas
+aparecieron y se corrigieron la desviacion poblacional de Bollinger y el flip
+del PSAR (pasos 14 y 15) y el 0/0 del ADX con velas planas (paso 18).
+Evidencia: `tests/test_indicator_reference.py` (con `XFAIL` vacia) y
+`docs/research/REFERENCIA_INDICADORES.md`.
 
-- **Siembra de los EWM.** `_apply_ewm` arranca la recursion en el primer valor;
-  TradingView y talib siembran con una SMA del periodo. Afecta a EMA, MACD,
-  RSI, ATR, ADX y SRSI.
-- **Empate de DM en el ADX.** `_calc_adx` resuelve el empate exacto a favor de
-  `dm_plus`; Wilder anula los dos. Ademas el orden de las dos lineas importa: la
-  segunda lee el `dm_plus` ya modificado.
-- **Warmup del PSAR.** Es un 300 fijo sin justificacion escrita. El propio
-  boceto de Aurum decia 30. Hay que medirlo.
+**Abierta, del port:**
+
 - **El rol `vwap`** es un VWAP rolling sobre `period` velas, no el anclado a la
   sesion que muestra TradingView. Los nombres de las reglas sugieren otra cosa.
 - **El drawdown del backtest** es sobre trades cerrados, no mark-to-market.
-  Subestima el real. El DD que decide el gate se calcula por vela.
+  Subestima el real. El DD que decide el gate se calcula por vela (F4.12).
+
+**Abierta, de la Fase 1** (detalle en `docs/research/REFERENCIA_INDICADORES.md`,
+"Limitaciones", y `docs/research/HUECOS.md`):
+
+- **El warmup del PSAR no escala con la aceleracion.** 413 es para
+  (0.02, 0.02, 0.2). Con (0.01, 0.01, 0.1) la convergencia pide hasta 605
+  velas en 1h y 419 en 4h: una regla con un PSAR mas lento carga menos
+  historia de la que necesita y **ningun test lo detecta**.
+- **El peor caso real del MACD (195, XRPUSDT spot 1h) no esta en un recorte.**
+  Esta como dato literal (`UNPINNED_WORST_NEED` en
+  `tests/test_warmup_sufficiency.py`); si una re-medicion lo cambia, hay que
+  cambiar el literal a mano.
+- **Los warmups se midieron con parametros canonicos** y sobre lo observado:
+  el margen 1,5x no es una cota. 1m, 5m y 15m solo sobre dos dias de datos.
+- **Los huecos de spot son simultaneos en todos los pares** y
+  `load_frames(on_gap="raise")` corta todo rango que los toque. Que hacer
+  (`allow`, acortar el rango o decidir sobre el perpetuo) se decide por
+  estrategia y antes de mirar resultados (`HUECOS.md`, conclusiones).
+
+Los pendientes de seguridad de la Fase 1 estan en `docs/FASES.md`, Fase 2,
+"Pendientes heredados de la Fase 1".
 
 **No portado a proposito:** `rsi_bullish_divergence`. Usaba
 `rolling(2*window+1, center=True)`, leia 5 velas al futuro, y sobrevivio un port
@@ -179,6 +253,11 @@ en `docs/ROADMAP.md`.** Aca queda solo el resumen.
 
 Fase 0 (hecha) es el stack de senales: reglas, indicadores, config, backtest
 semilla, 128 tests.
+
+Fase 1 (hecha) son los datos: store de velas 1m con checksum y cuarentena,
+huecos explicados, funding real, series externas, mediciones de PAXG e
+indicadores verificados contra TA-Lib con warmups medidos; 1237 tests. Diseño
+en `docs/fases/FASE_1_DISENO.md`.
 
 ```
 1. Datos      Store de velas 1m (venue, symbol, timeframe, ts_ms). Huecos.
@@ -256,7 +335,7 @@ especificacion y se escribe primero.
 
 ## 9. Los gates
 
-Cuatro subagentes en `.claude/agents/`. **No se invocan solos: hay que pedirlos
+Cinco subagentes en `.claude/agents/`. **No se invocan solos: hay que pedirlos
 por nombre**, y como arrancan con contexto limpio hay que decirles que mirar.
 La forma util es "corré el ledger-auditor sobre el diff de esta rama contra
 main", no "revisá".
@@ -267,8 +346,9 @@ main", no "revisá".
 | `ledger-auditor` | Antes de mergear cualquier cosa que toque dinero. |
 | `security-reviewer` | Antes de mergear diffs de red, config o secretos. |
 | `strategy-validator` | Antes de aceptar cualquier resultado de backtest. |
+| `mutation-tester` | Despues de un paso de construccion o antes de un merge. Rompe el codigo a proposito en una copia aislada y reporta que errores no ve ningun test. |
 
-Los cuatro tienen una clausula de rediseño: si concluyen que el diseño mismo
+Los cinco tienen una clausula de rediseño: si concluyen que el diseño mismo
 esta mal, lo reportan primero con encabezado **REDISEÑO** en vez de aprobar una
 implementacion prolija de algo equivocado. Si eso pasa, se vuelve al diseño; no
 se parchea.
@@ -282,11 +362,23 @@ ledger este bien; una invariante asertada y un property test si.
 
 Del brief, sin resolver. **No resolverlas por cuenta propia.**
 
-Ya cerradas, no volver a preguntarlas: drawdown maximo **25%** (objetivo de
-diseño en backtest 17%), universo y profundidad de historia, y hosting en VPS
+Ya cerradas, no volver a preguntarlas: drawdown maximo **por sleeve**,
+mark-to-market: **30%** el conservador y **50%** el agresivo (objetivo de diseño
+en backtest 20% y 33%; era 25%/17% de la cuenta hasta el 2026-10-01). Los
+sleeves se definen por perfil, no por activo: conservador prioriza acierto,
+agresivo prioriza profit. Universo y profundidad de historia, y hosting en VPS
 pago con IPv4 estatica. Ver `docs/ROADMAP.md`.
 
 - Estrategia concreta del sleeve agresivo (sale del research).
+- Como se formaliza el objetivo de cada sleeve: que significa "priorizar
+  acierto" sin mirar la tasa de acierto sola (ROADMAP seccion 3), y si el
+  reparto 75/25 se mantiene con la nueva definicion de sleeve.
+- Si se suman divisas operables al universo (EUR, GBP, etc. en Binance), para
+  decidir antes o al comienzo de la Fase 6 con una investigacion propia, como
+  la del universo: que pares ofrece Binance de verdad (EUR/USDT no es el
+  EUR/USD interbancario), si las comisiones dejan margen con movimientos
+  diarios de ~0,5%, y liquidez y spread. Si una divisa pasa a operable, sale
+  del set de validacion cruzada.
 - Tabla de fees vigente y escenario sin la promo de 0% maker.
 - Tolerancia numerica de reconciliacion, por activo.
 - Politica de cuantizacion del ledger: `Decimal` con `quantize` a la precision
