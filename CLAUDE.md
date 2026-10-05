@@ -111,7 +111,7 @@ src/sr_aurum/
     cli.py, __main__.py      `python -m sr_aurum.data <subcomando>`.
 data/                      Estado local, FUERA de git (/data/ en .gitignore):
                              market.db, external.db, raw/ con los zips.
-tests/                     1179 al cerrar Fase 1. Ver seccion 4.
+tests/                     1237 al cerrar Fase 1. Ver seccion 4.
   fixtures/indicators/       Paridad: salida congelada de cada _calc_ (regresion).
   fixtures/reference/        Referencia externa: TA-Lib, con generate.py y meta.json.
   fixtures/binance/          Recortes reales de Binance: resampleo y peores
@@ -256,7 +256,7 @@ semilla, 128 tests.
 
 Fase 1 (hecha) son los datos: store de velas 1m con checksum y cuarentena,
 huecos explicados, funding real, series externas, mediciones de PAXG e
-indicadores verificados contra TA-Lib con warmups medidos; 1179 tests. Diseño
+indicadores verificados contra TA-Lib con warmups medidos; 1237 tests. Diseño
 en `docs/fases/FASE_1_DISENO.md`.
 
 ```

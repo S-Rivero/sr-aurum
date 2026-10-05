@@ -1,9 +1,10 @@
 # Plan de arreglos del mutation-tester v0.7
 
-Estado: **en ejecucion desde el 2026-10-04** (Santi dijo "Implementa"). Un
-agente ejecuta los tres lotes en serie sobre `8f28bab`; el avance se ve en
-`git log` (un commit por lote o grupo). Si la sesion se corta, se retoma desde
-el primer lote o grupo que no tenga commit: no hace falta volver a aprobarlo.
+Estado: **ejecutado el 2026-10-05.** Los tres lotes estan commiteados
+(`8e032af` a `e8b4dd3`, 10 commits, solo tests; `src/` sin cambios; 1237 tests).
+Los 36 sobrevivientes y H0 quedaron cerrados, ninguno equivalente. Falta la
+pasada corta del mutation-tester sobre estos commits (v0.8) y, si no trae
+bloqueantes, el permiso de Santi para el push y el PR.
 Fuente: `REPORTE_MUTACION_FASE1_v0.7.md` (mismo directorio), contra `993739e`.
 Rama `Fase_1-Datos`, sin push.
 

@@ -103,7 +103,7 @@ src/sr_aurum/
   backtest/          Semilla del SimulatedVenue.
   data/              Velas 1m, resampleo, huecos, funding, series externas.
                      CLI: python -m sr_aurum.data --help
-tests/               1179 tests.
+tests/               1237 tests.
 .claude/agents/      Gates de revision: estrategia, ledger, seguridad.
 docs/PLAN_FASE_0.md  Auditoria del proyecto anterior y plan del port.
 ```
@@ -141,7 +141,7 @@ capital y los minimos de notional no hay muestra ni fills representativos.
 ## Desarrollo
 
 ```bash
-pytest                    # 1179 tests
+pytest                    # 1237 tests
 ruff check .
 ruff format .
 ```
