@@ -14,12 +14,13 @@ existir: no hay con que comparar.
 
 Lo que hay aca hoy es la parte de "que hace el precio contra una posicion
 abierta", que es lo que despues vive adentro del SimulatedVenue. Falta todo lo
-demas: ledger, sizing, CostModel por venue, funding, fills duales.
+demas: ledger, sizing, CostModel por venue, fills duales.
 
 FLOAT, DECLARADO
 ----------------
 Todo es `float` porque aca no hay dinero ni ledger: son fracciones de un
-equity normalizado. Esta excepcion a la invariante 2 NO se hereda a la Fase 3.
+equity normalizado. Vale tambien para el funding, que la Fase 4 aplica con
+`Decimal`. Esta excepcion a la invariante 2 NO se hereda a la Fase 3.
 
 SEMANTICA (research exploratorio, `docs/research/EXPLORATORIO_DISENO.md`, seccion 2)
 -----------------------------------------------------------------------------------
@@ -32,32 +33,42 @@ SEMANTICA (research exploratorio, `docs/research/EXPLORATORIO_DISENO.md`, seccio
   apague y se vuelva a prender (A8). Un flanco en la misma vela del stop si
   entra: la posicion ya esta cerrada a ese cierre y es una senal nueva. Un
   flanco con la posicion abierta se ignora.
-- SL y TP son ordenes en reposo desde la propia vela de entrada (el fill es su
-  apertura: toda la vela ocurre despues). Si los dos caen en la misma vela gana
-  el SL (criterio conservador, F4.7).
-- SL (M3): nivel `fill x (1 - s x sl)`, tocado por el extremo adverso de la
+- El stop (SL o liquidacion, abajo) y el TP son ordenes en reposo desde la
+  propia vela de entrada (el fill es su apertura: toda la vela ocurre
+  despues). Si los dos caen en la misma vela gana el stop (criterio
+  conservador, F4.7).
+- Stop (M3): nivel `fill x (1 - s x pct)`, tocado por el extremo adverso de la
   vela; si la vela abre en el nivel o pasado el nivel (gap), llena en la
   apertura. TP: nivel `fill x (1 + s x tp)`, llena siempre en el nivel (orden
   limite: pesimista con gap).
 - `trade_start` (M6): indicadores y senales se calculan con todo el frame,
   warmup incluido, pero solo una senal de una vela con etiqueta `>= trade_start`
   abre posicion.
-- Los lados son un catalogo (`Side` de `position.py`): la aritmetica se escribe
-  una vez sobre el signo `s` y las columnas adversa y favorable; el loop no
-  pregunta por el lado.
-- Costo por lado (M4): `c = cost.per_side` (fee + slippage) sobre el nocional
-  de cada lado, sin mover el precio de fill. La lista de trades no depende del
-  costo; el costo solo entra al equity y a las stats.
-- Exposicion (M5): fraccion `exposure` del equity en cada trade, en
-  (0, MAX_EXPOSURE]; el resto queda en caja a 0%. No hay apalancamiento.
-- Una posicion abierta en la ultima vela se cierra a su cierre con
-  `reason="end"` (M2): entra al equity, no a las metricas por trade.
-- Equity por vela (M2): es el `equity_curve` de `position.py` sobre las velas
-  desde `trade_start`; aca no hay otra formula de equity. `max_drawdown_pct` es
-  el de esa curva: mark-to-market por vela, contra el capital inicial 1.0.
-- Equity en cero (M2, seccion 5): si un trade deja el equity en cero o menos,
-  la corrida termina ahi. Ese trade se registra entero, el loop no abre otro,
-  y `ruined_at` es la vela donde el equity llego a cero.
+- Los lados son un catalogo (`Side` de `position.py`, M7): la aritmetica se
+  escribe una vez sobre el signo `s` y las columnas adversa y favorable; el
+  loop no pregunta por el lado en ningun `if`. `direction` elige que lados
+  estan activos (`long`: el largo; `both`: el largo y el corto). El largo lee
+  los arboles `(buy, sell)` y el corto `(short_entry, short_exit)`.
+- Una posicion a la vez. Un flanco de entrada del lado contrario con la
+  posicion abierta la cierra y abre la otra en la misma apertura
+  (`reason="flip"`: dos trades que comparten la vela, dos costos). Si los dos
+  lados tienen flanco de entrada en la misma vela no entra ninguno (tampoco da
+  vuelta una posicion abierta), y la vela se cuenta en `conflicts`.
+- Stop del lado: el SL del bloque `risk` y, si el lado la tiene
+  (`Side.liq_pct`: el corto a 1x, +90%), la liquidacion implicita. Manda el
+  nivel mas cercano al fill; con los dos al mismo nivel, el SL. La liquidacion
+  va por el mismo camino que el SL (`reason="liq"`): con gap llena en la
+  apertura, y si eso deja el equity en cero o menos la corrida termina.
+- Funding (M8): `funding` son tasas indexadas por su timestamp real (positiva
+  = paga el largo). Cada trade cobra o paga todo evento con
+  `hora del fill de entrada <= evento < hora del fill de salida`, sobre el
+  nocional valuado a la apertura de la vela base que lo contiene: es
+  `funding_path` de `position.py`, sin otra formula aca. Hora de un fill
+  (seccion 2.1): en la apertura (entrada, `signal`, `flip`), la etiqueta de la
+  vela; dentro de la vela (`sl`, `tp`, `liq`) y en `end`, su cierre. Con
+  `market="usdm_perp"` el funding es obligatorio (una serie vacia si la serie
+  no tiene perpetuo, como el oro); sin funding, `funding_pct` y la columna
+  `funding` del camino valen 0.0.
 
 Campos de cada trade: exactamente los de la seccion 2.1 (`side`,
 `entry_time` y `exit_time` como etiqueta de la vela donde cae el fill,
@@ -66,8 +77,8 @@ camino vela a vela); cada uno pasa `validate_trade` al cerrarse. El neto no se
 guarda: depende del costo, y sale de `trade_net`.
 
 Limitaciones vigentes, explicitas:
-- direction='long', entry='single', sin leverage. Otra cosa levanta NotImplementedError.
-- Sin funding: `funding_pct` y la columna `funding` del camino valen 0.0.
+- direction='long' o 'both', entry='single', sin leverage. Otra cosa
+  (incluido direction='short' solo) levanta NotImplementedError.
 - Costo plano por lado: no distingue maker de taker ni venue.
 """
 
@@ -79,20 +90,32 @@ import numpy as np
 import pandas as pd
 
 from sr_aurum.backtest.position import (
-    LONG,
     MAX_EXPOSURE,
+    SIDES,
     CostSpec,
     Side,
     equity_curve,
+    funding_path,
     trade_net,
     validate_trade,
 )
 from sr_aurum.config.loader import ResolvedStrategy
+from sr_aurum.data.timeframes import timeframe_ms
 from sr_aurum.pipeline.indicators import populate_indicators
 from sr_aurum.rules.rule_classes import evaluate_tree
 
 # Costo por defecto de la firma (seccion 2): 0,1% de fee por lado, sin slippage.
 DEFAULT_COST = CostSpec(0.001, 0.0)
+
+# Lados activos por `direction` (M7). `short` solo no esta: NotImplementedError.
+_DIRECTION_SIDES = {"long": ("long",), "both": ("long", "short")}
+# Arboles de ResolvedStrategy que son la entrada y la salida de cada lado (2.1).
+_SIDE_TREES = {"long": ("buy", "sell"), "short": ("short_entry", "short_exit")}
+# Mercados donde el funding existe y no puede faltar (M8).
+_FUNDING_REQUIRED = frozenset({"usdm_perp"})
+# Motivos de salida cuyo fill ocurre en la apertura de la vela (seccion 2.1): la
+# hora del fill es su etiqueta. El resto (`sl`, `tp`, `liq`, `end`), su cierre.
+_EXIT_AT_OPEN = frozenset({"signal", "flip"})
 
 
 def _empty_equity() -> pd.Series:
@@ -111,8 +134,9 @@ class BacktestResult:
     stats      : resumen para los tests del motor. Las metricas por trade no
                  cuentan los `end`; el retorno y el drawdown salen de `equity`.
     *_signal   : condiciones evaluadas por vela. Las del corto son None en
-                 "solo largo" (el corto entra en el paso 8).
-    conflicts  : entradas simultaneas de los dos lados (M7); 0 con un solo lado.
+                 "solo largo".
+    conflicts  : velas desde `trade_start` con flanco de entrada de los dos
+                 lados a la vez (M7); 0 con un solo lado.
     ruined_at  : vela donde un trade dejo el equity en cero o menos y la corrida
                  termino, o None.
     """
@@ -136,11 +160,13 @@ class _Leg:
 
     entry : flanco de entrada por vela, ya restringido a `trade_start`.
     exit  : condicion de salida por vela.
+    stop  : (fraccion contra el fill, motivo) del stop en reposo, o None.
     """
 
     side: Side
     entry: np.ndarray
     exit: np.ndarray
+    stop: tuple[float, str] | None
 
 
 @dataclass(slots=True)
@@ -152,6 +178,14 @@ class _Open:
     entry_at: int
 
 
+@dataclass(frozen=True, slots=True)
+class _Funding:
+    """Los eventos de funding de la corrida y la duracion de la vela base (hora de los fills)."""
+
+    events: pd.Series
+    candle: pd.Timedelta
+
+
 def run_backtest(
     strategy: ResolvedStrategy,
     dfs: dict[str, pd.DataFrame],
@@ -159,6 +193,7 @@ def run_backtest(
     *,
     exposure: float = 1.0,
     trade_start: pd.Timestamp | None = None,
+    funding: pd.Series | None = None,
 ) -> BacktestResult:
     """
     Corre un backtest sobre velas ya cargadas.
@@ -171,32 +206,50 @@ def run_backtest(
                   (0, MAX_EXPOSURE] (M5). Fuera de rango, ValueError.
     trade_start : etiqueta de la primera vela base cuya senal puede abrir
                   posicion, y primera vela del equity. None = desde la primera vela.
+    funding     : tasas de funding (fraccion; positiva = paga el largo)
+                  indexadas por su timestamp real, con la misma zona horaria
+                  que las velas (M8). Obligatorio con market='usdm_perp' (una
+                  serie vacia para una serie sin perpetuo); None = sin funding.
     """
     if not (0.0 < exposure <= MAX_EXPOSURE):
         raise ValueError(f"exposure={exposure!r} fuera de (0, {MAX_EXPOSURE}]")
     spec = strategy.spec
-    if spec.direction != "long" or spec.entry != "single" or spec.leverage != 1:
+    sides = _DIRECTION_SIDES.get(spec.direction)
+    if sides is None or spec.entry != "single" or spec.leverage != 1:
         raise NotImplementedError(
-            f"El backtest semilla soporta long/single/leverage=1; recibido "
-            f"direction={spec.direction!r}, entry={spec.entry!r}, leverage={spec.leverage!r}."
+            f"El backtest semilla soporta direction long o both, entry single y leverage=1; "
+            f"recibido direction={spec.direction!r}, entry={spec.entry!r}, leverage={spec.leverage!r}."
+        )
+    if funding is None and spec.market in _FUNDING_REQUIRED:
+        raise ValueError(
+            f"Estrategia '{spec.strategy_id}': market={spec.market!r} paga funding y no se paso "
+            f"ninguna serie. Una serie sin perpetuo pasa una serie vacia, declarada."
         )
 
     base_tf = strategy.base_tf
+    df = dfs[base_tf]
+    funding_spec = None if funding is None else _funding_spec(funding, df.index, base_tf)
     populate_indicators(dfs, strategy.pipeline_reqs)
 
-    buy_signal = evaluate_tree(strategy.buy, dfs, base_tf)
-    sell_signal = evaluate_tree(strategy.sell, dfs, base_tf)
-
-    df = dfs[base_tf]
     window = _entry_window(df.index, trade_start)
-    legs = (
-        _Leg(
-            side=LONG,
-            entry=_rising_edge(buy_signal.to_numpy(dtype=bool)) & window,
-            exit=sell_signal.to_numpy(dtype=bool),
-        ),
-    )
-    trades, ruined_at = _simulate(df, legs, spec.risk.sl_pct, spec.risk.tp_pct, cost, exposure)
+    signals: dict[str, pd.Series] = {}
+    legs = []
+    for name in sides:
+        entry_tree, exit_tree = _SIDE_TREES[name]
+        for tree in (entry_tree, exit_tree):
+            signals[tree] = evaluate_tree(getattr(strategy, tree), dfs, base_tf)
+        side = SIDES[name]
+        legs.append(
+            _Leg(
+                side=side,
+                entry=_rising_edge(signals[entry_tree].to_numpy(dtype=bool)) & window,
+                exit=signals[exit_tree].to_numpy(dtype=bool),
+                stop=_stop(side, spec.risk.sl_pct),
+            )
+        )
+    legs = tuple(legs)
+
+    trades, ruined_at = _simulate(df, legs, spec.risk.tp_pct, cost, exposure, funding_spec)
     equity = equity_curve(df.index[window], trades, cost, exposure)
 
     return BacktestResult(
@@ -204,10 +257,44 @@ def run_backtest(
         trades=trades,
         equity=equity,
         stats=_compute_stats(trades, equity, cost),
-        buy_signal=buy_signal,
-        sell_signal=sell_signal,
+        buy_signal=signals["buy"],
+        sell_signal=signals["sell"],
+        short_entry_signal=signals.get("short_entry"),
+        short_exit_signal=signals.get("short_exit"),
+        conflicts=_conflicts(legs),
         ruined_at=ruined_at,
     )
+
+
+def _funding_spec(funding: pd.Series, index: pd.Index, base_tf: str) -> _Funding:
+    """
+    Valida la serie de funding contra las velas y fija la duracion de la vela
+    base, que da la hora de los fills que ocurren a su cierre (seccion 2.1).
+    """
+    if not isinstance(funding, pd.Series) or not isinstance(funding.index, pd.DatetimeIndex):
+        raise ValueError("funding tiene que ser una pd.Series indexada por timestamps (DatetimeIndex)")
+    candles_tz = getattr(index, "tz", None)
+    if (funding.index.tz is None) != (candles_tz is None):
+        raise ValueError(
+            f"la zona horaria del funding ({funding.index.tz}) no es la de las velas ({candles_tz})"
+        )
+    return _Funding(events=funding, candle=pd.Timedelta(milliseconds=timeframe_ms(base_tf)))
+
+
+def _stop(side: Side, sl_pct: float | None) -> tuple[float, str] | None:
+    """
+    El stop en reposo de un lado: el SL del bloque `risk` y la liquidacion
+    implicita del lado (`liq_pct`, M7), si existen. Manda el mas cercano al
+    fill; con los dos al mismo nivel, el SL (`min` se queda con el primero).
+    """
+    stops = [(pct, reason) for pct, reason in ((sl_pct, "sl"), (side.liq_pct, "liq")) if pct is not None]
+    return min(stops, key=lambda stop: stop[0]) if stops else None
+
+
+def _conflicts(legs: tuple[_Leg, ...]) -> int:
+    """Velas con flanco de entrada de mas de un lado a la vez (M7). Ya restringidos a `trade_start`."""
+    entries = np.sum([leg.entry for leg in legs], axis=0)
+    return int(np.count_nonzero(entries > 1))
 
 
 def _rising_edge(condition: np.ndarray) -> np.ndarray:
@@ -232,22 +319,25 @@ def _entry_window(index: pd.Index, trade_start: pd.Timestamp | None) -> np.ndarr
 def _simulate(
     df: pd.DataFrame,
     legs: tuple[_Leg, ...],
-    sl_pct: float | None,
     tp_pct: float | None,
     cost: CostSpec,
     exposure: float,
+    funding: _Funding | None,
 ) -> tuple[list[dict], pd.Timestamp | None]:
     """
     Recorre las velas en orden y devuelve (trades, ruined_at). En cada vela `j`:
 
-    1. Apertura: ejecuta lo que decidio el cierre de `j-1` (salida por senal o
-       entrada), al precio `open[j]`.
-    2. Durante la vela: SL y TP en reposo de la posicion abierta, incluida la
+    1. Apertura: ejecuta lo que decidio el cierre de `j-1`, al precio
+       `open[j]`: la salida (por senal, o `flip`) y despues la entrada. Un
+       `flip` hace las dos cosas en la misma apertura.
+    2. Durante la vela: stop y TP en reposo de la posicion abierta, incluida la
        que entro en esta apertura.
-    3. Cierre: decide sobre el estado a ese cierre. Con posicion, si la senal de
-       salida pide cerrar; sin posicion, si algun lado tiene flanco de entrada.
-       En la ultima vela no decide nada: no hay apertura siguiente, y una
-       posicion abierta se cierra a su cierre (`end`).
+    3. Cierre: decide sobre el estado a ese cierre. Un solo lado con flanco de
+       entrada entra si no hay posicion, da vuelta la posicion del otro lado y
+       se ignora si la posicion ya es de ese lado; con mas de un lado a la vez
+       no entra ninguno. Si no da vuelta, la posicion abierta sale si su senal
+       de salida lo pide. En la ultima vela no decide nada: no hay apertura
+       siguiente, y una posicion abierta se cierra a su cierre (`end`).
 
     Si un trade cerrado deja el equity en cero o menos, la corrida termina ahi.
     """
@@ -258,36 +348,36 @@ def _simulate(
 
     trades: list[dict] = []
     position: _Open | None = None
-    exit_next = False  # el cierre anterior pidio salir por senal
-    enter_next: _Leg | None = None  # el cierre anterior pidio entrar de este lado
+    exit_next: str | None = None  # motivo de la salida que pidio el cierre anterior
+    enter_next: _Leg | None = None  # el lado que pidio entrar el cierre anterior
 
     def close(at: int, price: float, reason: str) -> pd.Timestamp | None:
-        trade = _trade(position, bars, index, at, price, reason)
+        trade = _trade(position, bars, index, at, price, reason, funding)
         trades.append(trade)
         return _ruin(trade, cost, exposure)
 
     for j in range(n):
         # 1. Apertura.
-        if exit_next:
-            ruined_at = close(j, float(opens[j]), "signal")
+        if exit_next is not None:
+            ruined_at = close(j, float(opens[j]), exit_next)
             position = None
             if ruined_at is not None:
                 return trades, ruined_at
         if enter_next is not None:
             position = _Open(leg=enter_next, entry_price=float(opens[j]), entry_at=j)
-        exit_next, enter_next = False, None
+        exit_next, enter_next = None, None
 
         # 2. Ordenes en reposo.
         if position is not None:
-            side = position.leg.side
+            leg = position.leg
             hit = _resting_exit(
-                side.sign,
+                leg.side.sign,
                 position.entry_price,
-                sl_pct,
+                leg.stop,
                 tp_pct,
                 float(opens[j]),
-                float(bars[side.adverse][j]),
-                float(bars[side.favorable][j]),
+                float(bars[leg.side.adverse][j]),
+                float(bars[leg.side.favorable][j]),
             )
             if hit is not None:
                 ruined_at = close(j, hit[0], hit[1])
@@ -298,13 +388,17 @@ def _simulate(
         # 3. Cierre: decisiones para la apertura de j+1.
         if j + 1 >= n:
             break
-        if position is not None:
-            exit_next = bool(position.leg.exit[j])
-        else:
-            entering = [leg for leg in legs if leg.entry[j]]
-            # Mas de un lado a la vez es el conflicto de M7 (paso 8): no entra ninguno.
-            if len(entering) == 1:
-                enter_next = entering[0]
+        entering = [leg for leg in legs if leg.entry[j]]
+        held = position.leg if position is not None else None
+        # Mas de un lado a la vez es un conflicto (M7): no entra ninguno. Un
+        # flanco del lado que ya esta abierto se ignora.
+        if len(entering) == 1 and entering[0] is not held:
+            enter_next = entering[0]
+        if held is not None:
+            if enter_next is not None:
+                exit_next = "flip"
+            elif held.exit[j]:
+                exit_next = "signal"
 
     # Posicion abierta al final: se cierra al ultimo cierre (M2).
     if position is not None:
@@ -315,24 +409,26 @@ def _simulate(
 def _resting_exit(
     sign: int,
     entry_price: float,
-    sl_pct: float | None,
+    stop: tuple[float, str] | None,
     tp_pct: float | None,
     open_: float,
     adverse: float,
     favorable: float,
 ) -> tuple[float, str] | None:
     """
-    (precio de fill, motivo) si el SL o el TP en reposo llenan en esta vela.
+    (precio de fill, motivo) si el stop (SL o liquidacion) o el TP en reposo
+    llenan en esta vela.
 
-    El SL va primero: si los dos se tocan en la misma vela, gana el SL. Se toca
-    cuando el extremo adverso llega al nivel; si la apertura ya esta en el nivel
-    o pasado el nivel (gap), llena en la apertura, que es peor (M3). El TP llena
-    en su nivel aunque la vela abra pasado el nivel: limite, pesimista.
+    El stop va primero: si los dos se tocan en la misma vela, gana el stop. Se
+    toca cuando el extremo adverso llega al nivel; si la apertura ya esta en el
+    nivel o pasado el nivel (gap), llena en la apertura, que es peor (M3). El TP
+    llena en su nivel aunque la vela abra pasado el nivel: limite, pesimista.
     """
-    if sl_pct is not None:
-        level = entry_price * (1.0 - sign * sl_pct)
+    if stop is not None:
+        stop_pct, reason = stop
+        level = entry_price * (1.0 - sign * stop_pct)
         if sign * (adverse - level) <= 0.0:
-            return (open_ if sign * (open_ - level) <= 0.0 else level), "sl"
+            return (open_ if sign * (open_ - level) <= 0.0 else level), reason
     if tp_pct is not None:
         level = entry_price * (1.0 + sign * tp_pct)
         if sign * (favorable - level) >= 0.0:
@@ -353,16 +449,18 @@ def _trade(
     exit_at: int,
     exit_price: float,
     reason: str,
+    funding: _Funding | None,
 ) -> dict:
     """
     Un trade cerrado, con los campos de la seccion 2.1 y su camino vela a vela.
 
     El camino va de la vela de entrada a la de salida inclusive: el cierre de
     cada vela (en la ultima, `exit_price`), los extremos adverso y favorable del
-    lado (en la ultima, segun el motivo) y el funding acumulado (0 en este paso).
+    lado (en la ultima, segun el motivo) y el funding acumulado `F`.
     """
     side = position.leg.side
     rows = slice(position.entry_at, exit_at + 1)
+    labels = index[rows]
     columns = {
         "close": bars["close"][rows].copy(),
         "adverse": bars[side.adverse][rows].copy(),
@@ -372,13 +470,20 @@ def _trade(
     for column, keeps in _LAST_ROW_KEEPS_EXTREME.items():
         if reason not in keeps:
             columns[column][-1] = exit_price
-    columns["funding"] = np.zeros(exit_at + 1 - position.entry_at, dtype=np.float64)
-    path = pd.DataFrame(columns, index=index[rows], dtype=np.float64)
+    if funding is None:
+        columns["funding"] = np.zeros(len(labels), dtype=np.float64)
+    else:
+        # Hora de los fills (seccion 2.1): la entrada siempre en una apertura.
+        t_out = labels[-1] if reason in _EXIT_AT_OPEN else labels[-1] + funding.candle
+        columns["funding"] = funding_path(
+            funding.events, labels, bars["open"][rows], position.entry_price, labels[0], t_out
+        )
+    path = pd.DataFrame(columns, index=labels, dtype=np.float64)
 
     trade = {
         "side": side.name,
-        "entry_time": index[position.entry_at],
-        "exit_time": index[exit_at],
+        "entry_time": labels[0],
+        "exit_time": labels[-1],
         "entry_price": position.entry_price,
         "exit_price": exit_price,
         "gross_pct": float(side.sign * (exit_price / position.entry_price - 1.0)),
