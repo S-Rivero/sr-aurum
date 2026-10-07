@@ -486,6 +486,18 @@ archivo. `+` crea, `~` modifica; rutas desde la raiz del repo.
 | Donde frena el PM | Al cerrar las tandas 0, 1 y 2 (`ORQUESTADOR_FASES.md`, seccion 8). **Despues del 11c**: Santi mira el reporte de calibracion y confirma o cambia los umbrales una vez; el cambio se commitea antes del paso 12 y despues no se toca nada. Y en cada paso de las corridas (12 a 16), que van de a uno y con Santi. Un fallo o una consulta frena solo ese frente |
 | Gates de este trabajo | `strategy-validator` sobre este plan (v0.5), antes de la tanda 0. `security-reviewer` sobre el commit integrado de B, **antes del paso 3** (es codigo de red que Santi va a ejecutar) y, como siempre, antes del merge. `mutation-tester` y `design-reviewer`, una vez cada uno, al cerrar la tanda 1, sobre la rama integrada (pasos 1b a 9): el segundo mira que no nacio un motor paralelo ni cadenas de `if` por lado. `strategy-validator` sobre el resultado (paso 16), con reporte en `docs/reportes_agentes/strategy-validator/` |
 
+**Ajustes de construccion (Santi, 2026-10-07, al cerrar la tanda 0).** No tocan
+familias, grillas, ventanas ni umbrales: cambian en que orden y donde se
+construye.
+
+| Ajuste | Que queda |
+|---|---|
+| Arreglo V1 del `security-reviewer` (paso 2) | Un paso chico extra del frente B en la tanda 1: `fetch_funding_history` rechaza eventos fuera del rango pedido, con test. Antes del paso 3 |
+| Test de `iterdir` | `tests/test_data_download.py::test_agg_trades_bad_checksum_raises_and_leaves_no_zip` compara el listado ordenado (`sorted`): dependia del orden del sistema de archivos. Va con el arreglo V1 |
+| Fixture de referencia de la SMA (paso 4) | Lo genera Santi en su PC con TA-Lib (version de `meta.json`). En la nube D hace el resto del paso 4; el test de referencia de la SMA puede quedar rojo hasta entonces |
+| Paso 10 en dos commits | En la nube, G hace todo el paso 10 menos las ventanas de SOL y XRP (chicas). Las completa un commit chico en la PC, despues del paso 3, con la regla de 1.3. Solo las usa el paso 15 |
+| Modelo por agente | El PM elige modelo y exigencia por frente para bajar costo: Opus alta en lo que decide el resultado (motor, metricas, decision, pre-registro, runner, calibracion), Sonnet donde el procedimiento ya esta escrito (V1, SMA, benchmarks, reporte). Los gates, en Opus |
+
 ## 7. Formato de `RESULTADO_EXPLORATORIO.md`
 
 | # | Seccion | Contenido |

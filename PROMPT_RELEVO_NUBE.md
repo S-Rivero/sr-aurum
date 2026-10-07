@@ -113,30 +113,48 @@ propuesta:
 - **Sin plazo.** No le propongas timeboxes ni recortes alcance por fecha.
 - **Sin tercera pasada del validador sobre el plan.**
 
-## Decisiones abiertas (son de Santi: presentalas y esperá)
+## Decisiones de Santi del 2026-10-07, después de la tanda 0
 
-1. **Tanda 1**: autorizarla (frentes A, D, E1, E2, E3 de la sección 6.1).
-2. **V1 del `security-reviewer`** (`docs/reportes_agentes/security-reviewer/REPORTE_SEGURIDAD_EXPLORATORIO_PASO2_v0.1.md`):
-   rechazar eventos de funding fuera del rango pedido (unas tres líneas y un
-   test en `data/funding.py`). Conviene antes del paso 3. Si sí, es un paso
-   chico del frente B, con el loop de la sección 1 del protocolo.
-3. **CPIAUCSL** (consulta del frente B, de memoria y sin verificar): si FRED no
-   trae el IPC de octubre de 2025 (cierre del gobierno de EE.UU.), el salto de
-   61 días rompe `max_gap_days: 35` y la serie no carga en el paso 3. Opciones:
-   subirlo (por ejemplo a 62), o ver qué pasa en el paso 3. Además V2: las
-   revisiones anuales de la serie van a dar `ExternalConflict` si se vuelve a
-   bajar; es esperable, no un incidente.
-4. **El test de `iterdir()`**: arreglarlo con `sorted(...)` (fuera del plan).
-5. Para que sepa, sin decisión: P leyó el contrato así y la tanda 1 lo hereda:
-   un trade `end` paga el costo de salida en el equity, y `validate_trade`
-   exige exactamente los campos de 2.1 (el frente A tiene que sacar `pnl_pct`
-   de los trades y calcular `stats` desde `trade_net`). C dejó
-   `direction: short` como estaba (acepta árboles del corto sin exigirlos; el
-   motor la rechaza igual) y `both` con `leverage > 1` pasa el schema (lo
-   rechaza el motor). `known_exposure` tiene 8 entradas y no 4: el test (6)
-   obliga a declarar también los recortes de resampleo de 2024-03. Las
-   externas se sellan por fecha de disponibilidad (con `end = corte`, una
-   serie con lag 14 pierde sus últimos 14 días).
+Escritas en `docs/research/EXPLORATORIO_DISENO.md`, al final de la sección 6.1
+("Ajustes de construcción"). En corto: el arreglo V1 y el test de `iterdir`
+entran como paso chico del frente B en la tanda 1; el fixture de TA-Lib de la
+SMA y las ventanas de SOL y XRP se hacen en la PC; el PM elige modelo y
+exigencia por agente.
+
+## Pendientes para la PC de Santi (checklist; no dependen de su memoria)
+
+En orden. El orquestador de la PC los tiene que proponer apenas arranque.
+
+1. `git pull` de `exploratorio-post_fase_1`.
+2. **Paso 1c**: las tres comprobaciones del PM sobre la base, por los
+   cargadores sellados (`[VERIFICAR]` 2, 3 y 4 de la sección 10 del plan).
+3. **CPIAUCSL, antes del paso 3**: decidir si `max_gap_days: 35` se sube (por
+   ejemplo a 62) por si FRED no trae el IPC de octubre de 2025, o si se ve en
+   el paso 3. Dato de memoria del frente B, sin verificar.
+4. **Paso 3**: Santi corre `python -m sr_aurum.data sync`, `funding`,
+   `external` y `gaps`, con el arreglo V1 ya integrado. Un hueco sin explicar
+   en lo nuevo de SOL y XRP se explica antes de seguir. Las revisiones anuales
+   del IPC van a dar `ExternalConflict` en una bajada futura: esperable (V2).
+5. **Fixture de referencia de la SMA** (paso 4): instalar TA-Lib en la versión
+   de `tests/fixtures/reference/meta.json` y regenerar; solo pueden cambiar
+   `sma.csv` y la entrada `sma` de `meta.json`. Cualquier otro diff frena.
+6. **Ventanas de SOL y XRP** (cierre del paso 10): calcularlas con la regla de
+   la sección 1.3 del plan sobre lo bajado en el paso 3, y commitearlas en
+   `config/research/exploratorio.yaml`.
+7. Las corridas, pasos 12 a 16, con Santi presente y después de que él
+   confirme los umbrales del paso 11c.
+
+## Para que sepa (lecturas del contrato que hereda la tanda 1)
+
+P: un trade `end` paga el costo de salida en el equity, y `validate_trade`
+exige exactamente los campos de 2.1 (el frente A tiene que sacar `pnl_pct` de
+los trades y calcular `stats` desde `trade_net`). C dejó `direction: short`
+como estaba (acepta árboles del corto sin exigirlos; el motor la rechaza igual)
+y `both` con `leverage > 1` pasa el schema (lo rechaza el motor).
+`known_exposure` tiene 8 entradas y no 4: el test (6) obliga a declarar también
+los recortes de resampleo de 2024-03. Las externas se sellan por fecha de
+disponibilidad (con `end = corte`, una serie con lag 14 pierde sus últimos 14
+días).
 
 ## Qué hacer, en orden
 
@@ -148,7 +166,8 @@ propuesta:
    (meseta y decisión, 9b y 9d), E3 (benchmarks, 9c). Al cerrarla,
    `mutation-tester` y `design-reviewer` una vez cada uno sobre la rama
    integrada (pasos 1b a 9).
-4. D necesita TA-Lib para el fixture de referencia de la SMA: ver abajo.
+4. D en la nube hace el paso 4 sin el fixture de referencia de TA-Lib, que
+   queda para la PC (pendiente 5 de arriba).
 5. Frenar al final de la tanda, reportar, y actualizar este archivo.
 
 ## Lo que aprendió la tanda 0 del protocolo en paralelo
