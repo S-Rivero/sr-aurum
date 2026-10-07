@@ -319,6 +319,61 @@ load_preregistro(path) -> Preregistro;  Preregistro.runs(etapa: str) -> list[Run
 Run(familia, variante, params, instrumento, spec: StrategySpec, ventana, trade_start)
 ```
 
+**Extension de 2.1 para la tanda 2** (PM de nube, 2026-10-07, antes de lanzar G,
+H1 y H2). 2.1 fijaba `load_preregistro`, `Preregistro.runs` y `Run`, pero no
+como se piden las corridas que dependen de un centro, de donde salen los
+umbrales y el costo, ni la forma de `metricas` que el runner escribe y el
+reporte lee. Son nombres y formas, no decisiones: no tocan familias, grillas,
+ventanas ni umbrales. Lo que agrega es aditivo; las firmas de arriba no cambian.
+
+```
+# research/preregistro.py (G)
+load_preregistro(path) -> Preregistro              # ValueError si el YAML no cumple; sin defaults en el codigo
+Preregistro.thresholds: Thresholds                  # de decision.py, armado con los numeros del YAML (unico lugar)
+Preregistro.cost: CostSpec;  Preregistro.cost_sensitivity: CostSpec      # 15 y 30 bps por lado
+Preregistro.families: tuple[str, ...]               # ("H1", ..., "H5")
+Preregistro.grid(familia) -> Grid                   # {parametro: (valores en orden)}, el Grid de plateau.py
+Preregistro.search_instruments(familia) -> tuple[str, ...]   # en el orden de 1.3; el primero manda el corte interno
+Preregistro.inner_cut(familia) -> pd.Timestamp      # corte interno comun de la familia (1.1)
+Preregistro.no_funding: frozenset[str]              # instrumentos que aceptan funding vacio (oro y las 13 de 1.5)
+Preregistro.runs(etapa, cells: dict[tuple[str, str], list[Cell]] | None = None) -> list[Run]
+    # etapa: "descubrimiento", "verificacion", "chicas" o "crossval".
+    # descubrimiento: cells=None (toda la grilla, los instrumentos de busqueda, las dos variantes).
+    # las otras tres: cells obligatorio, {(familia, variante): [celdas]} (centro y vecinas en
+    # verificacion; solo el centro en chicas y crossval). "chicas" levanta ValueError mientras falten
+    # las ventanas de SOL y XRP (se completan en la PC, despues del paso 3)
+Run(familia, variante, params, instrumento, spec: StrategySpec, ventana, trade_start,
+    etapa, cell: Cell, base_tf: str, serie_precio: str, serie_funding: str | None, on_gap: str)
+    # frozen. params: {parametro: valor}. ventana: (inicio, fin) pd.Timestamp UTC, el rango [inicio, fin)
+    # que se carga, warmup incluido; fin <= corte. trade_start: primera vela que puede abrir (M6).
+    # serie_precio: "<venue>:<SYMBOL>" de market.db (spot, usdm_perp) o "<source>:<symbol>" de external.db
+    # (stooq, fred). serie_funding: "usdm_perp:<SYMBOL>" o None (instrumento en no_funding).
+    # on_gap: "raise" o "allow" (1.5)
+
+# scripts/exploratorio/run.py (H1). Separa cargar de correr (paso 11)
+run_one(run: Run, dfs: dict[str, pd.DataFrame], funding: pd.Series, cost: CostSpec) -> RunOutcome
+    # sobre marcos ya cargados (la usa calibrate.py del paso 11c, con marcos sinteticos)
+RunOutcome(result: BacktestResult, metricas: dict, eventos_funding: int)
+    # eventos_funding: eventos de la ventana [trade_start, fin), con la misma regla de ventana que funding_by_candle
+
+# Registro (H1 escribe, H2 lee): cada linea de corridas.jsonl con los campos de la seccion 4.
+# `metricas` = {"total": M, "long": M, "short": M, "long_sin_funding": M}
+#   M = {cagr, max_dd, calmar, sharpe, longest_flat_days, adverse_dd, timing_excess,
+#        cagr_dd20: {exposure, cagr, max_dd, reached}, cagr_dd33: {...},
+#        n, expectancy, profit_factor, win_rate, payoff, max_losing_streak, funding_pct,
+#        bars_median, bars_p90, hours_median, hours_p90, mae_median, mae_max, mfe_median, mfe_max,
+#        breakeven_cost, breakeven_cost_log}
+#   Las de equity (cagr a adverse_dd y cagr_ddXX) solo en "total" y "long_sin_funding" (el equity es uno);
+#   en "long" y "short" van null. "short" es null en la variante "long". JSON sin NaN: null.
+#   timing_excess -inf se escribe como el string "-inf".
+
+# scripts/exploratorio/report.py (H2). Lee el registro; la decision sale de decision.py y plateau.py
+choose_centers(lines: list[dict], prereg: Preregistro) -> dict[tuple[str, str], Cell | None]
+    # paso 14a: el resultado se escribe en docs/research/exploratorio/centros.json
+    # ({"H2/long": [30, 25, 0.08] o null}) y se commitea antes de verificar; run.py lo lee con --centros
+variant_inputs(lines, prereg, familia, variante, center: Cell) -> dict    # el `inputs` de evaluate_variant
+```
+
 ## 3. Sello del holdout
 
 **Es el paso 1 y lo primero que se integra (6.1), antes que codigo del motor.**
