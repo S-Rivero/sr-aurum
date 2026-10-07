@@ -1,7 +1,8 @@
 """
 Benchmarks del research exploratorio (`docs/research/EXPLORATORIO_DISENO.md`,
 seccion 4 y bloque `research/benchmarks.py (9c)` de 2.1): la cartera 50/50
-trimestral, la equiponderada, comprar y mantener y el deflactor.
+trimestral, la equiponderada, comprar y mantener, el efectivo en letras del
+Tesoro y el deflactor.
 
 ALCANCE
 -------
@@ -60,6 +61,7 @@ from sr_aurum.backtest.position import CostSpec
 __all__ = [
     "align_daily",
     "buy_and_hold",
+    "compound_discount_rate",
     "deflate",
     "rebalanced_portfolio",
 ]
@@ -219,6 +221,43 @@ def buy_and_hold(open_first: float, closes: pd.Series, cost: CostSpec) -> pd.Ser
     equity = (1.0 - c) * closes.to_numpy() / open_first
     equity[-1] *= 1.0 - c
     return pd.Series(equity, index=closes.index, name="equity", dtype=np.float64)
+
+
+# ---------------------------------------------------------------------------
+# Efectivo
+# ---------------------------------------------------------------------------
+
+
+def compound_discount_rate(rate_pct: pd.Series) -> pd.Series:
+    """
+    Equity (capital inicial 1) de tener el capital en letras del Tesoro: el
+    benchmark de efectivo, con la serie `DTB3` de FRED.
+
+    rate_pct : tasa anual en puntos porcentuales (4,5 es 4,5%), una por fecha,
+               indexada por disponibilidad como el resto de las series externas.
+
+    Convencion (act/360): el tramo entre dos filas consecutivas rinde
+    `tasa / 100 x dias_corridos / 360`, con los dias de calendario entre las dos
+    fechas (de viernes a lunes son 3). Rige la tasa de la fila anterior: la de
+    la fila `i` recien se conoce en `i`, asi que rinde el tramo siguiente y no
+    el que termina en ella (sin look-ahead). Se compone:
+    `equity_i = equity_{i-1} x (1 + tramo)`. La primera fila vale 1 y el indice
+    es el de la entrada.
+
+    DTB3 es una tasa de descuento bancario, no un rendimiento: aca se usa como
+    si fuera un rendimiento simple, sin convertirla. Eso subestima un poco lo que
+    rinde la letra (la tasa de descuento es menor que el rendimiento equivalente);
+    el sesgo va contra el benchmark de efectivo y se declara.
+    """
+    rate = _as_float_series(rate_pct, "tasa")
+    if rate.empty:
+        raise ValueError("tasa vacia")
+    if not np.isfinite(rate.to_numpy()).all():
+        raise ValueError("la tasa tiene valores no finitos")
+    days = np.diff(rate.index.values) / np.timedelta64(1, "D")
+    growth = 1.0 + rate.to_numpy()[:-1] / 100.0 * days / 360.0
+    equity = np.concatenate(([1.0], np.cumprod(growth)))
+    return pd.Series(equity, index=rate.index, name="equity", dtype=np.float64)
 
 
 # ---------------------------------------------------------------------------

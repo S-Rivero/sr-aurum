@@ -17,7 +17,13 @@ import pandas as pd
 import pytest
 
 from sr_aurum.backtest.position import CostSpec
-from sr_aurum.research.benchmarks import align_daily, buy_and_hold, deflate, rebalanced_portfolio
+from sr_aurum.research.benchmarks import (
+    align_daily,
+    buy_and_hold,
+    compound_discount_rate,
+    deflate,
+    rebalanced_portfolio,
+)
 
 COST = CostSpec(0.0008, 0.0002)  # c = 0,001
 FREE = CostSpec(0.0, 0.0)
@@ -369,3 +375,72 @@ def test_deflate_rejects_bad_cpi():
         deflate(equity, _series(_days("2023-12-01", "2023-12-15"), [300.0, np.nan]))
     with pytest.raises(ValueError, match="vacio"):
         deflate(equity.iloc[0:0], _series(_days("2023-12-01"), [300.0]))
+
+
+# ---------------------------------------------------------------------------
+# compound_discount_rate
+# ---------------------------------------------------------------------------
+
+
+def test_compound_discount_rate_with_constant_rate_matches_the_closed_form():
+    # 36 dias corridos al 3,6% anual, de a un dia: cada tramo rinde 0,036 / 360 = 1e-4.
+    dates = pd.date_range("2024-03-01", periods=37, freq="D", tz="UTC")
+    equity = compound_discount_rate(_series(dates, np.full(37, 3.6)))
+
+    assert equity.iloc[0] == 1.0
+    assert equity.iloc[1] == _approx(1.0001)
+    assert equity.iloc[-1] == _approx((1.0 + 1e-4) ** 36)
+
+
+def test_compound_discount_rate_counts_calendar_days_across_a_weekend():
+    # Viernes 5 a lunes 8 de enero de 2024: el tramo son 3 dias de calendario, no 1 fila.
+    rates = _series(_days("2024-01-04", "2024-01-05", "2024-01-08", "2024-01-09"), [3.6, 7.2, 10.8, 99.0])
+
+    equity = compound_discount_rate(rates)
+
+    assert equity.tolist() == [
+        1.0,
+        _approx(1.0 + 0.036 / 360),  # jueves a viernes: 1 dia, rige la tasa del jueves
+        _approx((1.0 + 0.036 / 360) * (1.0 + 0.072 * 3 / 360)),  # viernes a lunes: 3 dias, tasa del viernes
+        _approx((1.0 + 0.036 / 360) * (1.0 + 0.072 * 3 / 360) * (1.0 + 0.108 / 360)),
+    ]
+
+
+def test_compound_discount_rate_starts_at_one_and_keeps_the_index():
+    dates = _days("2024-01-02", "2024-01-03", "2024-01-05")
+    equity = compound_discount_rate(_series(dates, [4.5, 4.6, 4.7]))
+
+    assert equity.iloc[0] == 1.0
+    assert list(equity.index) == list(dates)
+    assert len(compound_discount_rate(_series(dates[:1], [4.5]))) == 1
+
+
+def test_compound_discount_rate_has_no_lookahead():
+    dates = pd.date_range("2024-01-01", periods=8, freq="D", tz="UTC")
+    rates = _series(dates, [4.0, 4.2, 4.1, 3.9, 4.0, 4.3, 4.4, 4.5])
+
+    full = compound_discount_rate(rates)
+
+    # Agregar filas posteriores no cambia el equity ya calculado.
+    for t in range(1, len(dates)):
+        assert compound_discount_rate(rates.iloc[: t + 1]).tolist() == full.iloc[: t + 1].tolist()
+    # La tasa de la ultima fila no rinde ningun tramo: cambiarla no cambia nada.
+    changed = rates.copy()
+    changed.iloc[-1] = 50.0
+    assert compound_discount_rate(changed).tolist() == full.tolist()
+
+
+def test_compound_discount_rate_rejects_bad_inputs():
+    dates = _days("2024-01-02", "2024-01-03", "2024-01-04")
+    with pytest.raises(ValueError, match="vacia"):
+        compound_discount_rate(_series(dates[:0], []))
+    with pytest.raises(ValueError, match="no finitos"):
+        compound_discount_rate(_series(dates, [4.5, np.nan, 4.5]))
+    with pytest.raises(ValueError, match="no finitos"):
+        compound_discount_rate(_series(dates, [4.5, np.inf, 4.5]))
+    with pytest.raises(ValueError, match="creciente"):
+        compound_discount_rate(_series(dates[::-1], [4.5, 4.5, 4.5]))
+    with pytest.raises(ValueError, match="repetidas"):
+        compound_discount_rate(_series(dates[[0, 0, 1]], [4.5, 4.5, 4.5]))
+    with pytest.raises(ValueError, match="fechas"):
+        compound_discount_rate(pd.Series([4.5, 4.5]))
