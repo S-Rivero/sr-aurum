@@ -29,16 +29,22 @@ commit de este archivo.
 ## Estado al arrancar (verificalo vos, no confíes en esto a ciegas)
 
 - Rama `exploratorio-post_fase_1`, igual que `origin/exploratorio-post_fase_1`
-  (`git status`, `git log --oneline -9`).
-- Tanda 0 integrada, de a un commit, con la suite completa después de cada uno:
-  `a18c106` sello (paso 1), `2828d36` schema (paso 5), `25fd5d5` posición
-  (paso 1b), `24171ca` datos (paso 2). Después, `ca163f8` (docs del PM:
-  `CLAUDE.md` y `ROADMAP.md`) y `1eacabb` (reporte del `security-reviewer`
-  sobre `24171ca`: sin bloqueantes).
-- Suite: 1422 tests, **1421 verdes y 1 rojo que ya estaba rojo en la base**
-  (ver "Primero"). `ruff` limpio.
+  (`git status`, `git log --oneline -25`).
+- Tandas 0 y 1 integradas, un commit por paso, suite completa después de cada
+  uno. Tanda 1: `7577e50` (V1), `75b17be` (test de iterdir), `b724a64` (SMA),
+  `bb163fd` (9b), `435fa16` (9c, sin `compound_discount_rate`), `1956a6b`,
+  `2eb1ad7` y `b483355` (motor, pasos 6, 7 y 8), `f714ba8` (9d), `117582a` (9a,
+  sin `deflated_sharpe`). Gates de la tanda 1 commiteados en
+  `docs/reportes_agentes/` (security v0.2, design, mutation).
+- **La tanda 2 NO arrancó**: el `design-reviewer` dio tres BLOQUEANTES (sin
+  REDISEÑO) y Santi había dicho "si sale bloqueante o rediseño, cortás". Todo
+  lo que él tiene que decidir está en
+  `docs/research/exploratorio/DECISIONES_TANDA1.md`.
+- Suite: **1745 verdes y 1 rojo aceptado**,
+  `tests/test_indicator_reference.py::test_every_registered_kind_has_a_reference_fixture`
+  (el fixture de TA-Lib de la SMA se genera en la PC; pendiente 5 de abajo).
+  `ruff` limpio.
 - No hay worktrees ni agentes corriendo.
-- Decisiones de Santi pendientes de la tanda 0: abajo, en "Decisiones abiertas".
 
 ## Primero: armar el entorno y confirmar que la suite da verde
 
@@ -52,11 +58,8 @@ ruff check . && ruff format --check .
 pytest -p no:cacheprovider
 ```
 
-Tienen que dar **1421 verdes y 1 rojo** y `ruff` limpio **antes de tocar
-nada**. El rojo es `tests/test_data_download.py::test_agg_trades_bad_checksum_raises_and_leaves_no_zip`:
-compara `iterdir()` sin ordenar, y el orden lo pone el sistema de archivos (en
-Windows y en el CI tocó el bueno; en la nube del 2026-10-07, no). Con
-`sorted(...)` pasa; arreglarlo espera el OK de Santi. Si falla otra cosa, pará
+Tienen que dar **1745 verdes y 1 rojo aceptado** (el de la referencia de la
+SMA, arriba) y `ruff` limpio **antes de tocar nada**. Si falla otra cosa, pará
 y reportá: no arregles el entorno improvisando versiones. El lock existe para
 que una suite verde signifique lo mismo en todos lados.
 
@@ -159,16 +162,16 @@ días).
 ## Qué hacer, en orden
 
 1. Armar el entorno y confirmar la suite (arriba).
-2. Verificar el estado y decírselo a Santi en pocas líneas, con las decisiones
-   abiertas.
-3. **Solo con su OK:** lanzar la tanda 1 según la sección 6.1 del plan: A
-   (motor, pasos 6, 7 y 8 en serie), D (SMA, paso 4), E1 (métricas, 9a), E2
-   (meseta y decisión, 9b y 9d), E3 (benchmarks, 9c). Al cerrarla,
-   `mutation-tester` y `design-reviewer` una vez cada uno sobre la rama
-   integrada (pasos 1b a 9).
-4. D en la nube hace el paso 4 sin el fixture de referencia de TA-Lib, que
-   queda para la PC (pendiente 5 de arriba).
-5. Frenar al final de la tanda, reportar, y actualizar este archivo.
+2. Presentarle a Santi `docs/research/exploratorio/DECISIONES_TANDA1.md` y
+   esperar su respuesta. No arranques nada antes.
+3. Con su OK: el paso chico de los bloqueantes (y lo que acepte de VALE LA PENA
+   y de las dos funciones que faltan), con `design-reviewer` acotado sobre ese
+   cambio. Después, tanda 2 (G sin las ventanas de SOL y XRP, H1, H2) y tanda 3
+   (calibración 11c, donde se frena siempre).
+4. Modelo por agente (decisión de Santi, plan 6.1 "Ajustes de construcción"):
+   Opus alta en lo que decide resultados, Sonnet en lo que el procedimiento ya
+   resuelve. Costo real de la tanda 1, según `/usage`: Opus ~58 USD, Sonnet
+   ~2,6 USD.
 
 ## Lo que aprendió la tanda 0 del protocolo en paralelo
 
