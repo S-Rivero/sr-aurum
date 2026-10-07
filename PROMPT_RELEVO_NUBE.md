@@ -3,8 +3,9 @@ Actuá como PM (orquestador) del proyecto `sr-aurum` siguiendo
 leé `CLAUDE.md` completo antes de hacer nada: es la ley del proyecto.
 
 Seguís el **research exploratorio**, que va entre la Fase 1 (cerrada) y la
-Fase 2. El plan está aprobado y commiteado. **Todavía no se escribió código.**
-Tu trabajo es la construcción, por tandas en paralelo, empezando por la tanda 0.
+Fase 2. El plan está aprobado y commiteado. **La tanda 0 está integrada y
+pusheada** (sello, posición, schema y datos). Lo que sigue es la tanda 1, que
+**no arranca sin la autorización explícita de Santi** en el chat.
 
 **Estás en una sesión de nube.** Eso cambia cuatro cosas respecto de lo que
 dicen los documentos, que se escribieron pensando en la PC de Santi:
@@ -22,18 +23,22 @@ dicen los documentos, que se escribieron pensando en la PC de Santi:
 autoriza Santi en su mensaje de este chat. Si su mensaje no lo dice, preguntá
 antes.
 
-Relevo escrito el 2026-10-07.
+Relevo escrito el 2026-10-07, al cerrar la tanda 0, con HEAD `1eacabb` más el
+commit de este archivo.
 
 ## Estado al arrancar (verificalo vos, no confíes en esto a ciegas)
 
-- Rama `exploratorio-post_fase_1` (`git branch --show-current`). Tiene que
-  estar igual que `origin/exploratorio-post_fase_1`.
-- `main` tiene la Fase 1 mergeada (`aee52e6`). Encima, en esta rama, hay tres
-  commits de documentos (`git log --oneline -5`): la propuesta, el plan v0.1 con
-  el primer reporte del validador, y el plan aprobado (v0.5) con el segundo
-  reporte, el protocolo y los skills.
-- Código: el de la Fase 1, sin cambios. 1237 tests.
-- No hay ningún agente corriendo ni trabajo a medias.
+- Rama `exploratorio-post_fase_1`, igual que `origin/exploratorio-post_fase_1`
+  (`git status`, `git log --oneline -9`).
+- Tanda 0 integrada, de a un commit, con la suite completa después de cada uno:
+  `a18c106` sello (paso 1), `2828d36` schema (paso 5), `25fd5d5` posición
+  (paso 1b), `24171ca` datos (paso 2). Después, `ca163f8` (docs del PM:
+  `CLAUDE.md` y `ROADMAP.md`) y `1eacabb` (reporte del `security-reviewer`
+  sobre `24171ca`: sin bloqueantes).
+- Suite: 1422 tests, **1421 verdes y 1 rojo que ya estaba rojo en la base**
+  (ver "Primero"). `ruff` limpio.
+- No hay worktrees ni agentes corriendo.
+- Decisiones de Santi pendientes de la tanda 0: abajo, en "Decisiones abiertas".
 
 ## Primero: armar el entorno y confirmar que la suite da verde
 
@@ -47,9 +52,16 @@ ruff check . && ruff format --check .
 pytest -p no:cacheprovider
 ```
 
-Tienen que dar **1237 tests verdes** y `ruff` limpio **antes de tocar nada**.
-Si no dan, pará y reportá: no arregles el entorno improvisando versiones. El
-lock existe para que una suite verde signifique lo mismo en todos lados.
+Tienen que dar **1421 verdes y 1 rojo** y `ruff` limpio **antes de tocar
+nada**. El rojo es `tests/test_data_download.py::test_agg_trades_bad_checksum_raises_and_leaves_no_zip`:
+compara `iterdir()` sin ordenar, y el orden lo pone el sistema de archivos (en
+Windows y en el CI tocó el bueno; en la nube del 2026-10-07, no). Con
+`sorted(...)` pasa; arreglarlo espera el OK de Santi. Si falla otra cosa, pará
+y reportá: no arregles el entorno improvisando versiones. El lock existe para
+que una suite verde signifique lo mismo en todos lados.
+
+Conviene un venv propio (`python -m venv /home/user/venv`) y darle a cada
+agente esa ruta de intérprete.
 
 TA-Lib no está en el lock, a propósito: solo lo usan los generadores de
 fixtures. Ver "Qué no se puede hacer acá".
@@ -101,28 +113,54 @@ propuesta:
 - **Sin plazo.** No le propongas timeboxes ni recortes alcance por fecha.
 - **Sin tercera pasada del validador sobre el plan.**
 
+## Decisiones abiertas (son de Santi: presentalas y esperá)
+
+1. **Tanda 1**: autorizarla (frentes A, D, E1, E2, E3 de la sección 6.1).
+2. **V1 del `security-reviewer`** (`docs/reportes_agentes/security-reviewer/REPORTE_SEGURIDAD_EXPLORATORIO_PASO2_v0.1.md`):
+   rechazar eventos de funding fuera del rango pedido (unas tres líneas y un
+   test en `data/funding.py`). Conviene antes del paso 3. Si sí, es un paso
+   chico del frente B, con el loop de la sección 1 del protocolo.
+3. **CPIAUCSL** (consulta del frente B, de memoria y sin verificar): si FRED no
+   trae el IPC de octubre de 2025 (cierre del gobierno de EE.UU.), el salto de
+   61 días rompe `max_gap_days: 35` y la serie no carga en el paso 3. Opciones:
+   subirlo (por ejemplo a 62), o ver qué pasa en el paso 3. Además V2: las
+   revisiones anuales de la serie van a dar `ExternalConflict` si se vuelve a
+   bajar; es esperable, no un incidente.
+4. **El test de `iterdir()`**: arreglarlo con `sorted(...)` (fuera del plan).
+5. Para que sepa, sin decisión: P leyó el contrato así y la tanda 1 lo hereda:
+   un trade `end` paga el costo de salida en el equity, y `validate_trade`
+   exige exactamente los campos de 2.1 (el frente A tiene que sacar `pnl_pct`
+   de los trades y calcular `stats` desde `trade_net`). C dejó
+   `direction: short` como estaba (acepta árboles del corto sin exigirlos; el
+   motor la rechaza igual) y `both` con `leverage > 1` pasa el schema (lo
+   rechaza el motor). `known_exposure` tiene 8 entradas y no 4: el test (6)
+   obliga a declarar también los recortes de resampleo de 2024-03. Las
+   externas se sellan por fecha de disponibilidad (con `end = corte`, una
+   serie con lag 14 pierde sus últimos 14 días).
+
 ## Qué hacer, en orden
 
 1. Armar el entorno y confirmar la suite (arriba).
-2. Verificar el estado y decírselo a Santi en pocas líneas.
-3. Lanzar la **tanda 0** según la sección 6.1 del plan y la sección 8 del
-   protocolo: cuatro frentes en paralelo, cada agente en su worktree.
+2. Verificar el estado y decírselo a Santi en pocas líneas, con las decisiones
+   abiertas.
+3. **Solo con su OK:** lanzar la tanda 1 según la sección 6.1 del plan: A
+   (motor, pasos 6, 7 y 8 en serie), D (SMA, paso 4), E1 (métricas, 9a), E2
+   (meseta y decisión, 9b y 9d), E3 (benchmarks, 9c). Al cerrarla,
+   `mutation-tester` y `design-reviewer` una vez cada uno sobre la rama
+   integrada (pasos 1b a 9).
+4. D necesita TA-Lib para el fixture de referencia de la SMA: ver abajo.
+5. Frenar al final de la tanda, reportar, y actualizar este archivo.
 
-   | Frente | Paso | Qué es |
-   |---|---|---|
-   | S. Sello | 1 | Sella el holdout. **Se integra primero** |
-   | P. Posición | 1b | La pieza base del simulador: costos, lados, funding, equity |
-   | C. Schema | 5 | La configuración acepta largo y corto |
-   | B. Datos | 2 | Fechas nuevas de SOL y XRP, series externas nuevas y relleno hacia atrás del funding |
+## Lo que aprendió la tanda 0 del protocolo en paralelo
 
-4. Integrar a la rama de a un commit, con `cherry-pick`, suite completa verde y
-   `ruff` después de cada uno.
-5. `security-reviewer` sobre el commit integrado del frente B (toca código de
-   red). Transcribí su reporte, textual, a
-   `docs/reportes_agentes/security-reviewer/` y commitealo.
-6. Con el permiso de push de Santi: subir la rama.
-7. **Frenar.** Reporte de la tanda y esperar a Santi. No sigas con la tanda 1
-   salvo que él lo haya autorizado explícitamente en este chat.
+- **Los agentes comparten el scratchpad.** Dos frentes usaron el mismo nombre
+  de script de mutaciones y uno corrió el del otro, que rompió por un rato un
+  archivo de otro worktree (se restauró; el PM verificó el resultado contra lo
+  integrado). Decile a cada agente que use un subdirectorio propio del
+  scratchpad, con el nombre de su frente, y que no ejecute scripts que no
+  escribió.
+- Los agentes reportan "consultas" que a veces son lecturas del contrato y no
+  dudas que frenen. Separalas antes de elevarlas.
 
 ## Qué no se puede hacer acá (queda para la PC de Santi)
 
@@ -229,14 +267,18 @@ desde lo que dejaste escrito.
 
 ## Lo que no sé o no verifiqué
 
-- **Qué trae este entorno de nube**: versión de Python, si hay red para `pip`,
-  si existen ruedas de TA-Lib. Por eso el primer paso es instalar y correr la
-  suite.
+- **El entorno de nube del 2026-10-07** tenía Python 3.13 y red para `pip`
+  (el lock se instaló entero). No se probó si hay ruedas de TA-Lib: no hizo
+  falta en la tanda 0.
 - Los `since` nuevos de SOL (2021-03-01) y XRP (2020-09-01) salen de fechas de
   listado puestas de memoria. Se confirman al descargar, en la PC.
 - Que FRED sirva `SP500`, `DTB3` y `CPIAUCSL`: no había red al planificar.
 - Los nombres y firmas de los contratos de la sección 2.1 los propuso el
   planificador. El validador revisó signos y unidades, no la arquitectura: eso
   le toca al `design-reviewer` al cerrar la tanda 1.
-- El protocolo de trabajo en paralelo (sección 8) se usa por primera vez en
-  esta tanda. Si algo de ahí no funciona como está escrito, anotalo.
+- El protocolo de trabajo en paralelo (sección 8) se usó por primera vez en la
+  tanda 0; lo que no funcionó como estaba escrito está en "Lo que aprendió la
+  tanda 0". Todavía no se escribió en `docs/ORQUESTADOR_FASES.md`: es un
+  cambio de protocolo y lo decide Santi.
+- Los contratos de 2.1 solo se probaron por separado en cada frente. Recién el
+  test de integración del paso 10 (tanda 2) los prueba juntos.
