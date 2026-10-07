@@ -219,6 +219,15 @@ contrato, para y lo eleva antes de lanzar la tanda.
   necesita datos reales: los tests usan `tmp_path` y datos sintéticos.
 - Sin red, sin instalar, sin `git add -A`. Si algo es ambiguo, para y
   pregunta.
+- **Una carpeta temporal por agente.** Todo archivo de trabajo (scripts de
+  mutación, respaldos, salidas) va en un subdirectorio propio, con el nombre
+  del frente (por ejemplo `<scratchpad>/frente_A/`), que el PM le da en el
+  prompt. El agente no escribe fuera de ese subdirectorio y de su worktree, y
+  no ejecuta scripts que no escribió. Motivo (tanda 0 del exploratorio,
+  2026-10-07): dos frentes guardaron su script de mutaciones con el mismo
+  nombre en la carpeta temporal compartida, uno corrió el del otro, y eso
+  rompió por un rato un archivo del worktree ajeno. Se restauró, pero pudo
+  pasar sin que nadie lo viera.
 
 ### Cómo integra el PM
 

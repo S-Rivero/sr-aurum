@@ -156,9 +156,8 @@ propuesta:
 - **Los agentes comparten el scratchpad.** Dos frentes usaron el mismo nombre
   de script de mutaciones y uno corrió el del otro, que rompió por un rato un
   archivo de otro worktree (se restauró; el PM verificó el resultado contra lo
-  integrado). Decile a cada agente que use un subdirectorio propio del
-  scratchpad, con el nombre de su frente, y que no ejecute scripts que no
-  escribió.
+  integrado). Ya es regla: `docs/ORQUESTADOR_FASES.md`, sección 8, "Una
+  carpeta temporal por agente".
 - Los agentes reportan "consultas" que a veces son lecturas del contrato y no
   dudas que frenen. Separalas antes de elevarlas.
 
