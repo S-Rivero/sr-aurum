@@ -39,7 +39,11 @@ commit de este archivo.
 - **La tanda 2 NO arrancó**: el `design-reviewer` dio tres BLOQUEANTES (sin
   REDISEÑO) y Santi había dicho "si sale bloqueante o rediseño, cortás". Todo
   lo que él tiene que decidir está en
-  `docs/research/exploratorio/DECISIONES_TANDA1.md`.
+  `docs/research/exploratorio/DECISIONES_TANDA1.md`, y el COMO de cada
+  arreglo, con opciones y recomendación, en
+  `docs/research/exploratorio/PLAN_ARREGLOS_TANDA1.md` (paso 9e, borrador sin
+  aprobar). Santi ya decidió: el stop con toque exacto se arregla y las dos
+  funciones informativas se implementan. Lo demás lo termina en la PC.
 - Suite: **1745 verdes y 1 rojo aceptado**,
   `tests/test_indicator_reference.py::test_every_registered_kind_has_a_reference_fixture`
   (el fixture de TA-Lib de la SMA se genera en la PC; pendiente 5 de abajo).
@@ -161,17 +165,24 @@ días).
 
 ## Qué hacer, en orden
 
-1. Armar el entorno y confirmar la suite (arriba).
-2. Presentarle a Santi `docs/research/exploratorio/DECISIONES_TANDA1.md` y
-   esperar su respuesta. No arranques nada antes.
-3. Con su OK: el paso chico de los bloqueantes (y lo que acepte de VALE LA PENA
-   y de las dos funciones que faltan), con `design-reviewer` acotado sobre ese
-   cambio. Después, tanda 2 (G sin las ventanas de SOL y XRP, H1, H2) y tanda 3
-   (calibración 11c, donde se frena siempre).
-4. Modelo por agente (decisión de Santi, plan 6.1 "Ajustes de construcción"):
+1. Armar el entorno y confirmar la suite (arriba). En la PC: `git pull` y la
+   suite con el `.venv`.
+2. Repasar con Santi `docs/research/exploratorio/PLAN_ARREGLOS_TANDA1.md`,
+   sección 6 (seis decisiones), y escribir sus respuestas en ese mismo
+   documento (pasa de borrador a aprobado). No arranques nada antes.
+3. Con el plan aprobado: el paso 9e en dos frentes (A' y E', sección 5 del
+   plan), un commit por arreglo con la suite completa, y `design-reviewer`
+   acotado sobre el 9e.
+4. Sin BLOQUEANTE: tanda 2 (G sin las ventanas de SOL y XRP, H1, H2) y tanda 3
+   (calibración 11c, donde se frena siempre). Santi autorizó las tandas
+   seguidas salvo BLOQUEANTE o REDISEÑO; confirmalo con él al retomar.
+5. Modelo por agente (decisión de Santi, plan 6.1 "Ajustes de construcción"):
    Opus alta en lo que decide resultados, Sonnet en lo que el procedimiento ya
-   resuelve. Costo real de la tanda 1, según `/usage`: Opus ~58 USD, Sonnet
-   ~2,6 USD.
+   resuelve. Costo de la sesión de nube del 2026-10-07 según `/usage`: ~60 USD
+   (Opus ~58, Sonnet ~2,6); Santi confirmó que primero consume los créditos de
+   nube y después el límite normal.
+6. Los pendientes de la PC (checklist de arriba) siguen en pie y son
+   independientes del 9e.
 
 ## Lo que aprendió la tanda 0 del protocolo en paralelo
 

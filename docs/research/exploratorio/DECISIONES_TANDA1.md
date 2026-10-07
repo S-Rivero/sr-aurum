@@ -7,6 +7,12 @@ BLOQUEANTE corta. Nada de esto se resuelve sin Santi. Los reportes enteros:
 `docs/reportes_agentes/design-reviewer/REPORTE_DISENO_EXPLORATORIO_TANDA1_v0.1.md`
 y `docs/reportes_agentes/mutation-tester/REPORTE_MUTACION_EXPLORATORIO_TANDA1_v0.1.md`.
 
+> **Actualizacion 2026-10-07.** Santi decidio arreglar el stop con toque exacto
+> (mutation S05/S18) e implementar las dos funciones informativas. El COMO de
+> cada arreglo, con opciones y recomendacion, esta en
+> `docs/research/exploratorio/PLAN_ARREGLOS_TANDA1.md` (paso 9e), que Santi
+> termina de decidir en su PC.
+
 ## 1. Los tres BLOQUEANTES del design-reviewer (antes de la tanda 2)
 
 Ninguno es un error que hoy cambie un resultado: los tests pasan y el
