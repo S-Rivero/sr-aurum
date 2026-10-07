@@ -81,6 +81,21 @@ ema_trend = IndicatorRule(
 )
 
 
+def _eval_ema_trend_down(df: pd.DataFrame, cfg: dict) -> pd.Series:
+    """Precio bajo la EMA larga -> contexto de tendencia bajista (estado). Espejo de `ema_trend`."""
+    return df["close"] < df[cfg["_cols"]["ema"]]
+
+
+ema_trend_down = IndicatorRule(
+    name="ema_trend_down",
+    category=RuleCategory.TREND,
+    eval_func=_eval_ema_trend_down,
+    pipeline_indicators_func=_pipeline_ema_single,
+    warmup_func=_warmup_ema_single,
+    param_keys=["timeframe", "ema_period"],
+)
+
+
 def _eval_ema_cross_up(df: pd.DataFrame, cfg: dict) -> pd.Series:
     """Golden cross: EMA rapida cruza por encima de la lenta (evento)."""
     return cross_above(df[cfg["_cols"]["ema_fast"]], df[cfg["_cols"]["ema_slow"]])

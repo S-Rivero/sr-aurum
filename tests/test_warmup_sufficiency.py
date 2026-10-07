@@ -114,7 +114,7 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 import sr_aurum.rules  # noqa: F401  -- auto-registro
-from sr_aurum.rules import _adx, _atr, _bb, _ema, _macd, _psar, _rsi, _srsi, _volume, _williams_r
+from sr_aurum.rules import _adx, _atr, _bb, _ema, _macd, _psar, _rsi, _sma, _srsi, _volume, _williams_r
 from sr_aurum.rules.rule_classes import INDICATOR_CALC_CATALOG, RULES_SINGLETONS, IndicatorRule
 
 from .conftest import (
@@ -179,6 +179,7 @@ WARMUP_OF_KIND = {
     ),
     "volume": lambda s: _volume._warmup_volume({"volume_period": s["period"]}),
     "williams_r": lambda s: _williams_r._warmup_williams_r({"williams_r_period": s["period"]}),
+    "sma": lambda s: _sma._warmup_sma({"sma_period": s["period"]}),
 }
 
 KINDS = sorted(INDICATOR_SPECS)
@@ -393,7 +394,7 @@ def test_real_worst_cases_match_their_sources():
 
 
 # Ventanas rolling: la necesidad es exacta, period - 1 velas antes del primer valor.
-WINDOW_KINDS = {"bb", "volume", "williams_r"}
+WINDOW_KINDS = {"bb", "volume", "williams_r", "sma"}
 _WINDOW_STARTS = (1, 7, 100, 333)
 
 
