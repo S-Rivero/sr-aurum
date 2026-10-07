@@ -2315,7 +2315,7 @@ def test_agg_trades_bad_checksum_raises_and_leaves_no_zip(tmp_path):
         _fetch_agg(raw, FakeHttp(routes), today=date(2024, 3, 1))
     assert dump_path(_agg("2024-01"), raw).exists()
     assert not dump_path(_agg("2024-02"), raw).exists()
-    assert [p.name for p in dump_path(_agg("2024-02"), raw).parent.iterdir()] == [
+    assert sorted(p.name for p in dump_path(_agg("2024-02"), raw).parent.iterdir()) == [
         _agg("2024-01").filename,
         _agg("2024-01").filename + ".CHECKSUM",
     ]
