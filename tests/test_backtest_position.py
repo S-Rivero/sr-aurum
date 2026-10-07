@@ -28,7 +28,7 @@ from sr_aurum.backtest import (
     trade_net,
     validate_trade,
 )
-from sr_aurum.backtest.position import REASONS, ExitReason, exit_fill_time
+from sr_aurum.backtest.position import REASONS, ExitReason, exit_fill_time, trade_marks
 
 from .helpers_backtest import funding_events, make_trade, synthetic_ohlcv
 
@@ -420,6 +420,30 @@ def test_equity_without_funding_equals_a_zero_funding_run():
         assert trade_net(f, COST, with_funding=False) == trade_net(u, COST)
     # El funding si cuenta cuando se pide: si no, el test no prueba nada.
     assert not equity_curve(ohlc.index, funded, COST, 0.7).equals(without)
+
+
+@pytest.mark.parametrize("side", ["long", "short"])
+@pytest.mark.parametrize("column", ["close", "adverse"])
+@pytest.mark.parametrize("with_funding", [True, False])
+def test_trade_marks_values_every_row_without_the_exit_cost(side, column, with_funding):
+    """
+    `trade_marks` (mejora a del paso 9e) valua cada fila al precio que se le
+    pasa, sobre el equity al entrar, y en NINGUNA fila resta el costo de salida:
+    la ultima la resuelve quien llama.
+    """
+    ohlc = _ohlc()
+    trade = make_trade(side, ohlc, 2, 7, funding=_events(ohlc, {2: 0.003, 4: -0.001, 6: 0.002}))
+    path, e0, f = trade["path"], 1.3, 0.6
+    marks = trade_marks(trade, path[column], e0, COST, f, with_funding=with_funding)
+    assert isinstance(marks, np.ndarray) and marks.dtype == np.float64 and marks.shape == (len(path),)
+    funding = path["funding"] if with_funding else pd.Series(0.0, index=path.index)
+    expected = [
+        _units_equity(side, e0, f, COST.per_side, trade["entry_price"], price, F, False)
+        for price, F in zip(path[column], funding, strict=True)
+    ]
+    np.testing.assert_allclose(marks, expected, rtol=0, atol=1e-14)
+    with pytest.raises(ValueError, match="prices"):
+        trade_marks(trade, path[column].iloc[:-1], e0, COST, f)
 
 
 @pytest.mark.parametrize("exposure", [0.0, -0.5, 1.0 + 1e-9, 2.0, float("nan"), float("inf")])

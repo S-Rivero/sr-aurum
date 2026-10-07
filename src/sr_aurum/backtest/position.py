@@ -53,6 +53,7 @@ __all__ = [
     "equity_curve",
     "exit_fill_time",
     "funding_path",
+    "trade_marks",
     "trade_net",
     "validate_trade",
 ]
@@ -351,6 +352,45 @@ def trade_net(trade: dict, cost: CostSpec, *, with_funding: bool = True) -> floa
     return (1.0 - c) * (1.0 + trade["gross_pct"] - funding) - c * (1.0 - c) * ratio - 1.0
 
 
+def trade_marks(
+    trade: dict,
+    prices,
+    equity: float,
+    cost: CostSpec,
+    exposure: float,
+    *,
+    with_funding: bool = True,
+) -> np.ndarray:
+    """
+    Valuacion del trade en cada fila de su camino (M2), con equity `E0` al entrar:
+
+        E0 x (1 - f + f x (1 - c) x (1 + s x (precio_t / fill - 1) - s x F_t))
+
+    prices   : un precio por fila del camino, el que se valua: `path["close"]`
+               (el equity al cierre, `equity_curve`) o `path["adverse"]` (el
+               extremo en contra, `adverse_drawdown` de `metrics.py`).
+    equity   : `E0`, el equity al entrar.
+    exposure : `f`. No se valida aca: lo valida quien llama (`equity_curve`).
+
+    Devuelve un array `float64` con una marca por fila. NINGUNA fila resta el
+    costo de salida: la ultima es la valuacion a `prices[-1]` como si la
+    posicion siguiera abierta. Cada llamador resuelve la ultima fila:
+    `equity_curve` la reemplaza por el equity ya salido,
+    `E0 x (1 + f x trade_net)`, y `adverse_drawdown` toma el menor de los dos.
+    `with_funding=False` pone `F_t = 0`. Es la unica copia de esta formula.
+    """
+    path = trade["path"]
+    price = np.asarray(prices, dtype=np.float64)
+    if price.shape != (len(path),):
+        raise ValueError(f"prices tiene {price.shape} valores para {len(path)} filas del camino")
+    c = cost.per_side
+    f = float(exposure)
+    s = SIDES[trade["side"]].sign
+    fill = trade["entry_price"]
+    funding = path["funding"].to_numpy(dtype=np.float64) if with_funding else 0.0
+    return equity * (1.0 - f + f * (1.0 - c) * (1.0 + s * (price / fill - 1.0) - s * funding))
+
+
 def _position(index: pd.Index, label: pd.Timestamp) -> int:
     try:
         position = index.get_loc(label)
@@ -383,9 +423,9 @@ def equity_curve(
 
         E_t = E0 x (1 - f + f x (1 - c) x (1 + s x (close_t / fill - 1) - s x F_t))
 
-    y en la vela de salida se resta el costo sobre el nocional de salida, de
-    modo que el equity al cierre de esa vela es `E0 x (1 + f x trade_net)`;
-    tambien con `end`, que cierra al ultimo cierre. Si una vela deja el equity
+    (`trade_marks`), y en la vela de salida se resta el costo sobre el
+    nocional de salida, de modo que el equity al cierre de esa vela es
+    `E0 x (1 + f x trade_net)`; tambien con `end`, que cierra al ultimo cierre. Si una vela deja el equity
     en cero o menos, vale 0.0 desde esa vela hasta el final y no se aplica
     ningun trade mas. `with_funding=False` pone `F_t = 0`.
     """
@@ -395,7 +435,6 @@ def equity_curve(
     if not (index.is_unique and index.is_monotonic_increasing):
         raise ValueError("el indice de la corrida tiene que ser creciente y sin repetir")
 
-    c = cost.per_side
     f = float(exposure)
     values = np.empty(len(index), dtype=np.float64)
     equity = 1.0
@@ -421,11 +460,7 @@ def equity_curve(
                 )
 
         values[filled:start] = equity
-        s = SIDES[trade["side"]].sign
-        fill = trade["entry_price"]
-        close = path["close"].to_numpy(dtype=np.float64)
-        funding = path["funding"].to_numpy(dtype=np.float64) if with_funding else 0.0
-        marks = equity * (1.0 - f + f * (1.0 - c) * (1.0 + s * (close / fill - 1.0) - s * funding))
+        marks = trade_marks(trade, path["close"], equity, cost, exposure, with_funding=with_funding)
         marks[-1] = equity * (1.0 + f * trade_net(trade, cost, with_funding=with_funding))
         values[start : stop + 1] = marks
 

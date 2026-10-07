@@ -57,7 +57,14 @@ from statistics import NormalDist
 import numpy as np
 import pandas as pd
 
-from sr_aurum.backtest.position import SIDES, CostSpec, equity_curve, exit_fill_time, trade_net
+from sr_aurum.backtest.position import (
+    SIDES,
+    CostSpec,
+    equity_curve,
+    exit_fill_time,
+    trade_marks,
+    trade_net,
+)
 
 __all__ = [
     "adverse_drawdown",
@@ -256,7 +263,7 @@ def adverse_drawdown(index, trades: list[dict], cost: CostSpec, exposure: float 
 
     En cada vela en posicion el equity se valua tambien al extremo adverso del
     camino (`adverse`, con el funding acumulado de la vela), con la misma
-    cuenta de M2. En la vela de salida se toma el menor entre esa valuacion
+    cuenta de M2 (`trade_marks` de `position.py`). En la vela de salida se toma el menor entre esa valuacion
     (sin el costo de salida) y el equity ya salido, y en la vela de un `flip`,
     el menor de los dos trades. La caida se mide contra el maximo del equity al
     cierre de las velas ANTERIORES (y el capital inicial): el extremo de una
@@ -270,19 +277,14 @@ def adverse_drawdown(index, trades: list[dict], cost: CostSpec, exposure: float 
     ruined = np.flatnonzero(close_values <= 0.0)
     end = int(ruined[0]) if ruined.size else len(labels)
 
-    c, f = cost.per_side, float(exposure)
+    f = float(exposure)
     equity = INITIAL_EQUITY
     for trade in trades:
         start = labels.get_loc(trade["entry_time"])
         stop = labels.get_loc(trade["exit_time"])
         if start >= end:
             break
-        s = SIDES[trade["side"]].sign
-        fill = trade["entry_price"]
-        path = trade["path"]
-        adverse = path["adverse"].to_numpy(dtype=np.float64)
-        funding = path["funding"].to_numpy(dtype=np.float64)
-        marks = equity * (1.0 - f + f * (1.0 - c) * (1.0 + s * (adverse / fill - 1.0) - s * funding))
+        marks = trade_marks(trade, trade["path"]["adverse"], equity, cost, exposure)
         after = equity * (1.0 + f * trade_net(trade, cost))
         marks[-1] = min(marks[-1], after)
         low[start : stop + 1] = np.minimum(low[start : stop + 1], marks)
