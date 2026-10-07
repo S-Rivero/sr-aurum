@@ -14,7 +14,7 @@ existir: no hay con que comparar.
 
 Lo que hay aca hoy es la parte de "que hace el precio contra una posicion
 abierta", que es lo que despues vive adentro del SimulatedVenue. Falta todo lo
-demas: ledger, sizing, fees por venue, funding, slippage, fills duales.
+demas: ledger, sizing, CostModel por venue, funding, fills duales.
 
 FLOAT, DECLARADO
 ----------------
@@ -45,18 +45,30 @@ SEMANTICA (research exploratorio, `docs/research/EXPLORATORIO_DISENO.md`, seccio
 - Los lados son un catalogo (`Side` de `position.py`): la aritmetica se escribe
   una vez sobre el signo `s` y las columnas adversa y favorable; el loop no
   pregunta por el lado.
+- Costo por lado (M4): `c = cost.per_side` (fee + slippage) sobre el nocional
+  de cada lado, sin mover el precio de fill. La lista de trades no depende del
+  costo; el costo solo entra al equity y a las stats.
+- Exposicion (M5): fraccion `exposure` del equity en cada trade, en
+  (0, MAX_EXPOSURE]; el resto queda en caja a 0%. No hay apalancamiento.
+- Una posicion abierta en la ultima vela se cierra a su cierre con
+  `reason="end"` (M2): entra al equity, no a las metricas por trade.
+- Equity por vela (M2): es el `equity_curve` de `position.py` sobre las velas
+  desde `trade_start`; aca no hay otra formula de equity. `max_drawdown_pct` es
+  el de esa curva: mark-to-market por vela, contra el capital inicial 1.0.
+- Equity en cero (M2, seccion 5): si un trade deja el equity en cero o menos,
+  la corrida termina ahi. Ese trade se registra entero, el loop no abre otro,
+  y `ruined_at` es la vela donde el equity llego a cero.
 
-Campos de cada trade: los de la seccion 2.1 salvo `path` (`side`,
+Campos de cada trade: exactamente los de la seccion 2.1 (`side`,
 `entry_time` y `exit_time` como etiqueta de la vela donde cae el fill,
-`entry_price`, `exit_price`, `gross_pct`, `funding_pct`, `reason`), mas
-`pnl_pct` (`trade_net` con el fee de la corrida), del que salen las stats.
+`entry_price`, `exit_price`, `gross_pct`, `funding_pct`, `reason` y `path`, el
+camino vela a vela); cada uno pasa `validate_trade` al cerrarse. El neto no se
+guarda: depende del costo, y sale de `trade_net`.
 
 Limitaciones vigentes, explicitas:
 - direction='long', entry='single', sin leverage. Otra cosa levanta NotImplementedError.
-- Sin funding: `funding_pct` vale 0.0 en todo trade.
-- `fee_pct` plano por lado, sin slippage. No distingue maker de taker ni venue.
-- Una posicion abierta al final de los datos no se registra.
-- El drawdown de `stats` es sobre trades cerrados, no mark-to-market.
+- Sin funding: `funding_pct` y la columna `funding` del camino valen 0.0.
+- Costo plano por lado: no distingue maker de taker ni venue.
 """
 
 from __future__ import annotations
@@ -66,19 +78,55 @@ from dataclasses import dataclass, field
 import numpy as np
 import pandas as pd
 
-from sr_aurum.backtest.position import LONG, CostSpec, Side, trade_net
+from sr_aurum.backtest.position import (
+    LONG,
+    MAX_EXPOSURE,
+    CostSpec,
+    Side,
+    equity_curve,
+    trade_net,
+    validate_trade,
+)
 from sr_aurum.config.loader import ResolvedStrategy
 from sr_aurum.pipeline.indicators import populate_indicators
 from sr_aurum.rules.rule_classes import evaluate_tree
 
+# Costo por defecto de la firma (seccion 2): 0,1% de fee por lado, sin slippage.
+DEFAULT_COST = CostSpec(0.001, 0.0)
+
+
+def _empty_equity() -> pd.Series:
+    return pd.Series([], index=pd.DatetimeIndex([]), name="equity", dtype=np.float64)
+
 
 @dataclass(slots=True)
 class BacktestResult:
+    """
+    Lo que devuelve una corrida (seccion 2.1).
+
+    trades     : los trades en orden, con los campos de la seccion 2.1; todos
+                 pasan `validate_trade`. Incluye el `end` si quedo una posicion
+                 abierta al final.
+    equity     : `equity_curve` de la corrida, sobre las velas desde `trade_start`.
+    stats      : resumen para los tests del motor. Las metricas por trade no
+                 cuentan los `end`; el retorno y el drawdown salen de `equity`.
+    *_signal   : condiciones evaluadas por vela. Las del corto son None en
+                 "solo largo" (el corto entra en el paso 8).
+    conflicts  : entradas simultaneas de los dos lados (M7); 0 con un solo lado.
+    ruined_at  : vela donde un trade dejo el equity en cero o menos y la corrida
+                 termino, o None.
+    """
+
     strategy_id: str
     trades: list[dict] = field(default_factory=list)
+    equity: pd.Series = field(default_factory=_empty_equity)
     stats: dict = field(default_factory=dict)
     buy_signal: pd.Series | None = None
     sell_signal: pd.Series | None = None
+    short_entry_signal: pd.Series | None = None
+    short_exit_signal: pd.Series | None = None
+    conflicts: int = 0
+    ruined_at: pd.Timestamp | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -97,18 +145,19 @@ class _Leg:
 
 @dataclass(slots=True)
 class _Open:
-    """La posicion abierta: su lado, el fill de entrada y la etiqueta de esa vela."""
+    """La posicion abierta: su lado, el fill de entrada y la posicion de esa vela."""
 
     leg: _Leg
     entry_price: float
-    entry_time: pd.Timestamp
+    entry_at: int
 
 
 def run_backtest(
     strategy: ResolvedStrategy,
     dfs: dict[str, pd.DataFrame],
-    fee_pct: float = 0.001,
+    cost: CostSpec = DEFAULT_COST,
     *,
+    exposure: float = 1.0,
     trade_start: pd.Timestamp | None = None,
 ) -> BacktestResult:
     """
@@ -117,10 +166,14 @@ def run_backtest(
     strategy    : ResolvedStrategy — salida de config.load_strategy().
     dfs         : { timeframe: DataFrame OHLCV con DatetimeIndex } — debe incluir
                   todos los TFs del arbol, ya con su warmup por delante.
-    fee_pct     : fee por lado (0.001 = 0.1%).
+    cost        : costo por lado, fee + slippage (M4). No mueve los fills.
+    exposure    : fraccion del equity que entra en cada trade, en
+                  (0, MAX_EXPOSURE] (M5). Fuera de rango, ValueError.
     trade_start : etiqueta de la primera vela base cuya senal puede abrir
-                  posicion. None = desde la primera vela.
+                  posicion, y primera vela del equity. None = desde la primera vela.
     """
+    if not (0.0 < exposure <= MAX_EXPOSURE):
+        raise ValueError(f"exposure={exposure!r} fuera de (0, {MAX_EXPOSURE}]")
     spec = strategy.spec
     if spec.direction != "long" or spec.entry != "single" or spec.leverage != 1:
         raise NotImplementedError(
@@ -143,14 +196,17 @@ def run_backtest(
             exit=sell_signal.to_numpy(dtype=bool),
         ),
     )
-    trades = _simulate(df, legs, spec.risk.sl_pct, spec.risk.tp_pct, CostSpec(fee_pct, 0.0))
+    trades, ruined_at = _simulate(df, legs, spec.risk.sl_pct, spec.risk.tp_pct, cost, exposure)
+    equity = equity_curve(df.index[window], trades, cost, exposure)
 
     return BacktestResult(
         strategy_id=spec.strategy_id,
         trades=trades,
-        stats=_compute_stats(trades),
+        equity=equity,
+        stats=_compute_stats(trades, equity, cost),
         buy_signal=buy_signal,
         sell_signal=sell_signal,
+        ruined_at=ruined_at,
     )
 
 
@@ -167,7 +223,7 @@ def _rising_edge(condition: np.ndarray) -> np.ndarray:
 
 
 def _entry_window(index: pd.Index, trade_start: pd.Timestamp | None) -> np.ndarray:
-    """Velas cuya senal puede abrir posicion: etiqueta `>= trade_start` (M6)."""
+    """Velas cuya senal puede abrir posicion, y las del equity: etiqueta `>= trade_start` (M6)."""
     if trade_start is None:
         return np.ones(len(index), dtype=bool)
     return np.asarray(index >= pd.Timestamp(trade_start), dtype=bool)
@@ -179,9 +235,10 @@ def _simulate(
     sl_pct: float | None,
     tp_pct: float | None,
     cost: CostSpec,
-) -> list[dict]:
+    exposure: float,
+) -> tuple[list[dict], pd.Timestamp | None]:
     """
-    Recorre las velas en orden. En cada vela `j`:
+    Recorre las velas en orden y devuelve (trades, ruined_at). En cada vela `j`:
 
     1. Apertura: ejecuta lo que decidio el cierre de `j-1` (salida por senal o
        entrada), al precio `open[j]`.
@@ -189,7 +246,10 @@ def _simulate(
        que entro en esta apertura.
     3. Cierre: decide sobre el estado a ese cierre. Con posicion, si la senal de
        salida pide cerrar; sin posicion, si algun lado tiene flanco de entrada.
-       En la ultima vela no decide nada: no hay apertura siguiente.
+       En la ultima vela no decide nada: no hay apertura siguiente, y una
+       posicion abierta se cierra a su cierre (`end`).
+
+    Si un trade cerrado deja el equity en cero o menos, la corrida termina ahi.
     """
     index = df.index
     n = len(df)
@@ -201,13 +261,20 @@ def _simulate(
     exit_next = False  # el cierre anterior pidio salir por senal
     enter_next: _Leg | None = None  # el cierre anterior pidio entrar de este lado
 
+    def close(at: int, price: float, reason: str) -> pd.Timestamp | None:
+        trade = _trade(position, bars, index, at, price, reason)
+        trades.append(trade)
+        return _ruin(trade, cost, exposure)
+
     for j in range(n):
         # 1. Apertura.
         if exit_next:
-            trades.append(_trade(position, index[j], float(opens[j]), "signal", cost))
+            ruined_at = close(j, float(opens[j]), "signal")
             position = None
+            if ruined_at is not None:
+                return trades, ruined_at
         if enter_next is not None:
-            position = _Open(leg=enter_next, entry_price=float(opens[j]), entry_time=index[j])
+            position = _Open(leg=enter_next, entry_price=float(opens[j]), entry_at=j)
         exit_next, enter_next = False, None
 
         # 2. Ordenes en reposo.
@@ -223,8 +290,10 @@ def _simulate(
                 float(bars[side.favorable][j]),
             )
             if hit is not None:
-                trades.append(_trade(position, index[j], hit[0], hit[1], cost))
+                ruined_at = close(j, hit[0], hit[1])
                 position = None
+                if ruined_at is not None:
+                    return trades, ruined_at
 
         # 3. Cierre: decisiones para la apertura de j+1.
         if j + 1 >= n:
@@ -237,7 +306,10 @@ def _simulate(
             if len(entering) == 1:
                 enter_next = entering[0]
 
-    return trades
+    # Posicion abierta al final: se cierra al ultimo cierre (M2).
+    if position is not None:
+        return trades, close(n - 1, float(bars["close"][n - 1]), "end")
+    return trades, None
 
 
 def _resting_exit(
@@ -268,46 +340,95 @@ def _resting_exit(
     return None
 
 
-def _trade(position: _Open, exit_time: pd.Timestamp, exit_price: float, reason: str, cost: CostSpec) -> dict:
-    """Un trade cerrado, con los campos de la seccion 2.1 menos `path`, y `pnl_pct`."""
+# Columnas de la ultima fila del camino que guardan el extremo de la vela, por
+# motivo de salida (seccion 2.1). En el resto de los casos llevan `exit_price`:
+# el fill ocurre adentro de la vela y no se sabe que paso despues.
+_LAST_ROW_KEEPS_EXTREME = {"adverse": ("tp", "end"), "favorable": ("end",)}
+
+
+def _trade(
+    position: _Open,
+    bars: dict[str, np.ndarray],
+    index: pd.Index,
+    exit_at: int,
+    exit_price: float,
+    reason: str,
+) -> dict:
+    """
+    Un trade cerrado, con los campos de la seccion 2.1 y su camino vela a vela.
+
+    El camino va de la vela de entrada a la de salida inclusive: el cierre de
+    cada vela (en la ultima, `exit_price`), los extremos adverso y favorable del
+    lado (en la ultima, segun el motivo) y el funding acumulado (0 en este paso).
+    """
     side = position.leg.side
+    rows = slice(position.entry_at, exit_at + 1)
+    columns = {
+        "close": bars["close"][rows].copy(),
+        "adverse": bars[side.adverse][rows].copy(),
+        "favorable": bars[side.favorable][rows].copy(),
+    }
+    columns["close"][-1] = exit_price
+    for column, keeps in _LAST_ROW_KEEPS_EXTREME.items():
+        if reason not in keeps:
+            columns[column][-1] = exit_price
+    columns["funding"] = np.zeros(exit_at + 1 - position.entry_at, dtype=np.float64)
+    path = pd.DataFrame(columns, index=index[rows], dtype=np.float64)
+
     trade = {
         "side": side.name,
-        "entry_time": position.entry_time,
-        "exit_time": exit_time,
+        "entry_time": index[position.entry_at],
+        "exit_time": index[exit_at],
         "entry_price": position.entry_price,
         "exit_price": exit_price,
         "gross_pct": float(side.sign * (exit_price / position.entry_price - 1.0)),
-        "funding_pct": 0.0,
+        "funding_pct": float(side.sign * columns["funding"][-1]),
         "reason": reason,
+        "path": path,
     }
-    trade["pnl_pct"] = trade_net(trade, cost)
+    validate_trade(trade)
     return trade
 
 
-def _compute_stats(trades: list[dict]) -> dict:
+def _ruin(trade: dict, cost: CostSpec, exposure: float) -> pd.Timestamp | None:
     """
-    Estadisticas sobre la secuencia de trades cerrados.
+    Vela donde el trade deja el equity en cero o menos, o None.
 
-    OJO: el drawdown es sobre la curva de trades CERRADOS, no mark-to-market.
-    Subestima el drawdown real porque no ve la excursion adversa mientras la
-    posicion sigue abierta. El DD que decide el gate del brief tiene que
-    calcularse sobre equity por vela, no aca.
+    El equity del trade escala con el equity al entrar, que es positivo: si
+    llega a cero no depende de lo que paso antes. Se mira con `equity_curve`
+    sobre el camino del trade solo, para no escribir otra formula de equity.
     """
-    if not trades:
-        return {"n_trades": 0, "win_rate": 0.0, "total_return_pct": 0.0, "max_drawdown_pct": 0.0}
+    marks = equity_curve(trade["path"].index, [trade], cost, exposure)
+    ruined = np.flatnonzero(marks.to_numpy() <= 0.0)
+    return marks.index[ruined[0]] if ruined.size else None
 
-    pnls = np.array([t["pnl_pct"] for t in trades])
-    equity = np.cumprod(1.0 + pnls)
-    running_max = np.maximum.accumulate(equity)
-    drawdown = equity / running_max - 1.0
 
-    return {
-        "n_trades": len(trades),
-        "win_rate": float((pnls > 0).mean()),
-        "total_return_pct": float(equity[-1] - 1.0),
-        "max_drawdown_pct": float(drawdown.min()),
-        "avg_pnl_pct": float(pnls.mean()),
-        "best_pnl_pct": float(pnls.max()),
-        "worst_pnl_pct": float(pnls.min()),
+def _compute_stats(trades: list[dict], equity: pd.Series, cost: CostSpec) -> dict:
+    """
+    Resumen de la corrida.
+
+    `total_return_pct` y `max_drawdown_pct` salen de `equity`: mark-to-market
+    por vela, con la posicion abierta al final incluida y el capital inicial 1.0
+    como primer maximo. El drawdown es negativo o cero. El resto son metricas
+    por trade, sin los `end`, con el neto de `trade_net` a exposicion 1.
+    """
+    values = equity.to_numpy(dtype=np.float64)
+    if values.size:
+        running_max = np.maximum.accumulate(np.concatenate(([1.0], values)))[1:]
+        total_return = float(values[-1] - 1.0)
+        max_drawdown = float((values / running_max - 1.0).min())
+    else:
+        total_return = max_drawdown = 0.0
+
+    nets = np.array([trade_net(t, cost) for t in trades if t["reason"] != "end"])
+    stats = {
+        "n_trades": len(nets),
+        "win_rate": float((nets > 0).mean()) if nets.size else 0.0,
+        "total_return_pct": total_return,
+        "max_drawdown_pct": max_drawdown,
     }
+    if nets.size:
+        stats["avg_pnl_pct"] = float(nets.mean())
+        stats["best_pnl_pct"] = float(nets.max())
+        stats["worst_pnl_pct"] = float(nets.min())
+    return stats
