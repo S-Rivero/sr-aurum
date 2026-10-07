@@ -344,6 +344,18 @@ def test_criterion5_with_a_single_measurable_instrument_is_not_measurable():
     assert not variant_passes(results)
 
 
+def test_criterion5_counts_only_instruments_that_hold_criteria_1_2_and_3():
+    """BTC cumple 1, 2, 4 y 6 pero falla el 3 (timing de verificacion negativo): no cuenta ni se nombra."""
+    btc = _inst(verification={"timing_center": -0.125})
+    results = evaluate_variant(_inputs(BTC=btc, ETH=_inst()), TH)
+    (c5,) = _rows(results, 5)
+    assert (c5.estado, c5.instrumento, c5.valor, c5.umbral, c5.margen) == (NO_PASA, "ETH", 1.0, 2.0, -1.0)
+    assert _one(results, 3, "BTC", "timing_centro").estado == NO_PASA
+    for criterio in (1, 2, 4, 6):
+        assert {r.estado for r in _rows(results, criterio, "BTC")} == {PASA}
+    assert not variant_passes(results)
+
+
 def test_criterion5_with_no_measurable_instrument():
     results = evaluate_variant(_inputs(BTC=_inst(n_trades=0), ETH=_inst(n_trades=1)), TH)
     (c5,) = _rows(results, 5)

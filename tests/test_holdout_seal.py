@@ -247,6 +247,15 @@ def test_post_check_catches_candles_closing_after_the_cutoff(dbs, monkeypatch, t
         load_frames_sealed(dbs.market, VENUE, SYMBOL, [tf], MARKET_START, CUTOFF)
 
 
+def test_post_check_looks_at_the_1m_base_even_when_only_1d_is_requested(dbs, monkeypatch):
+    # Todo timeframe que se le pida despues al cache sale de la base de 1m: un minuto
+    # posterior al corte tiene que frenarse aunque el pedido sea solo ["1d"], cuyas
+    # barras (con un minuto de mas) no cambian.
+    _leaky(monkeypatch, "load_frames", MIN_MS)
+    with pytest.raises(HoldoutViolation, match="1m"):
+        load_frames_sealed(dbs.market, VENUE, SYMBOL, ["1d"], MARKET_START, CUTOFF)
+
+
 def test_post_check_catches_daily_bars_after_the_cutoff(dbs, monkeypatch):
     # Disponible justo en el corte (la del 2023-09-30 con lag 1): vale.
     _leaky(monkeypatch, "read_daily", 1)

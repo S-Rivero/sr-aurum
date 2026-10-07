@@ -378,6 +378,10 @@ def sync_funding(
 
     Los dos rangos se insertan en una sola transaccion (`insert_funding`, con
     su `FundingConflict`): si uno falla, no queda el otro a medias.
+    `FundingConflict` quedo como defensa en profundidad: desde que
+    `fetch_funding_history` rechaza los eventos fuera del rango pedido (arreglo
+    V1 del security-reviewer), los rangos de aca no pisan lo almacenado y esta
+    funcion no llega a dispararlo.
     Idempotente: una segunda corrida no inserta nada.
 
     Tramo vacio hacia atras, decidido a proposito: si la API no tiene nada
