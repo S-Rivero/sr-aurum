@@ -52,6 +52,7 @@ __all__ = [
     "Side",
     "equity_curve",
     "exit_fill_time",
+    "funding_by_candle",
     "funding_path",
     "trade_marks",
     "trade_net",
@@ -170,6 +171,47 @@ _ABS_TOL = 1e-12
 # ---------------------------------------------------------------------------
 
 
+def _check_labels(labels: pd.DatetimeIndex, what: str) -> pd.DatetimeIndex:
+    labels = pd.DatetimeIndex(labels)
+    if len(labels) == 0:
+        raise ValueError(f"{what} no tiene velas")
+    if not (labels.is_unique and labels.is_monotonic_increasing):
+        raise ValueError(f"las etiquetas {what} tienen que ser crecientes y sin repetir")
+    return labels
+
+
+def funding_by_candle(events: pd.Series, labels: pd.DatetimeIndex, end: pd.Timestamp) -> np.ndarray:
+    """
+    Suma de las tasas de funding que caen en cada vela: la regla unica de en
+    que vela cae un evento (seccion 2.1, B2 del paso 9e).
+
+    events : tasas (fraccion, positiva = paga el largo) indexadas por su
+             timestamp real. Vacia (con `DatetimeIndex`) si no hay funding.
+    labels : etiquetas (hora de apertura) de las velas, crecientes.
+    end    : hora hasta la que se cuenta, excluida: el cierre de la ultima
+             vela, o la hora del fill de salida.
+
+    Cuenta cada evento con `labels[0] <= t < end` y lo pone en la ultima vela
+    cuya etiqueta es menor o igual a `t`. Devuelve un array `float64` con una
+    suma por vela (cero en las velas sin eventos). La usan `funding_path` (la
+    tenencia de un trade) y el exceso de timing de `metrics.py` (la serie
+    pasiva de la ventana), para que la estrategia y su pasiva cobren cada
+    evento en la misma vela.
+    """
+    labels = _check_labels(labels, "de las velas")
+    if not isinstance(events.index, pd.DatetimeIndex):
+        raise ValueError("los eventos de funding necesitan un DatetimeIndex")
+    times = events.index
+    inside = np.asarray((times >= labels[0]) & (times < end), dtype=bool)
+    rates = events.to_numpy(dtype=np.float64)[inside]
+    if not np.isfinite(rates).all():
+        raise ValueError("hay tasas de funding no finitas dentro del tramo")
+
+    per_candle = np.zeros(len(labels), dtype=np.float64)
+    np.add.at(per_candle, labels.searchsorted(times[inside], side="right") - 1, rates)
+    return per_candle
+
+
 def funding_path(
     events: pd.Series,
     labels: pd.DatetimeIndex,
@@ -190,17 +232,16 @@ def funding_path(
     t_in, t_out : hora del fill de entrada y de salida (seccion 2.1).
 
     Se cobra todo evento con `t_in <= evento < t_out`. Cae en la vela cuya
-    etiqueta es la ultima menor o igual a el, y suma `tasa x apertura / fill`
-    de esa vela: el nocional valuado a la apertura de la vela que lo contiene.
+    etiqueta es la ultima menor o igual a el (`funding_by_candle`), y suma
+    `tasa x apertura / fill` de esa vela: el nocional valuado a la apertura de
+    la vela que lo contiene. Es decir,
+    `cumsum(funding_by_candle(eventos de [t_in, t_out), labels, t_out) x opens / fill)`.
     """
     labels = pd.DatetimeIndex(labels)
     opens = np.asarray(opens, dtype=np.float64)
     if len(opens) != len(labels):
         raise ValueError(f"opens tiene {len(opens)} valores para {len(labels)} velas")
-    if len(labels) == 0:
-        raise ValueError("el camino no tiene velas")
-    if not (labels.is_unique and labels.is_monotonic_increasing):
-        raise ValueError("las etiquetas del camino tienen que ser crecientes y sin repetir")
+    labels = _check_labels(labels, "del camino")
     if t_in < labels[0]:
         raise ValueError(f"t_in={t_in} es anterior a la primera vela del camino ({labels[0]})")
     if t_out < t_in:
@@ -210,16 +251,10 @@ def funding_path(
     if not isinstance(events.index, pd.DatetimeIndex):
         raise ValueError("los eventos de funding necesitan un DatetimeIndex")
 
-    times = events.index
-    inside = np.asarray((times >= t_in) & (times < t_out), dtype=bool)
-    rates = events.to_numpy(dtype=np.float64)[inside]
-    if not np.isfinite(rates).all():
-        raise ValueError("hay tasas de funding no finitas dentro de la tenencia")
-
-    per_candle = np.zeros(len(labels), dtype=np.float64)
-    candle = labels.searchsorted(times[inside], side="right") - 1
-    np.add.at(per_candle, candle, rates * opens[candle] / entry_price)
-    return np.cumsum(per_candle)
+    # `t_in >= labels[0]`: los eventos desde `t_in` y antes de `t_out` son los
+    # que `funding_by_candle` cuenta con `end = t_out`.
+    held = events[np.asarray(events.index >= t_in, dtype=bool)]
+    return np.cumsum(funding_by_candle(held, labels, t_out) * opens / entry_price)
 
 
 # ---------------------------------------------------------------------------

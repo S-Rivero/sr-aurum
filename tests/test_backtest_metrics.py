@@ -36,11 +36,12 @@ from sr_aurum.backtest.metrics import (
     trade_stats,
     trades_hash,
 )
-from sr_aurum.backtest.position import CostSpec, equity_curve, trade_net
+from sr_aurum.backtest.position import CostSpec, equity_curve, funding_by_candle, trade_net
 
 from .helpers_backtest import funding_events, make_trade, synthetic_ohlcv
 
 ZERO = CostSpec(0.0, 0.0)
+NO_EVENTS = funding_events({})  # una serie sin funding (el oro): vacia, con DatetimeIndex
 COST = CostSpec(0.004, 0.001)  # c = 0,5%: grande a proposito
 CLOSES = [100.0, 102.0, 101.0, 99.0, 103.0, 104.0, 98.0, 100.0, 97.0, 101.0, 105.0, 104.0]
 
@@ -472,36 +473,40 @@ def test_timing_excess_by_hand():
     # Sin costo: el largo va de 100 a 102 y el corto de 102 a 103.
     long = math.log(102 / 100) - (2 / 6) * math.log(108 / 100)
     short = math.log(101 / 102) - (2 / 6) * _sold_by_hand()
-    assert timing_excess(ohlc.index, trades, ZERO, passive, side="long") == pytest.approx(long, abs=1e-14)
-    assert timing_excess(ohlc.index, trades, ZERO, passive, side="short") == pytest.approx(short, abs=1e-14)
-    assert timing_excess(ohlc.index, trades, ZERO, passive) == pytest.approx(long + short, abs=1e-14)
+    window = (ohlc.index, trades, ZERO, ohlc["open"], ohlc["close"], NO_EVENTS)
+    assert timing_excess(*window, side="long") == pytest.approx(long, abs=1e-14)
+    assert timing_excess(*window, side="short") == pytest.approx(short, abs=1e-14)
+    assert timing_excess(*window) == pytest.approx(long + short, abs=1e-14)
 
     # Con costo: el largo rinde (1 - c)^2 X y el corto (1 - c)(2 - (1 + c) X).
     c = COST.per_side
     long_c = math.log((1 - c) ** 2 * 102 / 100) - (2 / 6) * math.log(108 / 100)
     short_c = math.log((1 - c) * (2 - (1 + c) * 103 / 102)) - (2 / 6) * _sold_by_hand()
-    assert timing_excess(ohlc.index, trades, COST, passive) == pytest.approx(long_c + short_c, abs=1e-14)
+    assert timing_excess(ohlc.index, trades, COST, ohlc["open"], ohlc["close"], NO_EVENTS) == pytest.approx(
+        long_c + short_c, abs=1e-14
+    )
 
 
 def test_timing_excess_includes_end_trades():
     """Un `end` esta en el equity: entra en `L_regla` y en `f_largo`."""
     ohlc = _ohlc(_SIX)
     trade = make_trade("long", ohlc, 2, 5, reason="end")  # de 104 al ultimo cierre, 108
-    passive = passive_log_returns(ohlc["open"], ohlc["close"])
     expected = math.log(108 / 104) - (4 / 6) * math.log(108 / 100)
-    assert timing_excess(ohlc.index, [trade], ZERO, passive) == pytest.approx(expected, abs=1e-14)
+    assert timing_excess(ohlc.index, [trade], ZERO, ohlc["open"], ohlc["close"], NO_EVENTS) == pytest.approx(
+        expected, abs=1e-14
+    )
 
 
 def test_timing_excess_by_side_sums_to_total():
     ohlc = _ohlc()
     events = funding_events({ohlc.index[k]: 0.001 * (-1) ** k for k in range(len(ohlc))})
     trades = _flip_and_end(ohlc, events)
-    passive = passive_log_returns(ohlc["open"], ohlc["close"], events.to_numpy())
-    total = timing_excess(ohlc.index, trades, COST, passive)
-    by_side = sum(timing_excess(ohlc.index, trades, COST, passive, side=s) for s in ("long", "short"))
+    window = (ohlc.index, trades, COST, ohlc["open"], ohlc["close"], events)
+    total = timing_excess(*window)
+    by_side = sum(timing_excess(*window, side=s) for s in ("long", "short"))
     assert by_side == pytest.approx(total, abs=1e-14)
     with pytest.raises(ValueError, match="side"):
-        timing_excess(ohlc.index, trades, COST, passive, side="flat")
+        timing_excess(*window, side="flat")
 
 
 def test_timing_excess_is_minus_inf_after_a_wipeout():
@@ -510,9 +515,11 @@ def test_timing_excess_is_minus_inf_after_a_wipeout():
     opens = [100.0, 100.0, 100.0, 250.0, 250.0, 250.0, 240.0, 260.0]
     ohlc = synthetic_ohlcv(closes, opens=opens)
     trades = [make_trade("short", ohlc, 1, 3, reason="liq", exit_price=250.0), make_trade("long", ohlc, 5, 7)]
-    passive = passive_log_returns(ohlc["open"], ohlc["close"])
     for side in (None, "long", "short"):
-        assert timing_excess(ohlc.index, trades, COST, passive, side=side) == -math.inf
+        assert (
+            timing_excess(ohlc.index, trades, COST, ohlc["open"], ohlc["close"], NO_EVENTS, side=side)
+            == -math.inf
+        )
 
 
 def test_timing_excess_is_minus_inf_when_a_mark_wipes_the_equity():
@@ -520,11 +527,80 @@ def test_timing_excess_is_minus_inf_when_a_mark_wipes_the_equity():
     ohlc = synthetic_ohlcv([100.0, 100.0, 150.0, 205.0, 120.0, 90.0, 80.0])
     trade = make_trade("short", ohlc, 1, 6)
     assert trade_net(trade, COST) > 0
-    passive = passive_log_returns(ohlc["open"], ohlc["close"])
-    assert timing_excess(ohlc.index, [trade], COST, passive) == -math.inf
+    assert timing_excess(ohlc.index, [trade], COST, ohlc["open"], ohlc["close"], NO_EVENTS) == -math.inf
 
 
-def _random_world(rng: np.random.Generator, n: int) -> tuple[pd.DataFrame, np.ndarray, list[dict]]:
+def test_timing_excess_builds_the_passive_with_funding_by_candle():
+    """
+    B2 del paso 9e: la pasiva sale de los eventos con `funding_by_candle`
+    hasta el cierre de la ultima vela de la ventana. Un evento dentro de la
+    ultima vela cuenta; uno en su cierre, no.
+    """
+    ohlc = _ohlc()
+    trades = _flip_and_end(ohlc)
+    end = ohlc.index[-1] + pd.Timedelta("1h")
+    events = funding_events(
+        {
+            ohlc.index[0]: 0.003,
+            ohlc.index[2] + pd.Timedelta("20min"): -0.002,
+            ohlc.index[-1] + pd.Timedelta("59min"): 0.004,  # dentro de la ultima vela
+            end: 0.5,  # en el cierre de la ventana: no cuenta
+        }
+    )
+    by_candle = np.zeros(len(ohlc))
+    by_candle[[0, 2, -1]] = [0.003, -0.002, 0.004]
+    L_bought, L_sold = passive_log_returns(ohlc["open"], ohlc["close"], by_candle)
+    f_long, f_short = side_fractions(ohlc.index, trades)
+    for side, passive in (("long", f_long * L_bought), ("short", f_short * L_sold)):
+        rule = sum(math.log1p(trade_net(t, COST)) for t in trades if t["side"] == side)
+        assert timing_excess(
+            ohlc.index, trades, COST, ohlc["open"], ohlc["close"], events, side=side
+        ) == pytest.approx(rule - passive, abs=1e-14)
+
+
+def test_timing_excess_without_funding_ignores_the_events():
+    """
+    Mejora d del paso 9e: con `with_funding=False` la pasiva va sin funding,
+    sean cuales sean los eventos: la mezcla de una pasiva con funding y una
+    regla sin funding ya no se puede armar.
+    """
+    ohlc = _ohlc()
+    events = funding_events({ohlc.index[k]: 0.002 for k in range(len(ohlc))})
+    trades = _flip_and_end(ohlc, events)
+    prices = (ohlc["open"], ohlc["close"])
+    for side in (None, "long", "short"):
+        without = timing_excess(ohlc.index, trades, COST, *prices, events, side=side, with_funding=False)
+        for other in (NO_EVENTS, None, funding_events({ohlc.index[3]: 0.5})):
+            assert (
+                timing_excess(ohlc.index, trades, COST, *prices, other, side=side, with_funding=False)
+                == without
+            )
+        # Lo que tiene que dar: la pasiva sin funding y los netos sin funding.
+        L_bought, L_sold = passive_log_returns(*prices)
+        f_long, f_short = side_fractions(ohlc.index, trades)
+        expected = 0.0
+        for name, passive in (("long", f_long * L_bought), ("short", f_short * L_sold)):
+            if side in (None, name):
+                rule = sum(
+                    math.log1p(trade_net(t, COST, with_funding=False)) for t in trades if t["side"] == name
+                )
+                expected += rule - passive
+        assert without == pytest.approx(expected, abs=1e-14)
+    with pytest.raises(ValueError, match="eventos"):
+        timing_excess(ohlc.index, trades, COST, *prices, None)
+
+
+def test_timing_excess_needs_one_price_per_candle_of_the_window():
+    ohlc = _ohlc()
+    with pytest.raises(ValueError, match="ventana"):
+        timing_excess(ohlc.index, [], COST, ohlc["open"].iloc[1:], ohlc["close"].iloc[1:], NO_EVENTS)
+    with pytest.raises(ValueError, match="ventana"):
+        timing_excess(
+            ohlc.index, [], COST, ohlc["open"].iloc[1:], ohlc["close"].iloc[1:], None, with_funding=False
+        )
+
+
+def _random_world(rng: np.random.Generator, n: int) -> tuple[pd.DataFrame, pd.Series, np.ndarray, list[dict]]:
     """
     Una serie de 1h sin deriva (retorno aritmetico de media cero, desvio 0,2%),
     funding cada 8 h en la etiqueta de la vela (0,3% por evento: exagerado a
@@ -555,7 +631,7 @@ def _random_world(rng: np.random.Generator, n: int) -> tuple[pd.DataFrame, np.nd
         trades.append(
             make_trade(side, ohlc, start, stop, reason="flip" if flip else "signal", funding=events)
         )
-    return ohlc, by_candle, trades
+    return ohlc, events, by_candle, trades
 
 
 def test_timing_excess_of_random_entries_is_zero_mean():
@@ -574,11 +650,15 @@ def test_timing_excess_of_random_entries_is_zero_mean():
     excess = {None: [], "long": [], "short": []}
     sides = set()
     for _ in range(12):
-        ohlc, by_candle, trades = _random_world(rng, 400)
+        ohlc, events, by_candle, trades = _random_world(rng, 400)
         sides |= {t["side"] for t in trades}
-        passive = passive_log_returns(ohlc["open"], ohlc["close"], by_candle)
+        # La pasiva que arma timing_excess cobra cada evento en la vela de su etiqueta.
+        end = ohlc.index[-1] + pd.Timedelta("1h")
+        np.testing.assert_array_equal(funding_by_candle(events, ohlc.index, end), by_candle)
         for side, values in excess.items():
-            values.append(timing_excess(ohlc.index, trades, ZERO, passive, side=side))
+            values.append(
+                timing_excess(ohlc.index, trades, ZERO, ohlc["open"], ohlc["close"], events, side=side)
+            )
     assert sides == {"long", "short"}
     for side, values in excess.items():
         values = np.asarray(values)
@@ -856,19 +936,20 @@ def test_long_without_funding_reuses_the_trades():
     unfunded = _flip_and_end(ohlc)
     assert trades_hash(funded) == trades_hash(unfunded)
 
-    passive = passive_log_returns(ohlc["open"], ohlc["close"])
-    passive_funded = passive_log_returns(ohlc["open"], ohlc["close"], events.to_numpy())
+    prices = (ohlc["open"], ohlc["close"])
     for side in ("long", None):
         assert trade_stats(funded, COST, side=side, with_funding=False) == trade_stats(
             unfunded, COST, side=side
         )
         assert timing_excess(
-            ohlc.index, funded, COST, passive, side=side, with_funding=False
-        ) == pytest.approx(timing_excess(ohlc.index, unfunded, COST, passive, side=side), abs=1e-15)
+            ohlc.index, funded, COST, *prices, events, side=side, with_funding=False
+        ) == pytest.approx(
+            timing_excess(ohlc.index, unfunded, COST, *prices, NO_EVENTS, side=side), abs=1e-15
+        )
         # Y el funding si pesa cuando se lo pide: si no, el test no prueba nada.
         assert trade_stats(funded, COST, side=side) != trade_stats(unfunded, COST, side=side)
-        assert timing_excess(ohlc.index, funded, COST, passive_funded, side=side) != pytest.approx(
-            timing_excess(ohlc.index, unfunded, COST, passive, side=side), abs=1e-6
+        assert timing_excess(ohlc.index, funded, COST, *prices, events, side=side) != pytest.approx(
+            timing_excess(ohlc.index, unfunded, COST, *prices, NO_EVENTS, side=side), abs=1e-6
         )
     for log in (False, True):
         assert breakeven_cost(funded, log=log, with_funding=False) == breakeven_cost(unfunded, log=log)

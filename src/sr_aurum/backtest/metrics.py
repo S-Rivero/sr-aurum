@@ -62,6 +62,7 @@ from sr_aurum.backtest.position import (
     CostSpec,
     equity_curve,
     exit_fill_time,
+    funding_by_candle,
     trade_marks,
     trade_net,
 )
@@ -382,6 +383,11 @@ def passive_log_returns(opens, closes, funding_by_candle=None) -> tuple[float, f
     `funding_by_candle` la suma de las tasas de los eventos de cada vela (cero
     sin funding). El piso 0,1 es el stop de liquidacion del corto.
 
+    `funding_by_candle` se arma con `funding_by_candle` de `position.py`, la
+    misma regla con la que los trades cobran cada evento: si no, la estrategia
+    y su pasiva cobran el funding en velas distintas. `timing_excess` la arma
+    asi por dentro; esta funcion queda publica para el reporte.
+
     Si un termino de `L_comprada` no es positivo el logaritmo no existe (haria
     falta una caida de casi 100% dentro de una vela con funding positivo): es
     `ValueError`, no se recorta.
@@ -441,7 +447,9 @@ def timing_excess(
     index,
     trades: list[dict],
     cost: CostSpec,
-    passive: tuple[float, float],
+    opens,
+    closes,
+    events: pd.Series | None,
     *,
     side: str | None = None,
     with_funding: bool = True,
@@ -453,17 +461,41 @@ def timing_excess(
 
     `L_regla` es el retorno logaritmico neto de la regla a exposicion 1, con
     costos y (salvo `with_funding=False`) funding: la suma de `log(1 + neto)`
-    de sus trades, `end` incluidos. `passive` es el par de
-    `passive_log_returns` sobre las velas de la misma ventana; con
-    `with_funding=False` corresponde pasarlo calculado sin funding. Por lado:
-    `L_largo - f_largo x L_comprada` o `L_corto - f_corto x L_vendida`; los dos
-    suman el total.
+    de sus trades, `end` incluidos. Por lado: `L_largo - f_largo x L_comprada`
+    o `L_corto - f_corto x L_vendida`; los dos suman el total.
+
+    La pasiva se arma aca adentro (B2 y mejora d del paso 9e), para que no
+    pueda quedar con otro funding que la regla:
+
+        passive_log_returns(opens, closes, funding_by_candle(events, index, end))
+
+    con `opens` y `closes` las de las velas de `index` (la ventana) y `end` el
+    cierre de la ultima vela de la ventana: su etiqueta mas la duracion de la
+    vela base (`_candle`, la menor distancia entre etiquetas). `events` son los
+    eventos de funding de la corrida (una `Series` vacia con `DatetimeIndex` si
+    la serie no tiene funding, como el oro). Con `with_funding=False` la pasiva
+    va sin funding y `events` no se lee.
 
     Si la corrida termino con el equity en cero (en `equity_curve` a
     exposicion 1, con el mismo `with_funding`), devuelve `-inf`, para el total
     y para cada lado.
     """
     _check_side(side)
+    index = pd.DatetimeIndex(index)
+    if len(index) == 0:
+        raise ValueError("la ventana no tiene velas")
+    if not (len(opens) == len(closes) == len(index)):
+        raise ValueError(
+            f"opens ({len(opens)}) y closes ({len(closes)}) tienen que tener una vela por etiqueta "
+            f"de la ventana ({len(index)})"
+        )
+    if with_funding:
+        if events is None:
+            raise ValueError("con with_funding=True hacen falta los eventos (una Series vacia si no hay)")
+        by_candle = funding_by_candle(events, index, index[-1] + _candle(index))
+    else:
+        by_candle = None
+    passive = passive_log_returns(opens, closes, by_candle)
     passive_by_side = dict(zip(("long", "short"), passive, strict=True))
     fractions = dict(zip(("long", "short"), side_fractions(index, trades), strict=True))
     equity = equity_curve(index, trades, cost, 1.0, with_funding=with_funding)

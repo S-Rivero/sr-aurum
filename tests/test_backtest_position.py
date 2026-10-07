@@ -28,7 +28,13 @@ from sr_aurum.backtest import (
     trade_net,
     validate_trade,
 )
-from sr_aurum.backtest.position import REASONS, ExitReason, exit_fill_time, trade_marks
+from sr_aurum.backtest.position import (
+    REASONS,
+    ExitReason,
+    exit_fill_time,
+    funding_by_candle,
+    trade_marks,
+)
 
 from .helpers_backtest import funding_events, make_trade, synthetic_ohlcv
 
@@ -177,6 +183,96 @@ def test_positive_funding_long_pays_short_receives():
     short = make_trade("short", ohlc, 1, 5, funding=events)
     assert long["funding_pct"] > 0 > short["funding_pct"]
     assert long["funding_pct"] == pytest.approx(-short["funding_pct"])
+
+
+def test_funding_by_candle_places_each_event_in_the_last_candle_at_or_before_it():
+    """
+    B2 del paso 9e: la regla unica. Cuenta `labels[0] <= t < end`; un evento
+    entre etiquetas cae en la vela anterior, y los de una misma vela suman.
+    """
+    labels = pd.date_range("2024-01-01", periods=4, freq="1h", tz="UTC")
+    end = labels[-1] + pd.Timedelta("1h")
+    events = funding_events(
+        {
+            labels[0] - pd.Timedelta("1us"): 1.0,  # antes de labels[0]: no cuenta
+            labels[0]: 0.001,  # borde izquierdo: cuenta, vela 0
+            labels[1] + pd.Timedelta("30min"): 0.002,  # entre la 1 y la 2: vela 1
+            labels[1] + pd.Timedelta("45min"): 0.004,  # la misma vela: suma
+            end - pd.Timedelta("1us"): 0.0005,  # justo antes de `end`: ultima vela
+            end: 1.0,  # `end` excluido
+        }
+    )
+    np.testing.assert_array_equal(
+        funding_by_candle(events, labels, end), np.array([0.001, 0.002 + 0.004, 0.0, 0.0005])
+    )
+    # Con `end` antes, el ultimo evento ya no cuenta: `end` manda, no la ultima etiqueta.
+    np.testing.assert_array_equal(
+        funding_by_candle(events, labels, labels[-1]), np.array([0.001, 0.002 + 0.004, 0.0, 0.0])
+    )
+    # Desordenados da lo mismo.
+    np.testing.assert_array_equal(
+        funding_by_candle(events.iloc[::-1], labels, end), funding_by_candle(events, labels, end)
+    )
+
+
+def test_funding_by_candle_without_events_is_zero():
+    """Una serie sin funding (el oro) es una Series vacia con DatetimeIndex: ceros, no un error."""
+    labels = pd.date_range("2024-01-01", periods=3, freq="1D", tz="UTC")
+    by_candle = funding_by_candle(funding_events({}), labels, labels[-1] + pd.Timedelta("1D"))
+    assert by_candle.dtype == np.float64
+    np.testing.assert_array_equal(by_candle, np.zeros(3))
+
+
+def test_funding_by_candle_rejects_what_it_cannot_place():
+    labels = pd.date_range("2024-01-01", periods=2, freq="1h", tz="UTC")
+    end = labels[-1] + pd.Timedelta("1h")
+    with pytest.raises(ValueError, match="no finitas"):
+        funding_by_candle(funding_events({labels[1]: float("nan")}), labels, end)
+    # Un NaN fuera del tramo no molesta: no se cuenta.
+    outside = funding_events({end: float("nan")})
+    np.testing.assert_array_equal(funding_by_candle(outside, labels, end), [0.0, 0.0])
+    with pytest.raises(ValueError, match="DatetimeIndex"):
+        funding_by_candle(pd.Series([0.001], index=[0]), labels, end)
+    with pytest.raises(ValueError, match="crecientes"):
+        funding_by_candle(funding_events({}), labels[::-1], end)
+    with pytest.raises(ValueError, match="no tiene velas"):
+        funding_by_candle(funding_events({}), labels[:0], end)
+
+
+def _funding_path_per_event(events, labels, opens, entry_price, t_in, t_out) -> np.ndarray:
+    """La cuenta de `funding_path` antes del paso 9e, evento por evento, como referencia."""
+    per_candle = np.zeros(len(labels))
+    for t, rate in events.items():
+        if t_in <= t < t_out:
+            k = int(labels.searchsorted(t, side="right")) - 1
+            per_candle[k] += rate * opens[k] / entry_price
+    return np.cumsum(per_candle)
+
+
+@pytest.mark.parametrize("reason", ["signal", "sl"])
+def test_funding_path_is_funding_by_candle_on_the_holding(reason):
+    """
+    `funding_path` es `cumsum(funding_by_candle(eventos de [t_in, t_out), labels, t_out)
+    x opens / fill)`, y da lo mismo que la cuenta evento por evento de antes,
+    con varios eventos por vela (velas de 1d y funding cada 8 h).
+    """
+    labels = pd.date_range("2024-01-01", periods=5, freq="1D", tz="UTC")
+    opens = np.array([100.0, 103.0, 97.0, 110.0, 105.0])
+    events = funding_events(
+        {t: 0.0001 * (1 + k % 4) for k, t in enumerate(pd.date_range("2023-12-31", periods=21, freq="8h"))}
+    )
+    t_in = labels[1]
+    t_out = labels[-1] if reason == "signal" else labels[-1] + pd.Timedelta("1D")
+    path_labels, path_opens = labels[1:], opens[1:]
+    F = funding_path(events, path_labels, path_opens, 103.0, t_in, t_out)
+
+    held = events[(events.index >= t_in) & (events.index < t_out)]
+    np.testing.assert_array_equal(
+        F, np.cumsum(funding_by_candle(held, path_labels, t_out) * path_opens / 103.0)
+    )
+    reference = _funding_path_per_event(events, path_labels, path_opens, 103.0, t_in, t_out)
+    np.testing.assert_allclose(F, reference, rtol=1e-14, atol=1e-18)
+    assert np.count_nonzero(np.diff(np.concatenate(([0.0], F)))) >= 3  # el test no es trivial
 
 
 def test_funding_path_rejects_inputs_it_cannot_place():
