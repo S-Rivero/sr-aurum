@@ -10,6 +10,8 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
+from sr_aurum.data.candles import SCALE
+from sr_aurum.data.external import DailyBar, ExternalFrequencyError, select_daily
 from sr_aurum.data.manifest import (
     ExternalSeries,
     KnownGapEntry,
@@ -18,6 +20,7 @@ from sr_aurum.data.manifest import (
     load_known_gaps,
     load_universe,
 )
+from sr_aurum.data.timeframes import day_ms
 
 _CONFIG = Path(__file__).resolve().parent.parent / "config" / "data"
 
@@ -211,6 +214,17 @@ def test_shipped_yamls_load():
     assert (gold.role, gold.daily_since) == ("gold_validation", date(1969, 6, 2))
 
 
+def test_shipped_universe_has_the_longer_history_of_sol_and_xrp():
+    """A3 (EXPLORATORIO_DISENO.md, seccion 1.3): mas historia, en spot y en perpetuo."""
+    since = {(e.venue, e.symbol): e.since for e in load_universe(_CONFIG / "universe.yaml")}
+    assert {k: v for k, v in since.items() if k[1] in {"SOLUSDT", "XRPUSDT"}} == {
+        ("spot", "SOLUSDT"): date(2021, 3, 1),
+        ("usdm_perp", "SOLUSDT"): date(2021, 3, 1),
+        ("spot", "XRPUSDT"): date(2020, 9, 1),
+        ("usdm_perp", "XRPUSDT"): date(2020, 9, 1),
+    }
+
+
 # ---------------------------------------------------------------------------
 # ExternalSeries
 # ---------------------------------------------------------------------------
@@ -310,7 +324,8 @@ def test_publication_lag_defaults_to_one_and_zero_is_look_ahead():
 def test_shipped_weekly_series_have_lag_14_and_market_close_series_lag_1():
     """
     Lags conservadores, sin medir (seccion 11): 14 para las publicaciones
-    semanales (H.10 de la Fed y EIA), 1 para los cierres de mercado.
+    semanales (H.10 de la Fed y EIA), 45 para el IPC mensual y 1 para los
+    cierres de mercado.
     """
     lags = {e.symbol: e.publication_lag_days for e in load_external(_CONFIG / "external.yaml")}
     weekly = {
@@ -325,5 +340,42 @@ def test_shipped_weekly_series_have_lag_14_and_market_close_series_lag_1():
         "DHHNGSP",
     }
     assert {s for s, lag in lags.items() if lag == 14} == weekly
-    assert all(lag == 1 for s, lag in lags.items() if s not in weekly)
+    assert lags["CPIAUCSL"] == 45
+    assert all(lag == 1 for s, lag in lags.items() if s not in weekly | {"CPIAUCSL"})
     assert "^SPX" not in lags  # renombrado por Stooq, ver external.yaml
+
+
+def test_shipped_control_series_of_the_exploratorio():
+    """
+    S13 (EXPLORATORIO_DISENO.md, seccion 4): benchmarks de FRED como
+    `control`, sin tocar el codigo. Ninguna cuenta como crossval.
+    """
+    external = {(e.source, e.symbol): e for e in load_external(_CONFIG / "external.yaml")}
+    got = {
+        s: (e.kind, e.role, e.daily_since, e.max_gap_days, e.publication_lag_days)
+        for (src, s), e in external.items()
+        if src == "fred" and s in {"SP500", "DTB3", "CPIAUCSL"}
+    }
+    assert got == {
+        "SP500": ("price", "control", None, 10, 1),
+        "DTB3": ("yield", "control", None, 10, 1),
+        "CPIAUCSL": ("level", "control", None, 35, 45),
+    }
+
+
+def test_shipped_monthly_cpi_passes_the_frequency_check():
+    """
+    CPIAUCSL es mensual y va fechada el dia 1: el salto mas largo es de 31
+    dias (enero a febrero, julio a agosto, diciembre a enero), dentro de su
+    `max_gap_days`. Un mes faltante (59 a 62 dias) no pasa.
+    """
+    (cpi,) = [e for e in load_external(_CONFIG / "external.yaml") if e.symbol == "CPIAUCSL"]
+    months = [date(y, m, 1) for y in range(1947, 2027) for m in range(1, 13)]
+    bars = [DailyBar(day_ms(d), None, None, None, 100 * SCALE) for d in months]
+    sel = select_daily(
+        bars, series="fred:CPIAUCSL", daily_since=cpi.daily_since, max_gap_days=cpi.max_gap_days
+    )
+    assert (len(sel.bars), sel.rows_discarded) == (len(months), 0)
+    missing = [b for b in bars if b.date_ms != day_ms(date(2000, 6, 1))]
+    with pytest.raises(ExternalFrequencyError, match="61 dias entre 2000-05-01 y 2000-07-01"):
+        select_daily(missing, series="fred:CPIAUCSL", daily_since=None, max_gap_days=cpi.max_gap_days)

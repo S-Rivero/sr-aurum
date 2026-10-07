@@ -327,21 +327,61 @@ def interval_changes(conn: sqlite3.Connection, venue: str, symbol: str) -> pd.Da
     return pd.DataFrame(rows, columns=["from_ms", "to_ms", "hours"])
 
 
-def _last_funding_ms(conn: sqlite3.Connection, venue: str, symbol: str) -> int | None:
-    return conn.execute(
-        "SELECT max(funding_time_ms) FROM funding WHERE venue = ? AND symbol = ?", (venue, symbol)
-    ).fetchone()[0]
+def _funding_bounds(conn: sqlite3.Connection, venue: str, symbol: str) -> tuple[int | None, int | None]:
+    """(primer, ultimo) `funding_time_ms` almacenado; (None, None) sin eventos."""
+    first, last = conn.execute(
+        "SELECT min(funding_time_ms), max(funding_time_ms) FROM funding WHERE venue = ? AND symbol = ?",
+        (venue, symbol),
+    ).fetchone()
+    return first, last
+
+
+def _sync_ranges(
+    first_ms: int | None, last_ms: int | None, *, since_ms: int, now_ms: int
+) -> list[tuple[int, int]]:
+    """
+    Rangos `[desde, hasta]` a pedir (inclusivos, como `endTime` de la API):
+    sin eventos, `[since, now]`; con eventos, hacia atras
+    `[since, primero - 1]` y hacia adelante `[ultimo + 1, now]`. Un rango
+    con `desde > hasta` no se pide.
+    """
+    if first_ms is None or last_ms is None:
+        candidates = [(since_ms, now_ms)]
+    else:
+        candidates = [(since_ms, min(first_ms - 1, now_ms)), (last_ms + 1, now_ms)]
+    return [(a, b) for a, b in candidates if a <= b]
 
 
 def sync_funding(
     conn: sqlite3.Connection, symbol: str, *, since_ms: int, http: Fetcher, now_ms: int
 ) -> InsertReport:
-    """Trae lo que falta desde el ultimo evento almacenado (+1) o desde `since_ms`, hasta `now_ms`."""
-    last = _last_funding_ms(conn, FUNDING_VENUE, symbol)
-    start = since_ms if last is None else last + 1
-    if start > now_ms:
-        return InsertReport(inserted=0, skipped_identical=0)
-    events = fetch_funding_history(symbol, start, now_ms, http=http)
+    """
+    Trae lo que falta de `[since_ms, now_ms]` por los dos bordes de lo
+    almacenado: hacia atras, de `since_ms` al primer evento (lo que falta
+    cuando el `since` del universo se adelanto despues de una sincronizacion),
+    y hacia adelante, del ultimo evento a `now_ms`. Con la base vacia, un solo
+    rango `[since_ms, now_ms]`. Si `since_ms` es igual o posterior al primer
+    evento, no hay tramo hacia atras (lo guardado antes de `since_ms` no se
+    borra). Un hueco ENTRE el primer y el ultimo evento no se busca: el store
+    se llena siempre por los bordes.
+
+    Los dos rangos se insertan en una sola transaccion (`insert_funding`, con
+    su `FundingConflict`): si uno falla, no queda el otro a medias.
+    Idempotente: una segunda corrida no inserta nada.
+
+    Tramo vacio hacia atras, decidido a proposito: si la API no tiene nada
+    antes del primer evento (el perpetuo se listo despues del `since`, como
+    BTCUSDT con `since` 2019-09-08 y primer funding el 2019-09-10), cada
+    corrida vuelve a pedir `[since_ms, primero - 1]` y recibe una lista vacia.
+    Cuesta un GET publico de una pagina por simbolo y corrida. No se guarda
+    una marca de "ya se pidio": el store no afirma que algo no existe, eso lo
+    responde la API cada vez (invariante 4). Donde arranca de verdad cada
+    serie lo muestra el CLI: el primer tramo de `interval_changes`.
+    """
+    first, last = _funding_bounds(conn, FUNDING_VENUE, symbol)
+    events: list[FundingEvent] = []
+    for start, end in _sync_ranges(first, last, since_ms=since_ms, now_ms=now_ms):
+        events.extend(fetch_funding_history(symbol, start, end, http=http))
     return insert_funding(conn, FUNDING_VENUE, symbol, events)
 
 

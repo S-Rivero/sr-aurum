@@ -330,6 +330,112 @@ def test_sync_funding_resumes_after_last_event(conn):
     assert api.calls[-1]["startTime"] == times[5] + 1
 
 
+def _ranges(api: FakeFapi) -> list[tuple[int, int]]:
+    return [(c["startTime"], c["endTime"]) for c in api.calls]
+
+
+def _stored_times(conn, symbol: str = "BTCUSDT") -> list[int]:
+    return [
+        r[0]
+        for r in conn.execute(
+            "SELECT funding_time_ms FROM funding WHERE venue = ? AND symbol = ? ORDER BY funding_time_ms",
+            (FUNDING_VENUE, symbol),
+        )
+    ]
+
+
+def test_sync_funding_backfills_before_the_first_stored_event(conn):
+    """
+    Paso 2 del exploratorio: la base ya tiene funding desde una fecha y el
+    `since` se adelanta. Se baja lo que falta antes del primer evento y lo
+    nuevo despues del ultimo, cada tramo con su rango; nada se duplica y la
+    segunda corrida no inserta ni pide nada.
+    """
+    times = [_T0 + i * 8 * _H for i in range(12)]
+    api = FakeFapi(times)
+    sync_funding(conn, "BTCUSDT", since_ms=times[4], http=api, now_ms=times[9])
+    assert _stored_times(conn) == times[4:10]
+
+    api.calls.clear()
+    rep = sync_funding(conn, "BTCUSDT", since_ms=times[0], http=api, now_ms=times[11])
+    assert (rep.inserted, rep.skipped_identical) == (6, 0)
+    assert _ranges(api) == [(times[0], times[4] - 1), (times[9] + 1, times[11])]
+    assert _stored_times(conn) == times
+
+    # Segunda corrida: since igual al primer evento y nada nuevo hasta now.
+    api.calls.clear()
+    rep = sync_funding(conn, "BTCUSDT", since_ms=times[0], http=api, now_ms=times[11])
+    assert (rep.inserted, rep.skipped_identical) == (0, 0)
+    assert api.calls == []
+
+    # since posterior al primer evento: no hay tramo hacia atras y lo guardado
+    # antes de since no se borra.
+    rep = sync_funding(conn, "BTCUSDT", since_ms=times[6], http=api, now_ms=times[11] + 8 * _H)
+    assert (rep.inserted, rep.skipped_identical) == (0, 0)
+    assert _ranges(api) == [(times[11] + 1, times[11] + 8 * _H)]
+    assert _stored_times(conn) == times
+
+
+def test_sync_funding_backfill_paginates_up_to_the_first_event(conn):
+    """El tramo hacia atras pagina como cualquier otro, con endTime = primero - 1 en cada pagina."""
+    times = [_T0 + i * 8 * _H for i in range(2 * PAGE_LIMIT + 50)]
+    api = FakeFapi(times)
+    first = times[2 * PAGE_LIMIT + 10]
+    sync_funding(conn, "BTCUSDT", since_ms=first, http=api, now_ms=times[-1])
+    api.calls.clear()
+    rep = sync_funding(conn, "BTCUSDT", since_ms=_T0, http=api, now_ms=times[-1])
+    assert rep.inserted == 2 * PAGE_LIMIT + 10
+    assert _ranges(api) == [
+        (_T0, first - 1),
+        (times[PAGE_LIMIT - 1] + 1, first - 1),
+        (times[2 * PAGE_LIMIT - 1] + 1, first - 1),
+    ]
+    assert _stored_times(conn) == times
+
+
+def test_sync_funding_empty_backfill_costs_one_call_per_run(conn):
+    """
+    Decision explicita: si la API no tiene nada antes del primer evento (el
+    perpetuo se listo despues del `since`), cada corrida pide de nuevo ese
+    tramo y recibe una pagina vacia. Es UNA llamada por corrida, no inserta
+    nada, y no se guarda ninguna marca.
+    """
+    times = [_T0 + i * 8 * _H for i in range(5)]
+    since = _T0 - 56 * _H  # dos dias y pico antes del primer evento
+    api = FakeFapi(times)
+    rep = sync_funding(conn, "BTCUSDT", since_ms=since, http=api, now_ms=times[-1])
+    assert rep.inserted == 5
+    for _ in range(2):
+        api.calls.clear()
+        rep = sync_funding(conn, "BTCUSDT", since_ms=since, http=api, now_ms=times[-1])
+        assert (rep.inserted, rep.skipped_identical) == (0, 0)
+        assert _ranges(api) == [(since, _T0 - 1)]
+    assert _stored_times(conn) == times
+
+
+def test_sync_funding_backfill_failure_inserts_nothing(conn):
+    """
+    Los dos tramos van en una sola transaccion: si el de atras falla, tampoco
+    queda lo nuevo de adelante, y la corrida siguiente lo pide todo de nuevo.
+    """
+    times = [_T0 + i * 8 * _H for i in range(10)]
+    api = FakeFapi(times)
+    sync_funding(conn, "BTCUSDT", since_ms=times[4], http=api, now_ms=times[7])
+
+    def http(url):
+        q = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)
+        if int(q["endTime"][0]) < times[4]:
+            raise FetchError("503 en el tramo hacia atras")
+        return api(url)
+
+    with pytest.raises(FetchError, match="hacia atras"):
+        sync_funding(conn, "BTCUSDT", since_ms=times[0], http=http, now_ms=times[-1])
+    assert _stored_times(conn) == times[4:8]
+    rep = sync_funding(conn, "BTCUSDT", since_ms=times[0], http=api, now_ms=times[-1])
+    assert rep.inserted == 6
+    assert _stored_times(conn) == times
+
+
 # ---------------------------------------------------------------------------
 # fundingInfo
 # ---------------------------------------------------------------------------
@@ -512,3 +618,24 @@ def test_universe_sync_does_not_store_info_of_failed_symbols(conn):
     result = sync_funding_universe(conn, [_perp("BTCUSDT"), _perp("ETHUSDT")], http=api, now_ms=_T0)
     assert result.infos_stored == 1
     assert {r[0] for r in conn.execute("SELECT symbol FROM funding_info")} == {"ETHUSDT"}
+
+
+def test_universe_sync_backfills_after_since_moves_earlier(conn):
+    """
+    El caso real del paso 2: SOL tenia funding desde 2022-09-01 y el universo
+    adelanta su `since` a 2021-03-01 (A3). La sincronizacion baja lo anterior.
+    """
+    t_new_since = 1_614_556_800_000  # 2021-03-01 00:00 UTC
+    t_old_since = 1_661_990_400_000  # 2022-09-01 00:00 UTC
+    times = list(range(t_new_since, t_old_since + 30 * 8 * _H, 8 * _H))
+    api = MultiFapi({"SOLUSDT": times})
+    old = UniverseEntry(venue="usdm_perp", symbol="SOLUSDT", since=date(2022, 9, 1))
+    new = UniverseEntry(venue="usdm_perp", symbol="SOLUSDT", since=date(2021, 3, 1))
+    sync_funding_universe(conn, [old], http=api, now_ms=times[-1])
+    assert _stored_times(conn, "SOLUSDT")[0] == t_old_since
+    result = sync_funding_universe(conn, [new], http=api, now_ms=times[-1])
+    n_before = sum(t < t_old_since for t in times)
+    assert n_before > PAGE_LIMIT  # pagina
+    assert [(r.symbol, r.inserted) for r in result.reports] == [("SOLUSDT", n_before)]
+    assert result.failures == []
+    assert _stored_times(conn, "SOLUSDT") == times
