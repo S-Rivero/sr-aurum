@@ -28,6 +28,7 @@ from sr_aurum.backtest import (
     trade_net,
     validate_trade,
 )
+from sr_aurum.backtest.position import REASONS, ExitReason, exit_fill_time
 
 from .helpers_backtest import funding_events, make_trade, synthetic_ohlcv
 
@@ -531,7 +532,80 @@ def test_validate_trade_rejects_extremes_on_the_wrong_side_of_the_entry():
 
 
 # ---------------------------------------------------------------------------
-# 6. Helpers
+# 6. Motivos de salida (paso 9e, B1): un solo catalogo
+# ---------------------------------------------------------------------------
+
+# La hora del fill de salida de la seccion 2.1, escrita aca a proposito: es la
+# especificacion contra la que se mide el catalogo, no una copia que lo use.
+FILLS_AT_OPEN = {"signal": True, "flip": True, "sl": False, "tp": False, "liq": False, "end": False}
+
+
+@pytest.mark.parametrize("reason", sorted(FILLS_AT_OPEN))
+def test_exit_fill_time(reason):
+    """En la apertura (`signal`, `flip`): la etiqueta de la vela. Si no, su cierre."""
+    label = pd.Timestamp("2024-01-01 05:00", tz="UTC")
+    candle = pd.Timedelta("4h")
+    expected = label if FILLS_AT_OPEN[reason] else label + candle
+    assert exit_fill_time({"exit_time": label, "reason": reason}, candle) == expected
+    # Con un trade entero da lo mismo: solo lee la vela y el motivo.
+    ohlc = _ohlc()
+    trade = make_trade("long", ohlc, 1, 4, reason=reason, exit_price=_inside_fill(ohlc, 4, reason))
+    assert exit_fill_time(trade, pd.Timedelta("1h")) == (
+        ohlc.index[4] if FILLS_AT_OPEN[reason] else ohlc.index[4] + pd.Timedelta("1h")
+    )
+
+
+def test_the_catalog_has_the_six_reasons_of_the_contract():
+    assert set(REASONS) == set(FILLS_AT_OPEN)
+    assert {name: r.fills_at_open for name, r in REASONS.items()} == FILLS_AT_OPEN
+
+
+@pytest.mark.parametrize("reason", ["stop", "trailing", "", "SL"])
+def test_unknown_reason_is_a_key_error(reason):
+    """Un motivo que no esta en el catalogo no cae en ningun default."""
+    label = pd.Timestamp("2024-01-01", tz="UTC")
+    with pytest.raises(KeyError):
+        exit_fill_time({"exit_time": label, "reason": reason}, pd.Timedelta("1h"))
+
+
+def _inside_fill(ohlc: pd.DataFrame, at: int, reason: str) -> float | None:
+    """Fill de salida para `make_trade`: None si el motivo lo fija solo; si no, uno dentro de la vela."""
+    if REASONS[reason].fills_at_open or reason == "end":
+        return None
+    return float((ohlc["high"].iloc[at] + ohlc["low"].iloc[at]) / 2.0)
+
+
+@pytest.mark.parametrize("side", ["long", "short"])
+@pytest.mark.parametrize("reason", sorted(REASONS))
+def test_every_reason_in_the_catalog_builds_a_valid_trade(side, reason):
+    """
+    Cada motivo del catalogo arma un trade con `make_trade` que pasa
+    `validate_trade`, con la ultima fila del camino que dicen sus dos
+    propiedades. Un motivo nuevo entra a este test solo, y lo obliga a
+    definirlas.
+    """
+    exit_reason = REASONS[reason]
+    assert isinstance(exit_reason, ExitReason) and exit_reason.name == reason
+    assert isinstance(exit_reason.fills_at_open, bool)
+    assert exit_reason.last_row_extreme <= {"adverse", "favorable"}
+
+    ohlc = _ohlc()
+    trade = make_trade(side, ohlc, 1, 4, reason=reason, exit_price=_inside_fill(ohlc, 4, reason))
+    validate_trade(trade)
+    candle, s = ohlc.iloc[4], SIDES[side]
+    for column in ("adverse", "favorable"):
+        expected = (
+            candle[getattr(s, column)] if column in exit_reason.last_row_extreme else trade["exit_price"]
+        )
+        assert trade["path"][column].iloc[-1] == expected, column
+    # Y la columna que no lleva el extremo tiene que valer exit_price: si no, no valida.
+    for column in {"adverse", "favorable"} - exit_reason.last_row_extreme:
+        with pytest.raises(ValueError, match=column):
+            validate_trade(_set_last(trade, column, trade["exit_price"] * 1.001))
+
+
+# ---------------------------------------------------------------------------
+# 7. Helpers
 # ---------------------------------------------------------------------------
 
 

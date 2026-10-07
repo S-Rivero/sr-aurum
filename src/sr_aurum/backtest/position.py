@@ -44,11 +44,14 @@ import pandas as pd
 __all__ = [
     "LONG",
     "MAX_EXPOSURE",
+    "REASONS",
     "SHORT",
     "SIDES",
     "CostSpec",
+    "ExitReason",
     "Side",
     "equity_curve",
+    "exit_fill_time",
     "funding_path",
     "trade_net",
     "validate_trade",
@@ -91,6 +94,54 @@ SHORT = Side("short", -1, "high", "low", 0.9)
 SIDES = {"long": LONG, "short": SHORT}
 MAX_EXPOSURE = 1.0
 
+
+@dataclass(frozen=True, slots=True)
+class ExitReason:
+    """
+    Un motivo de salida (seccion 2.1). Unica fuente de las dos preguntas que
+    dependen del motivo: el loop, las metricas y los helpers de tests la leen
+    de aca, sin tablas propias.
+
+    fills_at_open    : True si el fill de salida ocurre en la apertura de la vela
+                       (`signal`, `flip`): la hora del fill es su etiqueta. Si
+                       no (`sl`, `tp` y `liq` dentro de la vela; `end` a su
+                       cierre), la hora del fill es el cierre de la vela.
+    last_row_extreme : columnas del camino (`adverse`, `favorable`) que en la
+                       ultima fila llevan el extremo de la vela. Las demas
+                       llevan `exit_price`: el fill ocurre adentro de la vela y
+                       no se sabe que paso despues.
+    """
+
+    name: str
+    fills_at_open: bool
+    last_row_extreme: frozenset[str]
+
+
+# Catalogo de motivos de salida. Un motivo nuevo se suma aca, con sus dos
+# propiedades, y en ningun otro lado.
+REASONS = {
+    "signal": ExitReason("signal", True, frozenset()),
+    "flip": ExitReason("flip", True, frozenset()),
+    "sl": ExitReason("sl", False, frozenset()),
+    "tp": ExitReason("tp", False, frozenset({"adverse"})),
+    "liq": ExitReason("liq", False, frozenset()),
+    "end": ExitReason("end", False, frozenset({"adverse", "favorable"})),
+}
+
+
+def exit_fill_time(trade: dict, candle: pd.Timedelta) -> pd.Timestamp:
+    """
+    Hora del fill de salida (seccion 2.1): la etiqueta de la vela de salida si
+    el motivo llena en la apertura; si no, su cierre (`exit_time + candle`).
+
+    Lee solo `exit_time` y `reason` del trade. `candle` es la duracion de la
+    vela base. Un motivo que no esta en `REASONS` es `KeyError`: nunca un
+    default.
+    """
+    reason = REASONS[trade["reason"]]
+    return trade["exit_time"] if reason.fills_at_open else trade["exit_time"] + candle
+
+
 # Contrato del trade (seccion 2.1). Privados: el contrato publico es la tabla.
 _TRADE_FIELDS = frozenset(
     {
@@ -105,11 +156,7 @@ _TRADE_FIELDS = frozenset(
         "path",
     }
 )
-_REASONS = frozenset({"signal", "flip", "sl", "tp", "liq", "end"})
 _PATH_COLUMNS = frozenset({"close", "adverse", "favorable", "funding"})
-# Razones cuya ultima fila del camino lleva el extremo de la vela, por columna.
-# El resto de las razones lleva `exit_price` en esa columna.
-_LAST_ROW_EXTREME = {"adverse": frozenset({"tp", "end"}), "favorable": frozenset({"end"})}
 # Para los chequeos de extremos: el adverso queda del lado contrario a `s`.
 _EXTREME_DIRECTION = {"adverse": -1, "favorable": +1}
 # Igualdad de valores derivados (gross_pct, funding_pct) que el motor calcula en float.
@@ -207,8 +254,9 @@ def validate_trade(trade: dict) -> None:
     if side is None:
         raise ValueError(f"side invalido: {trade['side']!r} (claves: {sorted(SIDES)})")
     reason = trade["reason"]
-    if reason not in _REASONS:
-        raise ValueError(f"reason invalido: {reason!r} (validos: {sorted(_REASONS)})")
+    exit_reason = REASONS.get(reason) if isinstance(reason, str) else None
+    if exit_reason is None:
+        raise ValueError(f"reason invalido: {reason!r} (validos: {sorted(REASONS)})")
 
     entry_time, exit_time = trade["entry_time"], trade["exit_time"]
     if not (isinstance(entry_time, pd.Timestamp) and isinstance(exit_time, pd.Timestamp)):
@@ -268,7 +316,7 @@ def validate_trade(trade: dict) -> None:
     for column, direction in _EXTREME_DIRECTION.items():
         values = path[column].to_numpy()
         extreme = np.ones(n, dtype=bool)
-        extreme[-1] = reason in _LAST_ROW_EXTREME[column]
+        extreme[-1] = column in exit_reason.last_row_extreme
         if not extreme[-1] and values[-1] != exit_price:
             raise ValueError(f"con reason={reason!r} la ultima fila de {column!r} tiene que ser exit_price")
         bad = extreme & is_close & (direction * s * (values - close) < 0)

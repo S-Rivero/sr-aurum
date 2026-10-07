@@ -5,7 +5,9 @@ exploratorio).
 
 Todo trade armado a mano en un test sale de `make_trade` o pasa por
 `validate_trade`. Este archivo se congela al cerrar la tanda 0: lo usan el
-motor (`test_backtest.py`) y las metricas (`test_backtest_metrics.py`).
+motor (`test_backtest.py`) y las metricas (`test_backtest_metrics.py`). Unica
+excepcion (paso 9e, B1, aprobada por Santi): lo que depende del motivo de
+salida sale de `REASONS` y `exit_fill_time` de `position.py`, sin tablas propias.
 """
 
 from __future__ import annotations
@@ -15,15 +17,14 @@ from collections.abc import Mapping, Sequence
 import numpy as np
 import pandas as pd
 
-from sr_aurum.backtest.position import SIDES, Side, funding_path, validate_trade
-
-# Hora del fill de salida (seccion 2.1): en la apertura de la vela, o dentro de
-# ella y fechado a su cierre.
-_EXIT_AT_OPEN = ("signal", "flip")
-_EXIT_INSIDE = ("sl", "tp", "liq")
-# Columnas de la ultima fila del camino que llevan el extremo de la vela.
-_LAST_ADVERSE_IS_EXTREME = ("tp", "end")
-_LAST_FAVORABLE_IS_EXTREME = ("end",)
+from sr_aurum.backtest.position import (
+    REASONS,
+    SIDES,
+    Side,
+    exit_fill_time,
+    funding_path,
+    validate_trade,
+)
 
 
 def synthetic_ohlcv(
@@ -142,27 +143,30 @@ def make_trade(
     hora de fill de entrada y de salida.
     """
     side = SIDES[side] if isinstance(side, str) else side
+    exit_reason = REASONS.get(reason)
+    if exit_reason is None:
+        raise ValueError(f"reason invalido: {reason!r}")
     start = _candle_position(ohlc, entry_at)
     stop = _candle_position(ohlc, exit_at)
     if stop < start:
         raise ValueError("la vela de salida es anterior a la de entrada")
-    if reason in _EXIT_AT_OPEN and stop == start:
+    if exit_reason.fills_at_open and stop == start:
         raise ValueError(f"{reason!r} sale en la apertura de una vela posterior a la de entrada")
 
     rows = ohlc.iloc[start : stop + 1]
     labels = rows.index
     entry_price = float(rows["open"].iloc[0])
     last = rows.iloc[-1]
-    if reason in _EXIT_AT_OPEN:
+    # El fill de salida: la apertura si el motivo llena en la apertura; el
+    # cierre con `end`; dentro de la vela (`sl`, `tp`, `liq`), el que se pasa.
+    if exit_reason.fills_at_open:
         natural = float(last["open"])
     elif reason == "end":
         natural = float(last["close"])
-    elif reason in _EXIT_INSIDE:
+    else:
         if exit_price is None:
             raise ValueError(f"{reason!r} necesita exit_price (el fill dentro de la vela)")
         natural = float(exit_price)
-    else:
-        raise ValueError(f"reason invalido: {reason!r}")
     if exit_price is not None and float(exit_price) != natural:
         raise ValueError(f"con {reason!r} el fill de salida es {natural}, no {exit_price}")
     exit_price = natural
@@ -171,13 +175,13 @@ def make_trade(
     adverse = rows[side.adverse].to_numpy(dtype=np.float64).copy()
     favorable = rows[side.favorable].to_numpy(dtype=np.float64).copy()
     close[-1] = exit_price
-    if reason not in _LAST_ADVERSE_IS_EXTREME:
+    if "adverse" not in exit_reason.last_row_extreme:
         adverse[-1] = exit_price
-    if reason not in _LAST_FAVORABLE_IS_EXTREME:
+    if "favorable" not in exit_reason.last_row_extreme:
         favorable[-1] = exit_price
 
     t_in = labels[0]
-    t_out = labels[-1] if reason in _EXIT_AT_OPEN else labels[-1] + _candle_length(ohlc, candle)
+    t_out = exit_fill_time({"exit_time": labels[-1], "reason": reason}, _candle_length(ohlc, candle))
     if funding is None:
         funding = funding_events({}, tz=None if labels.tz is None else str(labels.tz))
     accumulated = funding_path(

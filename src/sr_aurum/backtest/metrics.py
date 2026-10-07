@@ -57,7 +57,7 @@ from statistics import NormalDist
 import numpy as np
 import pandas as pd
 
-from sr_aurum.backtest.position import SIDES, CostSpec, equity_curve, trade_net
+from sr_aurum.backtest.position import SIDES, CostSpec, equity_curve, exit_fill_time, trade_net
 
 __all__ = [
     "adverse_drawdown",
@@ -94,9 +94,6 @@ _BISECTION_ITERATIONS = 200
 # Constante de Euler-Mascheroni, para el maximo esperado de `deflated_sharpe`.
 _EULER_GAMMA = 0.5772156649015329
 
-# Hora del fill de salida (seccion 2.1): estas razones llenan dentro de la vela
-# (o al cierre, `end`) y se fechan al cierre; el resto, en la apertura.
-_FILL_AT_CLOSE = frozenset({"sl", "tp", "liq", "end"})
 # Campos que identifican un trade en `trades_hash` y `shared_trades_fraction`.
 _IDENTITY_FIELDS = ("side", "entry_time", "exit_time", "entry_price", "exit_price", "reason")
 
@@ -490,10 +487,11 @@ def trade_profile(trades: list[dict], candle_hours: float, *, side: str | None =
     Perfil del trade (seccion 4), sin los `end`, en total o de un lado. Solo
     precio: sin comision ni funding.
 
-    Duracion: del fill de entrada (apertura de su vela) al de salida (apertura
-    de la vela con `signal` y `flip`; cierre de la vela con `sl`, `tp` y
-    `liq`), en horas, y en velas base como horas / `candle_hours`. Mediana y
-    p90 (percentil con interpolacion lineal).
+    Duracion: del fill de entrada (apertura de su vela) al de salida
+    (`exit_fill_time` de `position.py`: apertura de la vela con `signal` y
+    `flip`; cierre de la vela con `sl`, `tp` y `liq`), en horas, y en velas
+    base como horas / `candle_hours`. Mediana y p90 (percentil con
+    interpolacion lineal).
 
     Excursiones, como fraccion del precio de entrada y en valor positivo: en
     contra (`mae`), la peor del extremo `adverse` del camino; a favor (`mfe`),
@@ -507,8 +505,7 @@ def trade_profile(trades: list[dict], candle_hours: float, *, side: str | None =
     candle = pd.Timedelta(hours=candle_hours)
     hours, mae, mfe = [], [], []
     for trade in selected:
-        exit_fill = trade["exit_time"] + (candle if trade["reason"] in _FILL_AT_CLOSE else pd.Timedelta(0))
-        hours.append((exit_fill - trade["entry_time"]) / pd.Timedelta(hours=1))
+        hours.append((exit_fill_time(trade, candle) - trade["entry_time"]) / pd.Timedelta(hours=1))
         s = SIDES[trade["side"]].sign
         entry = trade["entry_price"]
         path = trade["path"]

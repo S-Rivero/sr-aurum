@@ -91,10 +91,12 @@ import pandas as pd
 
 from sr_aurum.backtest.position import (
     MAX_EXPOSURE,
+    REASONS,
     SIDES,
     CostSpec,
     Side,
     equity_curve,
+    exit_fill_time,
     funding_path,
     trade_net,
     validate_trade,
@@ -113,9 +115,6 @@ _DIRECTION_SIDES = {"long": ("long",), "both": ("long", "short")}
 _SIDE_TREES = {"long": ("buy", "sell"), "short": ("short_entry", "short_exit")}
 # Mercados donde el funding existe y no puede faltar (M8).
 _FUNDING_REQUIRED = frozenset({"usdm_perp"})
-# Motivos de salida cuyo fill ocurre en la apertura de la vela (seccion 2.1): la
-# hora del fill es su etiqueta. El resto (`sl`, `tp`, `liq`, `end`), su cierre.
-_EXIT_AT_OPEN = frozenset({"signal", "flip"})
 
 
 def _empty_equity() -> pd.Series:
@@ -436,12 +435,6 @@ def _resting_exit(
     return None
 
 
-# Columnas de la ultima fila del camino que guardan el extremo de la vela, por
-# motivo de salida (seccion 2.1). En el resto de los casos llevan `exit_price`:
-# el fill ocurre adentro de la vela y no se sabe que paso despues.
-_LAST_ROW_KEEPS_EXTREME = {"adverse": ("tp", "end"), "favorable": ("end",)}
-
-
 def _trade(
     position: _Open,
     bars: dict[str, np.ndarray],
@@ -456,7 +449,8 @@ def _trade(
 
     El camino va de la vela de entrada a la de salida inclusive: el cierre de
     cada vela (en la ultima, `exit_price`), los extremos adverso y favorable del
-    lado (en la ultima, segun el motivo) y el funding acumulado `F`.
+    lado (en la ultima, segun el motivo: `REASONS` de `position.py`) y el
+    funding acumulado `F`.
     """
     side = position.leg.side
     rows = slice(position.entry_at, exit_at + 1)
@@ -467,14 +461,15 @@ def _trade(
         "favorable": bars[side.favorable][rows].copy(),
     }
     columns["close"][-1] = exit_price
-    for column, keeps in _LAST_ROW_KEEPS_EXTREME.items():
-        if reason not in keeps:
+    for column in ("adverse", "favorable"):
+        if column not in REASONS[reason].last_row_extreme:
             columns[column][-1] = exit_price
     if funding is None:
         columns["funding"] = np.zeros(len(labels), dtype=np.float64)
     else:
-        # Hora de los fills (seccion 2.1): la entrada siempre en una apertura.
-        t_out = labels[-1] if reason in _EXIT_AT_OPEN else labels[-1] + funding.candle
+        # Hora de los fills (seccion 2.1): la entrada siempre en una apertura; la
+        # salida, segun el motivo (`exit_fill_time` lee solo la vela y el motivo).
+        t_out = exit_fill_time({"exit_time": labels[-1], "reason": reason}, funding.candle)
         columns["funding"] = funding_path(
             funding.events, labels, bars["open"][rows], position.entry_price, labels[0], t_out
         )
