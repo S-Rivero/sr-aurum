@@ -1,394 +1,618 @@
-# Research exploratorio: diseño y pre-registro
+# Research exploratorio: diseño y pre-registro (v0.5)
 
 Plan del research de `docs/research/PROPUESTA_EXPLORATORIO.md` (el mandato).
-**Estado: sin aprobar.** No se escribe codigo ni se corre nada hasta que Santi
-cierre la seccion 9. Lo escrito aca al momento de la primera corrida es el
-pre-registro: un cambio posterior a familias, grillas, ventanas o umbrales no
-cuenta como resultado y va a la Fase 6.
+El `strategy-validator` no aprobo la v0.1 (commit `8042532`) ni la v0.4; sus dos
+reportes estan en `docs/reportes_agentes/strategy-validator/`
+(`REPORTE_VALIDACION_EXPLORATORIO_PLAN_v0.1.md` y el mismo nombre con `v0.4`).
+Esta version incorpora los dos y las decisiones de Santi del 2026-10-06 (A1 a
+A14). **Estado: aprobado por Santi el 2026-10-07 (paso 0).** Sin tercera pasada
+del gate, por decision de Santi: el PM verifico que los arreglos del reporte
+v0.4 estan pegados en esta version. Lo escrito aca al momento de la
+primera corrida es el pre-registro: un cambio posterior a familias, grillas,
+ventanas o umbrales no cuenta como resultado: va a la Fase 6. La unica excepcion
+esta escrita de antemano: los umbrales se confirman o se cambian **una vez**, en
+el paso 11c, sobre series sinteticas y antes de cualquier dato real.
 
-**[SANTI]**: decision de Santi (seccion 9; el plan esta escrito con la
-recomendacion como supuesto). **[VERIFICAR]**: no se pudo confirmar (seccion
+**[SANTI]**: lo decide o lo hace Santi. En la seccion 9 no queda ninguna
+decision abierta; la unica que falta es la del paso 11c, que es posterior.
+**(Sn)**: decision ya cerrada. **[VERIFICAR]**: no se pudo confirmar (seccion
 10). Se planifico leyendo codigo y documentos, y con consultas de solo lectura a
-`data/` de **solo metadatos** (conteos y fechas por serie): no se leyo ningun
-precio ni se calculo nada sobre datos. Los trades de 1.4 son estimaciones. Lo ya
-cerrado por Santi no se reabre: drawdown por sleeve, sleeves por perfil, holdout
-(c) con plan B, warmups 1,5x, PSAR lento afuera, 17 series de validacion cruzada.
+`data/` de **solo metadatos** (conteos y fechas por serie, de velas y de
+funding): ningun precio ni tasa. Los trades de 1.4 y las ventanas de SOL y XRP
+son estimaciones.
 
----
+## 0. Cambios al mandato (Santi, 2026-10-06)
+
+Contradicen la propuesta commiteada; ganan estos. Estan cerrados (seccion 9).
+
+| # | Cambio | Contra que va | Donde queda |
+|---|---|---|---|
+| A1 | **Largo y corto en la misma estrategia.** La definen sus indicadores: una sola posicion a la vez (comprada, vendida o afuera). El corto va en perpetuos a 1x, con el funding real; el resultado se reporta ademas partido por lado (mismos trades, no corridas extra) | Propuesta, secciones 5 y 7: "no se agrega short ni funding" | 1.2, 2 (M7, M8), 4 |
+| A1 | El oro no tiene perpetuo antes del corte (el de PAXG se lanzo el 2025-03-27 y no esta en el store): su corto se prueba sobre el precio (XAUUSD, y PAXG 4h en H2) **sin funding**, declarado | `ROADMAP.md`, "el oro va en spot, solo largo": **queda reabierto**. Si el resultado usa el corto de oro hay que escribirlo en ROADMAP; aca no se resuelve | 1.5 |
+| A2 | **El plan B sale** y pasa a la Fase 6. Un solo corte para toda serie. "Pasa en grandes, no pasa en chicas" es prioridad baja, sin mas | Propuesta, seccion 4, punto 4 | 3, 5 |
+| A3 | **Mas historia de SOL y XRP** anterior al corte | `ROADMAP.md`, "Profundidad de historia" (3 a 4 años): **queda reabierto**, anotarlo ahi | 1.3, paso 2 |
+| A4 | **DOGE afuera** (sigue en `universe.yaml`; no se usa) | Propuesta, seccion 4 | no aplica |
+| A5 | **Media simple (SMA), indicador nuevo**, para los filtros de tendencia y la regla trivial | v0.1 ("ningun indicador nuevo") | 1.2, 2 |
+| A6 | **Exceso de timing** en los criterios 1, 3 y 5 y en las chicas | Propuesta, seccion 8 | 4, 5 |
+| A7 | **La plata fuera de posicion rinde 0%.** El Sharpe no resta ninguna tasa (tasa libre de riesgo = 0, declarado), las letras quedan informativas y no hay criterio de piso | Propuesta, seccion 5 (letras como piso y tasa del Sharpe) | 4, 5 |
+| A8 | **Despues de un stop no hay reentrada hasta una señal nueva** (la condicion de entrada se apaga y se vuelve a prender). Sin cooldown: eso es de la Fase 6 | Hueco del pre-registro (B2.4) | 2 (M1) |
+| A9 | **Cada familia se pre-registra en dos variantes: "solo largo" y "largo y corto".** La familia pasa si pasa cualquiera de las dos, y el resultado dice cual. Se busca alguna con potencial, no la ganadora. Todo en perpetuos (S15 a), con el funding del lado comprado discriminado para comparar contra spot | v0.2, nota de 1.2 ("solo funciona el largo" iba a la Fase 6). Refina A1 y duplica el N | 1.2, 1.4, 1.5, 4, 5, 7 |
+| A10 | **El apalancamiento queda afuera y pasa a la Fase 6** (Santi, despues del gate sobre la v0.4). Con velas de 1h no se puede probar bien el scalping, y el stop tiene que ser porcentual a la posicion: a `L` veces, el stop en precio es `stop / L`, asi que apalancar cambia los trades y no sale de multiplicar las mismas corridas. Se retira todo lo que la v0.3 y la v0.4 habian sumado (tabla a 1x, 2x, 3x y 5x, tope, fila apalancada). Queda solo el **perfil del trade** (duracion y excursiones), que es barato y es el dato con el que la Fase 6 va a encarar la pregunta | Vuelve a lo que decia la propuesta (secciones 5 y 7: "no se agrega leverage"); deshace la v0.3 y la v0.4 | 1.5, 4, 7, 10 |
+| A11 | **Sin plazo.** "Lo ideal es hacerlo cuanto antes, pero no es un proyecto a entregarle a alguien" | Propuesta, seccion 7: timebox de dos semanas | 6 |
+| A12 | **Construccion en paralelo.** Varios agentes a la vez, cada uno en su worktree y con archivos que no comparte con nadie, para commitear por separado y acortar el desarrollo. Los contratos entre frentes se congelan antes | `docs/ORQUESTADOR_FASES.md`, seccion 1: un paso por vez y frenar despues de cada uno. Ese documento ya tiene la regla nueva (su seccion 8) | 2.1, 6.1 |
+| A13 | **Calibracion sintetica antes de la primera corrida** (REDISEÑO del validador sobre la v0.4, opcion A). La regla de decision completa se corre sobre series sinteticas, con y sin edge plantado, y con ese reporte Santi confirma o cambia los umbrales una vez. Despues no se toca nada | Seccion 5 de la v0.4 ("cerrados"). No abre la puerta del "conteo ciego" de la seccion 8: una serie sintetica no dice nada de la real | 5, paso 11c |
+| A14 | **Tablero completo: ver donde pierde cada una, no solo cuales pasaron.** "Vamos a poder evaluar donde pierde en vez de cuales pasaron". Los seis criterios se evaluan y se reportan para toda variante con centro elegible, con valor, umbral y margen, sin cortar en el primero que falla | v0.4, que solo decia pasa, no pasa o no medible | 5, 7 |
 
 ## 1. Pre-registro
 
 ### 1.1 Corte y particion
 
 - **Corte del holdout: `2023-10-01T00:00:00Z`, exclusivo, para TODA serie** de
-  `market.db` y `external.db` (grandes, chicas, oro, validacion cruzada y
-  benchmarks). Fecha fija [SANTI S14].
+  `market.db` (velas y funding) y `external.db`. Fecha fija (S14). No hay
+  excepciones ni segundo corte.
 - **Inicio evaluable** de cada (familia, instrumento): primera vela de la serie
   mas el warmup de la PEOR celda de la grilla. Todas las celdas se evaluan sobre
   la misma ventana; si no, la meseta compara ventanas distintas.
-- **2/3 y 1/3 sobre el tramo evaluable** [SANTI S11]: descubrimiento y
-  verificacion interna. Las fechas de 1.3 quedan fijas en
-  `config/research/exploratorio.yaml`.
+- **2/3 y 1/3 sobre el tramo evaluable** (S11): descubrimiento y
+  verificacion interna. **El corte interno es uno por familia:** el mas temprano
+  entre sus instrumentos de busqueda (el de BTC; en H1, el del oro), y los demas
+  usan esa misma fecha. Si no, parte de la verificacion de BTC cae adentro del
+  descubrimiento de ETH, que correlaciona 0,85. Las fechas de 1.3 quedan fijas
+  en `config/research/exploratorio.yaml`.
 - En las chicas y en la validacion cruzada no hay particion: una sola ventana,
-  parametros fijos (el centro de la meseta), con el warmup de esos parametros.
+  parametros fijos (el centro de la variante), con el warmup de esos parametros.
 
 ### 1.2 Familias
 
-Cinco, todas largas, spot, 1x, con reglas que existen hoy (verificado: los cinco
-arboles resuelven con `config.loader.resolve`). **Ningun indicador nuevo.**
-Total: 102 celdas y 219 corridas de descubrimiento.
+Cinco, a 1x, cada una en **dos variantes escritas antes de correr** (A9):
+**solo largo** (`direction: long`, la columna "Largo" de la segunda tabla) y
+**largo y corto** (`direction: both`, las dos columnas). Por variante son 102
+celdas y 219 corridas de descubrimiento; **el N cuenta las dos: 204 celdas y
+438 corridas.** En "largo y corto" el corto no suma celdas: sus parametros
+son el espejo de los del largo (ninguno libre) y una corrida da los dos lados.
 
-| # | Familia | TF | Perfil esperado | Busqueda | Celdas |
-|---|---|---|---|---|---|
-| H1 | Tendencia diaria por cruce de EMAs | 1d | Agresivo | XAUUSD (`stooq`) | 12 |
-| H2 | Tendencia con filtro ADX y stop fijo | 4h | Agresivo | BTC, ETH, PAXG spot | 27 |
-| H3 | Momentum MACD con filtro diario (MTF) | 4h + 1d | Agresivo | BTC, ETH spot | 9 |
-| H4 | Reversion RSI con filtro diario (MTF) | 1h + 1d | Conservador | BTC, ETH spot | 27 |
-| H5 | Reversion a la banda de Bollinger | 1h | Conservador | BTC, ETH spot | 27 |
+| # | Familia | TF | Perfil esperado | Busqueda (S15 a, S9) | Celdas por variante | Celdas / corridas, las dos variantes |
+|---|---|---|---|---|---|---|
+| H1 | Tendencia diaria por cruce de EMAs, siempre en el mercado | 1d | Agresivo | XAUUSD (`stooq`) | 12 | 24 / 24 |
+| H2 | Tendencia con filtro ADX y stop fijo | 4h | Agresivo | BTC y ETH perp; PAXG spot | 27 | 54 / 162 |
+| H3 | Momentum MACD con filtro diario (MTF) | 4h + 1d | Agresivo | BTC y ETH perp | 9 | 18 / 36 |
+| H4 | Reversion RSI con filtro diario (MTF) | 1h + 1d | Conservador | BTC y ETH perp | 27 | 54 / 108 |
+| H5 | Reversion a la banda de Bollinger | 1h | Conservador | BTC y ETH perp | 27 | 54 / 108 |
 
-| # | Regla (`buy` / `sell` / riesgo) | Grilla | Razon estructural |
-|---|---|---|---|
-| H1 | `ema_cross_up(1d, ema_fast=F, ema_slow=S)` / `ema_cross_down(1d, F, S)` / sin SL ni TP | F en {1, 10, 20}; S en {50, 100, 150, 200} | El trend following diario tiene su registro largo en el oro; los flujos que lo mueven (bancos centrales, inflacion, tasas reales) persisten meses |
-| H2 | `and(ema_trend(4h, ema_period=N), adx_strong_trend(4h, adx_period=14, adx_trend_threshold=T))` / `ema_cross_down(4h, ema_fast=1, ema_slow=N)` / `sl_pct=S` | N en {30, 60, 120} (5, 10 y 20 dias); T en {20, 25, 30}; S en {0.05, 0.08, 0.12} | En cripto las tendencias de dias a semanas se alimentan de flujo minorista y apalancamiento; el ADX saca los rangos, donde la tendencia pierde por serrucho |
-| H3 | `and(macd_cross_up(4h, f, s, g), vwap_above(1d, volume_period=P))` / `macd_cross_down(4h, f, s, g)` / sin SL | (f, s, g) en {(8, 17, 9), (12, 26, 9), (24, 52, 18)}; P en {20, 50, 100} | El momentum de corto plazo paga solo a favor de la tendencia mayor |
-| H4 | `and(rsi_oversold_reversal(1h, rsi_period=R, rsi_os=O), vwap_above(1d, volume_period=50))` / `rsi_overbought(1h, rsi_period=R, rsi_ob=60)` / `sl_pct=S` | R en {7, 10, 14}; O en {25, 30, 35}; S en {0.03, 0.05, 0.08} | En tendencia alcista las caidas intradiarias (liquidaciones) se recompran |
-| H5 | `bb_lower(1h, bb_period=B, bb_std=K)` / `vwap_cross_up(1h, volume_period=B)` / `sl_pct=S` | B en {20, 40, 80}; K en {2.0, 2.5, 3.0}; S en {0.03, 0.05, 0.08} | Sobre-reaccion intradiaria: las liquidaciones en cascada alejan el precio de su media y vuelve |
+| # | Largo: abre / cierra | Corto: abre / cierra | Riesgo y grilla | Razon estructural |
+|---|---|---|---|---|
+| H1 | `ema_cross_up(1d, F, S)` / `ema_cross_down(1d, F, S)` | `ema_cross_down(1d, F, S)` / `ema_cross_up(1d, F, S)` | Sin SL. F en {1, 10, 20}; S en {50, 100, 150, 200} | Los flujos que mueven el oro (bancos centrales, inflacion, tasas reales) persisten meses, para arriba y para abajo |
+| H2 | `and(ema_trend(4h, N), adx_strong_trend(4h, 14, T))` / `ema_cross_down(4h, 1, N)` | `and(ema_trend_down(4h, N), adx_strong_trend(4h, 14, T))` / `ema_cross_up(4h, 1, N)` | `sl_pct=S`. N en {30, 60, 120}; T en {20, 25, 30}; S en {0.05, 0.08, 0.12} | Las tendencias de dias a semanas en cripto se alimentan de flujo minorista y apalancamiento; las bajas, de liquidaciones en cadena. El ADX saca los rangos |
+| H3 | `and(macd_cross_up(4h, f, s, g), sma_above(1d, P))` / `macd_cross_down(4h, f, s, g)` | `and(macd_cross_down(4h, f, s, g), sma_below(1d, P))` / `macd_cross_up(4h, f, s, g)` | Sin SL. (f, s, g) en {(8, 17, 9), (12, 26, 9), (24, 52, 18)}; P en {20, 50, 100} | El momentum corto paga solo a favor de la tendencia mayor, en los dos sentidos |
+| H4 | `and(rsi_oversold_reversal(1h, R, rsi_os=O), sma_above(1d, 50))` / `rsi_overbought(1h, R, rsi_ob=60)` | `and(rsi_overbought_reversal(1h, R, rsi_ob=100-O), sma_below(1d, 50))` / `rsi_oversold(1h, R, rsi_os=40)` | `sl_pct=S`. R en {7, 10, 14}; O en {25, 30, 35}; S en {0.03, 0.05, 0.08} | En tendencia alcista las caidas intradiarias se recompran; en bajista los rebotes se venden |
+| H5 | `bb_lower(1h, B, K)` / `sma_cross_up(1h, B)` | `bb_upper(1h, B, K)` / `sma_cross_down(1h, B)` | `sl_pct=S`. B en {20, 40, 80}; K en {2.0, 2.5, 3.0}; S en {0.03, 0.05, 0.08} | Sobre-reaccion intradiaria: las liquidaciones (de largos o de cortos) alejan el precio de su media y vuelve |
 
-- **H1, F=1:** la EMA(1) es el cierre (verificado con datos sinteticos): "el
-  precio cruza la EMA lenta". BTC y ETH no se buscan en H1; se comprueban con
-  parametros fijos donde el warmup deje muestra (1.3).
-- **H2 cambia respecto de la propuesta:** stop de porcentaje fijo, no por ATR
-  (no hay regla de ATR y `RiskSpec` solo tiene `sl_pct`: seria un cambio de
-  motor fuera de la tabla). SOL sale y entra PAXG 4h (P2, [SANTI S9]).
-- **H4:** RSI y no Williams %R: una familia es una regla; la otra duplica el N.
-- **H5 va sin filtro de tendencia a proposito:** mide si la reversion existe por
-  si sola, y con warmup de 81 velas es la unica familia medible en las chicas.
-- **`vwap_above` y `vwap_cross_up` en vez de `ema_trend`:** el rol `vwap` es una
-  media movil de `period` velas ponderada por volumen (`CLAUDE.md` seccion 5: no
-  es el VWAP de sesion). Se usa a sabiendas como eso: memoria finita, warmup
-  `period + 1`. Un `ema_trend(1d, 50)` pide 400 dias: ETH perderia un tercio de
-  su ventana y SOL y XRP quedarian en cero. No sirve para el oro ni las externas
-  (sin volumen); por eso H1 usa EMA. Alternativa: plugin de SMA ([SANTI S5] b).
+| Nota | Detalle |
+|---|---|
+| Dos variantes, no un lado elegido despues de mirar (A9) | Cada variante es una estrategia entera: tiene su centro, sus criterios y su fila en el resultado, y la familia pasa si pasa cualquiera. Las dos estan escritas antes de la primera corrida; por eso no es elegir lado con el resultado a la vista. Lo que sigue sin valer es mirar el resultado por lado de "largo y corto" y quedarse con uno. **Son corridas distintas:** en "largo y corto" hay una posicion a la vez, una entrada del corto puede cerrar un largo antes de su salida (dar vuelta, M7) y, si los dos lados dan entrada en la misma vela, no entra ninguno; en "solo largo" nada de eso existe. Aun donde los largos coinciden (en H1, por construccion: la salida del largo es la entrada del corto), el equity, el drawdown y el exceso de timing son otros. **"Solo largo" tambien corre en el perpetuo** (S15 a) y paga su funding; en el oro, sobre el precio y sin funding (1.5). La ventana de 1.3 es la misma en las dos: los espejos usan los mismos indicadores y periodos |
+| Reglas nuevas: cinco (quedan 31 reglas y 11 indicadores) | Cuatro del plugin SMA: `sma_above` y `sma_below` (estado: cierre arriba o abajo de la media) y `sma_cross_up` y `sma_cross_down` (evento: el cierre la cruza). Una en `_ema.py`: `ema_trend_down`, el espejo de `ema_trend`. Los demas espejos ya existen (`ema_cross_down`, `macd_cross_down`, `rsi_overbought_reversal`, `rsi_oversold`, `bb_upper`); el ADX no tiene direccion y sirve a los dos lados |
+| No se agrega un operador `not` al arbol | Durante el warmup un indicador sin valor da falso, y negarlo daria una señal verdadera sin dato. Un espejo explicito son tres lineas y lo cubren los guards genericos |
+| SMA en vez del rol `vwap` de la v0.1 | `vwap` pondera por volumen, y el de BTC spot se inflo con la comision cero de 2022-07 a 2023-03 [VERIFICAR, dato del validador]. La SMA tiene memoria finita (warmup `periodo + 1`) y sirve en el oro y las externas, que no traen volumen. H1 sigue con EMA |
+| Por familia | **H1**, F=1: la EMA(1) es el cierre ("el precio cruza la EMA lenta"). **H2**: stop de porcentaje fijo, no por ATR (`RiskSpec` solo tiene `sl_pct`); SOL sale de la busqueda y entra PAXG 4h (S9). **H4**: RSI y no Williams %R (una familia es una regla). **H5**: sin filtro de tendencia a proposito; la salida es la vuelta a la banda media. `bb_lower` es `<` y `bb_upper` es `>=`: difieren solo en la igualdad; no se toca y se declara |
 
 ### 1.3 Velas despues del warmup
 
-Pre-corte = minutos pre-corte del store / timeframe (XAUUSD: filas de
-`external_daily`). Los huecos de spot quitan ademas unas 7 velas de 4h y 70 de
-1h en BTC, y 1 de 4h y 20 de 1h en ETH y PAXG (aproximado, de `known_gaps.yaml`).
+Con S15 (a), cerrada: cripto sobre el perpetuo, que no tiene huecos (0 minutos
+faltantes antes del corte). BTC perp arranca el 2020-01-01: se pierden 16 meses
+respecto de la v0.1. Con el corte interno comun (1.1) todos los instrumentos de
+una familia verifican en el mismo tramo; ETH y PAXG ya no descubren en 2/3
+justos: les queda menos descubrimiento y mas verificacion que en la v0.4.
 
 | Familia | Instrumento | Pre-corte | Warmup (peor celda) | Evaluables | Desde | Descubrimiento | Corte interno | Verificacion |
 |---|---|---|---|---|---|---|---|---|
 | H1 | XAUUSD | 13.852 | 1.600 (8 x 200) | 12.252 | 1975-10-07 | 8.168 (32 años) | 2007-12-04 | 4.084 (16 años) |
-| H2 | BTC | 11.136 | 960 (8 x 120) | 10.176 | 2019-02-08 | 6.784 (3,10 años) | 2022-03-14 | 3.392 (1,55) |
-| H2 | ETH | 6.750 | 960 | 5.790 | 2021-02-08 | 3.860 (1,76) | 2022-11-13 | 1.930 (0,88) |
-| H2 | PAXG | 6.771 | 960 | 5.811 | 2021-02-04 | 3.874 (1,77) | 2022-11-12 | 1.937 (0,88) |
-| H3 | BTC | 11.136 | 630 (9 x 70; el filtro pide 101 dias) | 10.506 | 2018-12-15 | 7.004 (3,20) | 2022-02-24 | 3.502 (1,60) |
-| H3 | ETH | 6.750 | 630 | 6.120 | 2020-12-15 | 4.080 (1,86) | 2022-10-26 | 2.040 (0,93) |
-| H4 | BTC | 44.544 | 1.224 (51 dias del filtro; el RSI pide 266) | 43.320 | 2018-10-22 | 28.880 (3,29) | 2022-02-06 | 14.440 (1,65) |
-| H4 | ETH | 27.000 | 1.224 | 25.776 | 2020-10-22 | 17.184 (1,96) | 2022-10-08 | 8.592 (0,98) |
-| H5 | BTC | 44.544 | 81 | 44.463 | 2018-09-04 | 29.642 (3,38) | 2022-01-21 | 14.821 (1,69) |
-| H5 | ETH | 27.000 | 81 | 26.919 | 2020-09-04 | 17.946 (2,05) | 2022-09-22 | 8.973 (1,02) |
+| H2 | BTC perp | 8.214 | 960 (8 x 120) | 7.254 | 2020-06-09 | 4.836 (2,21 años) | 2022-08-24 | 2.418 (1,10) |
+| H2 | ETH perp | 6.750 | 960 | 5.790 | 2021-02-08 | 3.372 (1,54) | 2022-08-24 | 2.418 (1,10) |
+| H2 | PAXG spot | 6.771 | 960 | 5.811 | 2021-02-04 | 3.393 (1,55) | 2022-08-24 | 2.418 (1,10) |
+| H3 | BTC perp | 8.214 | 630 (9 x 70; el filtro pide 101 dias) | 7.584 | 2020-04-15 | 5.056 (2,31) | 2022-08-05 | 2.528 (1,15) |
+| H3 | ETH perp | 6.750 | 630 | 6.120 | 2020-12-15 | 3.592 (1,64) | 2022-08-05 | 2.528 (1,15) |
+| H4 | BTC perp | 32.856 | 1.224 (51 dias del filtro; el RSI pide 266) | 31.632 | 2020-02-21 | 21.088 (2,41) | 2022-07-18 | 10.544 (1,20) |
+| H4 | ETH perp | 27.000 | 1.224 | 25.776 | 2020-10-22 | 15.232 (1,74) | 2022-07-18 | 10.544 (1,20) |
+| H5 | BTC perp | 32.856 | 81 | 32.775 | 2020-01-04 | 21.850 (2,49) | 2022-07-02 | 10.925 (1,25) |
+| H5 | ETH perp | 27.000 | 81 | 26.919 | 2020-09-04 | 15.994 (1,82) | 2022-07-02 | 10.925 (1,25) |
 
-Comprobacion con parametros fijos (warmup del centro, una sola ventana):
+**Chicas: SOL y XRP perp, con mas historia (A3).** `since` nuevos para
+`config/data/universe.yaml` (S17 a), en spot y en perpetuo. Si el primer
+archivo publicado es posterior, los 404 anteriores son normales.
 
-| Familia | BTC, ETH | SOL, XRP spot (395 dias pre-corte) | DOGE perp (30 dias) |
+**Regla de la ventana de las chicas y cobertura de funding** (se escribe ahora;
+las fechas del paso 10 son solo su resultado). Ventana de cada chica: desde
+`max(since, primera vela, primer evento de funding)` mas el warmup del centro,
+hasta el corte. El `since` de abajo no se mueve despues del paso 3. Si lo nuevo
+trae huecos: `allow`, igual que en 1.5. **El runner falla si dentro de una
+ventana sobre perpetuo hay mas de 8 h y 5 min sin evento de funding**, y solo
+acepta una serie de funding vacia para las series sin perpetuo que el
+pre-registro lista: las de oro (XAUUSD y PAXG spot) y las 13 de validacion
+cruzada. Cada corrida anota la cantidad de eventos aplicados. Sin esta regla,
+un tramo sin funding correria en silencio con funding cero, que es optimista
+para el largo.
+
+| Simbolo | `since` hoy | `since` nuevo | Razon |
 |---|---|---|---|
-| H1 | BTC: 1.456 / 1.056 / 656 / 256 dias con S = 50 / 100 / 150 / 200. ETH: 725 / 325 / 0 / 0 | 0 con cualquier S | 0 |
-| H2 | (busqueda) | 2.048 / 1.890 / 1.410 velas 4h con N = 30 / 60 / 120 | 0 (180 velas; el ADX pide 322) |
-| H3 | (busqueda) | 1.740 a 2.136 velas 4h | 0 |
-| H4 | (busqueda) | 8.256 velas 1h (344 dias) | 0 (el filtro pide 51 dias) |
-| H5 | (busqueda) | 9.399 a 9.459 velas 1h | 639 a 699 velas 1h |
+| XRPUSDT | 2022-09-01 | **2020-09-01** | Spot y perpetuo ya llevaban mas de seis meses cotizando (spot 2018, perp 2020-01) [VERIFICAR]; es la misma fecha que ETH, asi la cartera cripto de referencia suma las dos series a la vez |
+| SOLUSDT | 2022-09-01 | **2021-03-01** | Unos seis meses despues del listado (spot 2020-08, perp 2020-09) [VERIFICAR]: saltea los primeros meses, que el roadmap advierte que tienen otra microestructura |
 
-Descartado por no dejar muestra: H1 como busqueda en BTC y ETH (con S=200 quedan
-256 y 0 dias), todo filtro diario por EMA, y DOGE en todo menos H5.
+Velas evaluables con parametros fijos (**estimadas** en SOL y XRP hasta que
+exista el dato). H1 no se busca en cripto (el warmup de 8n no deja muestra) y
+casi nunca es medible ahi: un pase de H1 es "tendencia diaria en oro".
+
+| Familia | XRP perp (1.125 dias) | SOL perp (944 dias) | BTC, ETH perp |
+|---|---|---|---|
+| H1, S = 50 / 100 / 150 / 200 | 725 / 325 / 0 / 0 dias | 544 / 144 / 0 / 0 | BTC 969 / 569 / 169 / 0; ETH 725 / 325 / 0 / 0 |
+| H2, N = 30 / 60 / 120 | 6.428 / 6.270 / 5.790 velas 4h | 5.342 / 5.184 / 4.704 | (busqueda) |
+| H3 | 6.120 a 6.516 velas 4h | 5.034 a 5.430 | (busqueda) |
+| H4 | 25.776 velas 1h | 21.432 | (busqueda) |
+| H5 | 26.919 a 26.979 velas 1h | 22.575 a 22.635 | (busqueda) |
 
 ### 1.4 Trades esperables (estimacion, sin correr nada)
 
-Rango de la grilla y, entre parentesis, el centro. Base: frecuencia de cruces de
-una serie contra su media (~0,45 / raiz(n) por vela), fraccion de velas con el
-oscilador en zona, y un filtro de tendencia activo la mitad del tiempo.
+La tabla es la variante **largo y corto**: los de la v0.1 (plausibles para el
+validador contra una caminata aleatoria) por dos; **"solo largo" es la mitad**.
+Es un techo: la regla de no reentrada los baja. Rango de la grilla y, entre
+parentesis, el centro. Con la mitad los centros siguen sobre los minimos del
+criterio 4 (el mas justo, H3 en ETH: 65 a 94 contra 60); las mas lentas, no.
+ETH esta recalculado con el corte interno comun: menos trades en descubrimiento
+que en la v0.4 y, en verificacion, los mismos que BTC (es el mismo tramo).
 
-| Familia, instrumento | Trades por año | Descubrimiento | Verificacion interna |
-|---|---|---|---|
-| H1 oro, F=1 | 4 a 8 | 130 a 260 | 64 a 128 |
-| H1 oro, F=10 o 20 | 0,9 a 2,5 | 29 a 80 | 14 a 40 |
-| H1 BTC (comprobacion) | igual | 1 a 32 en toda la ventana, segun S | no hay |
-| H2 BTC | 12 a 55 (25 a 32) | 37 a 170 (78 a 100) | 19 a 85 (39 a 50) |
-| H2 ETH, PAXG | igual | 21 a 97 (44 a 56) | 11 a 48 (22 a 28) |
-| H3 BTC | 20 a 85 (40 a 57) | 64 a 270 (130 a 180) | 32 a 136 (64 a 91) |
-| H3 ETH | igual | 37 a 158 (74 a 106) | 19 a 79 (37 a 53) |
-| H4 BTC | 12 a 120 (45 a 70) | 40 a 395 (150 a 230) | 20 a 198 (74 a 115) |
-| H4 ETH | igual | 24 a 235 (88 a 137) | 12 a 118 (44 a 69) |
-| H5 BTC | 25 a 190 (55 a 80) | 85 a 640 (185 a 270) | 42 a 320 (93 a 135) |
-| H5 ETH | igual | 51 a 390 (113 a 164) | 25 a 194 (56 a 82) |
+| Familia | Por año | Descubrimiento BTC | Descubrimiento ETH (y PAXG en H2) | Verificacion, por instrumento |
+|---|---|---|---|---|
+| H1 oro, F=1 | 8 a 16 | 260 a 520 (oro) | no aplica | 128 a 256 |
+| H1 oro, F=10 o 20 | 1,8 a 5 | 58 a 160 (oro) | no aplica | 28 a 80 |
+| H2 | 24 a 110 (50 a 64) | 53 a 243 (110 a 141) | 37 a 170 (77 a 99) | 26 a 121 (55 a 70) |
+| H3 | 40 a 170 (80 a 114) | 92 a 393 (185 a 263) | 65 a 278 (131 a 187) | 46 a 196 |
+| H4 | 24 a 240 (90 a 140) | 58 a 578 (217 a 337) | 42 a 416 (156 a 243) | 29 a 288 |
+| H5 | 50 a 380 (110 a 160) | 125 a 946 (274 a 398) | 92 a 694 (201 a 292) | 63 a 475 |
 
-### 1.5 Huecos, costos, validacion cruzada y lo que no entra
+### 1.5 Huecos, costos, funding, oro, validacion cruzada y lo que no entra
 
 | Tema | Que se hace |
 |---|---|
-| Huecos de spot [SANTI S7] | **`on_gap="allow"` en las cinco familias, y la vela incompleta se trata como normal.** Acortar el rango no es opcion (el ultimo hueco comun es 2023-03-24: quedarian 6 meses). Razon, anterior a cualquier resultado: en todos los tramos el spot estaba detenido y el precio sale del hueco donde entro (0,00% a 0,28%, `HUECOS.md`); no hubo precio que perderse ni forma de operar en vivo. Efecto: una vela superior sale con `n_base` menor, una vela de 1h cubierta entera no existe, y la "apertura siguiente" es la de la primera vela posterior al hueco. Cada corrida registra las velas con `n_base` incompleto y los trades a menos de 3 velas de un hueco. Los tramos C de BTC (2018 y 2019, la evidencia mas debil) caen en el descubrimiento de H3, H4 y H5: si un resultado depende de esos meses, el reporte lo dice |
-| Costo por lado [SANTI S3] | **0,10% de fee taker + 0,05% de slippage = 15 bps, en todos los instrumentos**; sensibilidad al doble (30 bps). En PAXG cubre el medio spread medido (2,3 bps mediana, 4 bps p95) |
-| Oro y DOGE | La regla del oro se valida sobre XAUUSD con el costo de PAXG; el premio de PAXG contra el oro (media 0,04%, desvio absoluto 0,5%) NO se modela y el resultado lo declara. DOGE es perpetuo: va sin funding y se declara |
-| Validacion cruzada | Solo H1, parametros del centro, sobre las 14 series `crossval` con `kind: price`, cortadas en el holdout. Las de FRED solo tienen cierre: van con O=H=L=C, y la "apertura siguiente" es el cierre del dia siguiente (un dia de demora, sin look-ahead). Una serie con precio no positivo en la ventana se excluye y se nombra (WTI, [VERIFICAR]). Solo signo y expectativa |
-| No entra | Short (spot no lo permite y un perp trae funding), DCA, leverage, funding, fills parciales, minimos de nocional, ledger, `Decimal`, TP, PSAR, SRSI, y cualquier familia o celda fuera de 1.2 |
+| Huecos (S7) | Los perpetuos no tienen. Queda solo PAXG spot 4h (H2) y las series diarias de spot de los benchmarks: **`on_gap="allow"` y la vela incompleta se trata como normal.** Razon, anterior a cualquier resultado: el spot estaba detenido y el precio sale del hueco donde entro (0,00% a 0,28%, `HUECOS.md`). Cada corrida registra velas con `n_base` incompleto y trades a menos de 3 velas de un hueco |
+| Costo por lado (S3) | **0,10% de fee + 0,05% de slippage = 15 bps, en todo**; sensibilidad a 30 bps. Es pesimista para el perpetuo (su taker es mas barato) y cubre el medio spread medido de PAXG. Dar vuelta la posicion paga dos lados |
+| Funding (A1) | Historial real de la tabla `funding` (timestamps reales, nunca "tres por dia"): BTC 4.445 eventos antes del corte, desde 2019-09-10; ETH 3.375, desde 2020-09-01; SOL 1.260 y XRP 1.185, desde 2022-09-01 (lo anterior hay que bajarlo, paso 2). El largo paga cuando la tasa es positiva y el corto cobra; al reves si es negativa. **El largo en perpetuo paga un funding que en spot no pagaria:** es pesimista para ese lado, en las dos variantes, y los criterios se evaluan asi. **Cuanto costo se discrimina por corrida** (pedido de Santi, para comparar spot contra futuros): el lado comprado se reporta con funding y sin funding sobre **la misma lista de trades**, sin correr de nuevo (entradas y salidas no dependen del funding). En "solo largo", el set completo; en "largo y corto", las metricas por operacion y el exceso de timing del lado largo (en los dos casos, con `L_comprada` tambien sin funding). Si "solo largo" no pasa con funding y pasaria sin el, el resultado lo marca (seccion 5). **Es una aproximacion de "lo mismo en spot", no un backtest en spot:** el precio del perpetuo no es el del spot (las señales saldrian de otra serie), la comision real es otra y el spot tiene huecos. No decide ningun criterio |
+| Oro (A1) | XAUUSD diario y PAXG 4h: las dos variantes sobre el precio, **sin funding** (no existe antes del corte), con el costo de PAXG. "Solo largo" es lo que se operaria en PAXG spot. El premio de PAXG contra el oro no se modela (para una regla de tendencia probablemente no es de media cero: p5 a p95 de -1,09% a +0,92%). El corto de oro no era operable antes de 2025-03-27. Todo se declara |
+| Validacion cruzada (B2.6) | Solo H1, por cada variante que paso en el oro y con su centro, sin funding, sobre **13 series, lista cerrada:** `DCOILBRENTEU`, `DHHNGSP`, `DEXUSEU`, `DEXJPUS`, `DEXUSUK`, `DTWEXBGS`, `DEXCAUS`, `DEXSZUS`, `NIKKEI225`, `NASDAQCOM`, `^DAX`, `^FTM`, `XAGUSD`. WTI queda afuera por su precio negativo de 2020. Una serie cuenta con al menos 20 trades. Las de FRED solo tienen cierre: O=H=L=C y la "apertura siguiente" es el cierre del dia siguiente (un dia de demora, sin look-ahead). Solo signo del exceso de timing |
+| No entra | Plan B, DOGE, DCA, **la variante "solo corto"** (Santi no la pidio; `direction: short` sola sigue sin implementar, M7), **el apalancamiento, en cualquier forma** (A10: pasa a la Fase 6), fills parciales, minimos de nocional, ledger, `Decimal`, TP, PSAR, SRSI, cooldown, Binance Earn, y cualquier familia o celda fuera de 1.2 |
 
----
+## 2. Motor, schema e indicador
 
-## 2. Cambios a `backtest/simple.py`
-
-Sigue siendo la semilla del SimulatedVenue: no nace otro motor (invariante 6).
-Los scripts no tienen logica de decision: cargan, llaman y registran.
+`backtest/simple.py` sigue siendo la semilla del SimulatedVenue: no nace otro
+motor (invariante 6). Los scripts no tienen logica de decision.
 
 ```
-CostSpec(fee_pct: float, slippage_pct: float)        # frozen; por lado; c = suma
 run_backtest(strategy, dfs, cost=CostSpec(0.001, 0.0), *, exposure: float = 1.0,
-             trade_start: pd.Timestamp | None = None) -> BacktestResult
-equity_curve(close: pd.Series, trades: list[dict], cost: CostSpec,
-             exposure: float, start: pd.Timestamp | None) -> pd.Series
+             trade_start: pd.Timestamp | None = None,
+             funding: pd.Series | None = None) -> BacktestResult
 ```
 
-`BacktestResult` suma `equity` (float, una fila por vela base desde
-`trade_start`); cada trade suma `gross_pct` (de fill a fill, sin costos) y
-`reason` en {`signal`, `sl`, `tp`, `end`}. El docstring declara que **`float`
-vale aca porque no hay dinero ni ledger, y que no se hereda a la Fase 3**.
+`CostSpec`, `Side`, `equity_curve`, los campos de `BacktestResult` y de cada
+trade (con su camino vela a vela) estan definidos una sola vez, en 2.1. El
+docstring declara que **`float` vale aca porque no hay dinero ni ledger
+(incluido el funding, que la Fase 4 aplica con `Decimal`), y que no se hereda a
+la Fase 3**. Los tests del motor usan solo velas sinteticas.
 
-| # | Cambio (tabla de la propuesta) | Comportamiento | Tests en `tests/test_backtest.py` |
+| # | Cambio | Comportamiento | Tests (en `tests/test_backtest.py`, salvo los que 2.1 muda) |
 |---|---|---|---|
-| M1 | Entrada a la apertura siguiente | `buy[i]` sobre la vela cerrada `i` llena en `open[i+1]`; una señal en la ultima vela no entra. La salida por señal tiene la misma latencia: `sell[i]` llena en `open[i+1]`. SL y TP son ordenes en reposo: se chequean desde la propia vela de entrada contra `low` y `high`; el SL gana el empate (F4.7) | `test_entry_fills_at_next_open`, `test_signal_on_last_candle_does_not_enter`, `test_signal_exit_fills_at_next_open`, `test_sl_can_fire_on_the_entry_candle` (reemplaza a `test_sl_and_tp_are_not_checked_on_the_entry_candle`), `test_trades_are_truncation_invariant` (agregar velas despues de `t` no cambia los trades cerrados antes de `t`) |
-| M2 | Equity y drawdown mark-to-market por vela | Fuera de posicion el equity es constante. En posicion, con equity `E0` al entrar: `E_t = E0 x (1 - f + f x (close_t / fill_entrada) x (1 - c))`; al salir, otra vez `x (1 - c)` sobre el fill de salida. `stats["max_drawdown_pct"]` pasa a ser el de esta curva (cierra la deuda de `CLAUDE.md` seccion 5). Una posicion abierta al final se cierra al ultimo cierre con `reason="end"`: entra al equity y no a las metricas por trade | `test_mtm_drawdown_sees_open_excursion` (un trade que cae 20% y cierra ganando: DD 20%, no 0), `test_equity_is_flat_out_of_position`, `test_equity_end_matches_compounded_trades`, `test_open_position_at_end_is_marked` |
-| M3 | Fill del SL al peor entre nivel y apertura | Si la vela abre en el nivel o debajo, llena en `open`; si no, en el nivel. El TP llena en el nivel aunque la vela abra por encima (limite maker: pesimista) | `test_sl_gap_fills_at_open`, `test_sl_inside_candle_fills_at_level`, `test_tp_gap_fills_at_level` |
-| M4 | Costo por lado = fee + slippage, por instrumento | `c = fee_pct + slippage_pct`, cobrado sobre el nocional de cada lado. NO mueve el precio de fill: asi la lista de trades no depende del costo y el costo de ruptura sale con formula cerrada. El `CostSpec` de cada instrumento lo pasa quien llama. Semilla del `CostModel` (F2.3, F4.9) | `test_fees_are_charged_on_both_sides` (adaptado), `test_slippage_adds_to_fee`, `test_trades_do_not_depend_on_cost` |
-| M5 | Exposicion como fraccion del equity | `exposure` en (0, 1]: fraccion del equity que entra en cada trade, el resto en caja a 0%. Fuera de rango, `ValueError` (sin leverage) | `test_exposure_scales_the_trade`, `test_exposure_out_of_range_is_rejected`, `test_default_exposure_is_full` |
-| M6 | **Fuera de la tabla** [SANTI S10]: `trade_start` | Indicadores y señales se calculan sobre todo el frame, warmup incluido, pero no se abre posicion por una señal anterior a `trade_start`, y el equity arranca ahi. `None` es el comportamiento de hoy | `test_no_entry_before_trade_start`, `test_indicators_see_candles_before_trade_start` |
+| M1 | Apertura siguiente, y entrada solo en el flanco | La señal de la vela cerrada `i` llena en `open[i+1]`; en la ultima vela no entra. La salida por señal tiene la misma latencia. **Se entra solo en el flanco:** la condicion de entrada de ese lado esta prendida en `i` y apagada en `i-1`. De ahi sale A8: despues de un stop no hay reentrada hasta que la condicion se apague y se vuelva a prender; una condicion ya prendida al empezar la ventana tampoco entra (todas las familias arrancan afuera). Un flanco con posicion abierta del mismo lado se ignora. SL y TP son ordenes en reposo, desde la propia vela de entrada; el SL gana el empate (F4.7) | `test_entry_fills_at_next_open`, `test_signal_on_last_candle_does_not_enter`, `test_signal_exit_fills_at_next_open`, `test_sl_can_fire_on_the_entry_candle`, `test_no_reentry_after_stop_until_new_signal` (los dos lados; incluye el flanco en la misma vela del stop, que entra porque es una señal nueva), `test_state_already_on_at_start_does_not_enter`, `test_trades_are_truncation_invariant` (en el paso 6, con arboles de reglas que ya existen: H1 con `ema_fast=1`, H2 largo y uno MTF; la parametrizacion con una celda de cada familia en las dos variantes necesita la SMA y el corto, y va en `test_exploratorio_integration.py`, paso 10) |
+| M2 | Equity y drawdown mark-to-market por vela | Fuera de posicion el equity es constante (caja a 0%). En posicion, con equity `E0` al entrar, signo `s` y funding acumulado `F_t` (M8): `E_t = E0 x (1 - f + f x (1 - c) x (1 + s x (close_t / fill - 1) - s x F_t))`; al salir se resta el costo sobre el nocional de salida. `max_drawdown_pct` es el de esta curva (cierra la deuda de `CLAUDE.md` seccion 5); se reporta ademas el DD contra el extremo adverso de cada vela, informativo. Una posicion abierta al final se cierra al ultimo cierre con `reason="end"`: entra al equity y no a las metricas por trade. El camino de cada trade guarda, por vela, el cierre, el funding acumulado y los extremos adverso y favorable (2.1). **`equity_curve` es pura y reescala trades ya corridos**, con `f` en (0, 1]: la usa el CAGR al DD objetivo. **Equity en cero:** si un trade deja el equity en cero o menos, la corrida termina ahi (el loop no abre mas trades, el equity vale 0 desde esa vela y `BacktestResult.ruined_at` lo dice; seccion 5). `with_funding=False` pone `F_t = 0` (1.5) | `test_mtm_drawdown_sees_open_excursion` (los dos lados), `test_equity_is_flat_out_of_position`, `test_equity_end_matches_compounded_trades`, `test_open_position_at_end_is_marked`, `test_trade_path_records_both_extremes` (los dos lados, con y sin stop), `test_equity_stays_at_zero_after_a_wipeout`, `test_run_ends_when_a_trade_wipes_the_equity`, `test_equity_without_funding_equals_a_zero_funding_run` |
+| M3 | Fill del SL al peor entre nivel y apertura | Largo: nivel `fill x (1 - sl)`, se toca con el `low`; si la vela abre en el nivel o debajo, llena en `open`. **Corto, espejo:** nivel `fill x (1 + sl)`, se toca con el `high`; si abre en el nivel o arriba, llena en `open`. El TP llena en el nivel (limite: pesimista) | `test_sl_gap_fills_at_open`, `test_sl_inside_candle_fills_at_level`, `test_tp_gap_fills_at_level`, los tres por lado |
+| M4 | Costo por lado = fee + slippage | `c` sobre el nocional de cada lado, sin mover el precio de fill: la lista de trades no depende del costo. Semilla del `CostModel` (F2.3, F4.9) | `test_costs_are_charged_on_both_sides`, `test_slippage_adds_to_fee`, `test_trades_do_not_depend_on_cost` |
+| M5 | Exposicion como fraccion del equity | `exposure` en (0, 1]; el resto, en caja a 0%. Fuera de rango, `ValueError`, en `run_backtest` y en `equity_curve`. No hay apalancamiento (A10): `spec.leverage` distinto de 1 sigue en `NotImplementedError` | `test_exposure_scales_the_trade`, `test_exposure_out_of_range_is_rejected` (en `run_backtest` y en `equity_curve`) |
+| M6 | `trade_start` (S10) | Indicadores y señales se calculan con el warmup incluido, pero ninguna señal anterior a `trade_start` abre posicion y el equity arranca ahi | `test_no_entry_before_trade_start`, `test_indicators_see_candles_before_trade_start` |
+| M7 | **Lados como catalogo** (A1) | `Side` lleva el signo y que extremo de la vela es el adverso; toda la aritmetica de M2 y M3 se escribe una vez, sobre el signo. `direction` elige que lados estan activos (`long`: uno; `both`: los dos; `short` solo sigue en `NotImplementedError`). **Las dos variantes de A9 son este eje, sin codigo propio:** "solo largo" es `direction: long` sobre la misma serie, con su funding (M8). **El loop no pregunta por el lado en ningun `if`**: es la forma chica del catalogo de F4.13, que la Fase 4 puede levantar o reemplazar sin desenredar ramas. Una posicion a la vez. **Flanco de entrada del lado contrario con posicion abierta: cierra y abre la otra en la misma apertura** (`reason="flip"`, dos costos). Flanco de los dos lados en la misma vela: no entra ninguno, y se cuenta (`conflicts`). En las cinco familias es imposible por construccion, porque las condiciones de cada lado se excluyen: **el runner trata `conflicts > 0` como anomalia y frena**. Corto sin SL: como a 1x pierde todo si el precio se duplica, lleva un stop implicito de liquidacion en +90% (`reason="liq"`, mismo camino que el SL: con gap llena en la apertura, y si eso deja el equity en cero o menos vale la regla de M2). Es de 1x y no depende de nada del apalancamiento que salio. Se espera cero casos; si hay uno, el resultado lo dice | `test_short_roundtrip`, `test_flip_closes_and_opens_at_the_same_open`, `test_opposite_entry_closes_the_position`, `test_conflicting_entries_do_not_enter`, `test_short_liquidation_stop`, `test_direction_long_never_opens_a_short`, `test_long_leg_of_a_mirrored_strategy_matches_long_only` (si la salida del largo es la entrada del corto, como en H1, los largos de `both` son los de `long`), `test_unsupported_axes_are_rejected` (adaptado) |
+| M8 | **Funding** (A1; F4.9) | `funding`: tasas indexadas por su timestamp real. Se aplica todo evento con `fill de entrada <= evento < fill de salida`, sobre el nocional valuado a la apertura de la vela base que lo contiene: `F` suma `tasa x apertura / fill`. Con `market="usdm_perp"`, `funding=None` es `ValueError`: el oro pasa una serie vacia y el registro anota por que | `test_funding_long_pays_short_receives` (el largo, con `direction: long` y con `both`), `test_negative_funding_flips_the_sign`, `test_only_events_inside_the_holding_are_charged`, `test_perp_without_funding_is_rejected`, `test_funding_enters_the_equity_at_its_candle` |
 
-Sin M6 el motor opera durante el warmup con indicadores sin converger, y una
-posicion abierta ahi tapa las entradas del tramo evaluable; desde el script no
-se resuelve sin duplicar el loop. La Fase 4 lo necesita igual (el reloj
-historico arranca con el warmup ya cargado).
+| Pieza | Cambio | Tests |
+|---|---|---|
+| Schema (`config/schema.py`, `config/loader.py`) | Hoy `Direction` es `long` o `short`, el validador solo rechaza corto en spot y el motor rechaza todo lo que no sea `long`. `direction` suma `both`; `StrategySpec` suma `short_entry` y `short_exit` (arboles opcionales); `buy` y `sell` siguen siendo la entrada y la salida del largo. `both` exige `market` distinto de `spot` y los dos arboles; `long` los prohibe, y vale en `spot` y en `usdm_perp` (asi corre "solo largo" en cripto: perpetuo con funding; ya es valido hoy). `resolve` recorre los arboles presentes y acumula pipeline y warmup de los cuatro. El oro va con `market: usdm_perp` (es donde se operaria) y funding vacio en "largo y corto", y con `market: spot` en "solo largo" (PAXG spot) | `tests/test_config_yaml.py`, con `long` sobre `usdm_perp` entre los casos validos |
+| Indicador SMA (`CLAUDE.md` seccion 3) | `rules/_sma.py`: `_calc_sma` (media movil simple del cierre), `_pipeline_sma`, `_warmup_sma` (`sma_period + 1`) y las cuatro reglas. `sma_period` a `PARAM_POOL` y `sma` a `INDICATOR_SPECS` | Fixture de paridad, referencia `talib.SMA` (`tests/fixtures/reference/`, `test_indicator_reference.py`), `test_warmup_sufficiency.py`, y el guard de truncamiento por el pool |
+| Metricas y seleccion (S12) | `backtest/metrics.py` (funciones puras sobre equity y trades, semilla de `engine/metrics.py`; ahi viven el exceso de timing, el perfil del trade y el recalculo sin funding), `research/plateau.py` (centro y vecindad por variante), `research/decision.py` (los criterios de la seccion 5 aplicados a metricas ya calculadas: el tablero de A14; lo usan el reporte y la calibracion del paso 11c) y `research/benchmarks.py` (cartera rebalanceada). Los scripts de barrido, reporte y calibracion van sin tests | `test_backtest_metrics.py`, `test_research_plateau.py`, `test_research_decision.py`, `test_research_benchmarks.py`: casos armados a mano. Entre ellos: `test_timing_excess_of_random_entries_is_zero_mean` (sintetico, los dos lados, con funding), `test_passive_long_without_funding_is_plain_log_return`, `test_passive_short_is_floored`, `test_trade_profile_duration_and_excursions`, `test_long_without_funding_reuses_the_trades`, `test_center_is_chosen_per_variant`, `test_inert_axis_leaves_the_median`, `test_board_reports_every_criterion_with_its_margin`, `test_h1_second_count_treats_currencies_as_one_vote` |
 
-**Metricas** [SANTI S12]: `src/sr_aurum/backtest/metrics.py`, funciones puras
-sobre `(equity, trades)`, con `tests/test_backtest_metrics.py` (casos armados a
-mano). Es la semilla de `engine/metrics.py` (Fase 4): sobrevive, y por la regla
-de la propuesta lleva tests. Los scripts de barrido y reporte, sin tests.
+### 2.1 Contratos entre frentes (A12)
 
----
+Con la construccion en paralelo (6.1) un frente programa contra lo que otro
+todavia no escribio. Lo que se puede congelar como codigo va en
+`backtest/position.py` (paso 1b, antes de la tanda 1): la aritmetica pura de una
+posicion, que importan el loop (`simple.py`) y las metricas. No decide nada y no
+es otro motor (invariante 6). Un contrato no se cambia desde un frente.
+
+```
+# backtest/position.py (paso 1b)
+CostSpec(fee_pct: float, slippage_pct: float)     # frozen; por lado; .per_side = suma (la `c` de M2)
+Side(name, sign, adverse, favorable, liq_pct)     # frozen; adverse y favorable: columna de la vela
+LONG = Side("long", +1, "low", "high", None);  SHORT = Side("short", -1, "high", "low", 0.9)
+SIDES = {"long": LONG, "short": SHORT};  MAX_EXPOSURE = 1.0
+funding_path(events: pd.Series, labels: pd.DatetimeIndex, opens: np.ndarray, entry_price: float,
+             t_in: pd.Timestamp, t_out: pd.Timestamp) -> np.ndarray   # F acumulado por vela (M8)
+validate_trade(trade: dict) -> None               # ValueError si no cumple la tabla de abajo
+trade_net(trade: dict, cost: CostSpec, *, with_funding: bool = True) -> float
+equity_curve(index, trades: list[dict], cost: CostSpec, exposure: float, *, with_funding: bool = True) -> pd.Series
+```
+
+| Campo del trade (`dict`) | Tipo | Que es |
+|---|---|---|
+| `side` | `"long"` o `"short"` | Clave de `SIDES`; `s` es su signo |
+| `entry_time`, `exit_time` | `pd.Timestamp` | Etiqueta (hora de apertura) de la vela base donde cae el fill |
+| `entry_price`, `exit_price` | `float` | Precio de fill, sin costo |
+| `gross_pct` | `float` | `s x (exit_price / entry_price - 1)`: fraccion (0.05 es 5%), positiva si gana, sin costo ni funding |
+| `funding_pct` | `float` | `s x F` al salir, como fraccion del nocional de entrada: positivo si la posicion pago, negativo si cobro |
+| `reason` | `str` | `signal`, `flip`, `sl`, `tp`, `liq` o `end` |
+| `path` | `pd.DataFrame`, `float64` | El camino vela a vela: una fila por vela base, de la de entrada a la de salida inclusive, indexada por su etiqueta. `close`: cierre de la vela; en la ultima fila, `exit_price`. `adverse`: `low` de la vela en un largo y `high` en un corto. `favorable`: al reves (`high` y `low`); hace falta para la excursion a favor del perfil del trade (seccion 4). En la ultima fila los dos valen `exit_price`, salvo `adverse` con `tp` y los dos con `end`, que llevan el extremo de la vela. `funding`: `F` acumulado hasta esa vela, sin signo de lado (tasa positiva suma). Una vela cuenta "en posicion" si la posicion sigue abierta a su cierre: todas las filas menos la ultima (con `end`, todas) |
+
+| Contrato | Definicion |
+|---|---|
+| Neto de un trade | `trade_net = (1 - c) x (1 + gross_pct - funding_pct) - c x (1 - c) x exit_price / entry_price - 1`, a exposicion 1. Con `with_funding=False`, `funding_pct` vale 0. No se guarda en el trade: depende del costo (M4) |
+| Hora de un fill (precisa M8) | En la apertura de una vela (entrada, `signal`, `flip`): su etiqueta. Dentro de la vela (`sl`, `tp`, `liq`) y en `end`: el cierre de la vela. Un evento de funding se cobra si `t_in <= evento < t_out`, y cae en la vela cuya etiqueta es la ultima menor o igual a el |
+| `equity_curve` | `index`: etiquetas de la vela base desde `trade_start`. Devuelve una `Series` `float64` de nombre `equity` con ese indice: el equity al **cierre** de cada vela, con capital inicial 1.0 (que no es una fila). Los trades van en orden y no se pisan, salvo la vela que comparten los dos de un `flip` (primero cierra el viejo). `exposure` en (0, `MAX_EXPOSURE`]. Si un trade deja el equity en cero o menos, vale 0.0 desde esa vela hasta el final |
+| `BacktestResult` | `strategy_id`; `trades` (los `dict` de arriba; todos pasan `validate_trade`); `equity` (el `equity_curve` de la corrida); `stats` (las claves de hoy, con `max_drawdown_pct` sobre `equity`; fuera de los tests del motor nadie lo lee); `buy_signal`, `sell_signal`, `short_entry_signal` y `short_exit_signal` (`None` en "solo largo"); `conflicts` (`int`: entradas simultaneas de los dos lados); `ruined_at` (`pd.Timestamp` o `None`: la vela donde un trade dejo el equity en cero o menos y la corrida termino) |
+| Schema para el corto (C para A y G) | `StrategySpec.direction` en {`long`, `short`, `both`}; `StrategySpec.short_entry` y `short_exit`, `RuleNode` o `None`; `rule_tree(side)` acepta `buy`, `sell`, `short_entry` y `short_exit`. `ResolvedStrategy.short_entry` y `short_exit`, `tuple` o `None`, **al final y con default `None`**: los tests que hoy arman un `ResolvedStrategy` a mano no se rompen. El motor lee `(buy, sell)` para el largo y `(short_entry, short_exit)` para el corto |
+| Reglas nuevas (D para G y H) | Kind `sma`, spec `{"period": n}`, rol `sma`, columna `sma_{n}`. `sma_above`, `sma_below`, `sma_cross_up` y `sma_cross_down`, las cuatro con `(timeframe, sma_period)`; `ema_trend_down(timeframe, ema_period)`. Canonicos: `PARAM_POOL["sma_period"] = 20` e `INDICATOR_SPECS["sma"] = {"period": 20}` |
+| Tests que se mudan | De los listados en M2, M5 y M8, los que prueban solo `equity_curve`, `trade_net` o `funding_path` van en `tests/test_backtest_position.py` (paso 1b): `test_equity_is_flat_out_of_position`, `test_equity_end_matches_compounded_trades`, `test_equity_stays_at_zero_after_a_wipeout`, `test_equity_without_funding_equals_a_zero_funding_run`, el rango de `equity_curve` y `test_only_events_inside_the_holding_are_charged`, mas `test_validate_trade_rejects_a_broken_contract`. El resto queda en `tests/test_backtest.py`, que suma `test_every_trade_passes_validate_trade` |
+| Trades `end` | `timing_excess` y `side_fractions` los incluyen (estan en el equity). `trade_stats`, `trade_profile` y `breakeven_cost` no |
+| `tests/helpers_backtest.py` (P) | `synthetic_ohlcv(closes, ...)` y `make_trade(side, ohlc, ...)`, que arma un trade que cumple el contrato. Todo trade armado a mano en un test sale de ahi o pasa por `validate_trade`. Despues de la tanda 0 no se modifica |
+
+```
+# backtest/metrics.py (9a). Funciones puras; `equity` es la Series de equity_curve
+cagr(equity) -> float;  calmar(equity) -> float;  max_drawdown(equity) -> float    # fraccion positiva
+sharpe(equity) -> float;  longest_flat_days(equity) -> float
+adverse_drawdown(index, trades, cost, exposure=1.0) -> float           # informativo (M2)
+trade_stats(trades, cost, *, side=None, with_funding=True) -> dict    # sin los `end`. Claves: n, expectancy,
+                                                    # profit_factor, win_rate, payoff, max_losing_streak, funding_pct
+passive_log_returns(opens, closes, funding_by_candle=None) -> tuple[float, float]
+                                                    # (L_comprada, L_vendida) de la seccion 4; funding_by_candle: suma de tasas por vela
+side_fractions(index, trades) -> tuple[float, float]                  # (f_largo, f_corto): velas en cada lado sobre velas de la ventana
+timing_excess(index, trades, cost, passive: tuple[float, float], *, side=None, with_funding=True) -> float
+                                                    # -inf si la corrida termino con el equity en cero
+trade_profile(trades, candle_hours: float, *, side=None) -> dict      # sin los `end`. Claves: bars_median, bars_p90, hours_median,
+                                                    # hours_p90, mae_median, mae_max, mfe_median, mfe_max
+shared_trades_fraction(trades_a, trades_b) -> float                   # trades en comun sobre trades de cualquiera de las dos listas
+cagr_at_target_dd(index, trades, cost, target_dd, *, with_funding=True) -> dict
+                                                    # exposure en (0, 1]. Claves: exposure, cagr, max_dd, reached
+breakeven_cost(trades, *, log=False, with_funding=True) -> float
+deflated_sharpe(sharpe, n_trials, n_obs, skew, kurtosis) -> float
+trades_hash(trades) -> str      # sha256 de (side, entry_time, exit_time, entry_price, exit_price, reason)
+# research/plateau.py (9b). Grid = {parametro: (valores en orden)}; Cell = tupla de valores en ese orden
+neighbors(grid, cell) -> list[Cell];  is_corner(grid, cell) -> bool;  required_neighbors(n: int) -> int
+inert_axes(grid, hashes: dict[Cell, str]) -> set[str]
+neighborhood_median(grid, values: dict[Cell, float], cell, *, inert: set[str] = frozenset()) -> float
+                                                    # las vecinas de un eje inerte no entran
+choose_center(grid, calmar: dict[str, dict[Cell, float]], n_trades: dict[str, dict[Cell, int]],
+              min_trades: int, *, inert: dict[str, set[str]]) -> Cell | None
+                                                    # los tres dict, por instrumento; None = no medible
+# research/decision.py (9d). Pura: aplica la seccion 5 a metricas ya calculadas. No calcula metricas ni carga datos
+Thresholds                                          # frozen; los numeros de la seccion 5, leidos de exploratorio.yaml (unico lugar)
+CriterionResult(criterio: int, instrumento: str | None, valor: float | None, umbral: float | None,
+                margen: float | None, estado: str)  # estado: pasa, no pasa, no medible o no corrido
+evaluate_variant(inputs: dict, thresholds: Thresholds) -> list[CriterionResult]   # los seis criterios, siempre todos
+                                                    # inputs, por instrumento: gate (sharpe, calmar), median (sharpe, calmar, timing),
+                                                    # center_calmar, neighbor_calmars, n_trades, verification (timing_center,
+                                                    # timing_median, n_trades) y breakeven; en H1, ademas, crossval
+h1_crossval_votes(signs: dict[str, bool], currencies: set[str]) -> dict          # las dos cuentas del criterio 5 de H1
+variant_passes(results: list[CriterionResult]) -> bool;  conclusion(passed: dict[str, list[str]]) -> str
+# research/benchmarks.py (9c). Reciben series como argumento; no cargan datos
+align_daily(series: dict[str, pd.Series]) -> pd.DataFrame             # union de fechas, arrastre hacia adelante
+rebalanced_portfolio(closes: pd.DataFrame, weights: dict[str, float] | None, cost: CostSpec) -> pd.Series
+                                                    # trimestral; None = equiponderada entre las que existen
+buy_and_hold(open_first: float, closes: pd.Series, cost: CostSpec) -> pd.Series
+compound_discount_rate(rate_pct: pd.Series) -> pd.Series;  deflate(equity: pd.Series, cpi: pd.Series) -> pd.Series
+# research/preregistro.py (10)
+load_preregistro(path) -> Preregistro;  Preregistro.runs(etapa: str) -> list[Run]
+Run(familia, variante, params, instrumento, spec: StrategySpec, ventana, trade_start)
+```
 
 ## 3. Sello del holdout
 
+**Es el paso 1 y lo primero que se integra (6.1), antes que codigo del motor.**
+
 | Pieza | Que hace |
 |---|---|
-| `config/research/holdout.yaml` | `cutoff: 2023-10-01T00:00:00Z` (exclusivo), `applies_to: all` y una nota con la politica (c). Sin valor por defecto en el codigo: archivo ausente o fecha sin zona es error |
-| `src/sr_aurum/research/holdout.py` | Semilla de F6.3; importa `data`, nunca al reves. `load_holdout`, `HoldoutViolation`, `open_sealed`, `load_frames_sealed` y `read_daily_sealed`. Los cargadores validan `end_ms <= cutoff` antes de delegar en `load_frames` y `read_daily`, y despues afirman que ninguna vela devuelta cierra pasado el corte (en las externas, por fecha de fuente y por disponibilidad). **Son la unica puerta de los scripts a `data/`** |
-| Orden | El sello y el pre-registro se commitean antes de la primera corrida. El runner anota el commit en cada linea y se niega a correr con el arbol sucio o si `holdout.yaml` o `exploratorio.yaml` difieren de `HEAD` |
+| `config/research/holdout.yaml` | `cutoff: 2023-10-01T00:00:00Z` (exclusivo), `applies_to: all`, y `known_exposure`: los recortes posteriores al corte que ya estan en git (`tests/fixtures/binance/`: XRP diario 2023-05 a 2026-08, BTC 1h de 2024-01 a 2024-03, dos tramos de PAXG 1h de 2024 y 2025), con su motivo. No se borran: fijan los peores casos de warmup. **Tambien se listan**, en una clave aparte (`known_exposure_docs`) que el test (6) no compara porque no figuran en `sources.json`: `tests/fixtures/reference/btcusdt_1h/` (indicadores sobre BTC 1h de 2024-01 a 2024-03; ahi entra `sma.csv`), `docs/research/RESULTADO_PAXG.md` (medido hasta 2026-09) y los warmups de `docs/research/REFERENCIA_INDICADORES.md` (peores casos de 2024 y 2025). Son microestructura e indicadores, no retornos. Sin valor por defecto en el codigo: archivo ausente o fecha sin zona es error |
+| `src/sr_aurum/research/holdout.py` | Semilla de F6.3; importa `data`, nunca al reves. `load_holdout`, `HoldoutViolation`, `open_sealed`, `load_frames_sealed`, `read_daily_sealed` y `read_funding_sealed`. Validan `end_ms <= cutoff` antes de delegar y despues afirman que ninguna vela devuelta cierra pasado el corte y que ningun evento de funding es posterior. **Son la unica puerta de los scripts a `data/`** |
+| Orden | El sello y el pre-registro se commitean antes de la primera corrida. El runner anota el commit en cada linea y se niega a correr con el arbol sucio (sin contar `corridas.jsonl`) o si `holdout.yaml` o `exploratorio.yaml` difieren de `HEAD` |
+| `tests/test_holdout_seal.py` (bases en `tmp_path`) | (1) Un rango que cruza el corte levanta `HoldoutViolation`, en velas, externas y funding; uno entero posterior tambien; `end == cutoff` pasa. (2) La ultima vela de cada timeframe devuelto cierra en el corte o antes. (3) `holdout.yaml` ausente, mal formado o sin UTC explicita es error. (4) El archivo versionado carga y su corte es `2023-10-01T00:00:00Z`: moverlo rompe un test y se ve en el diff. (5) Estatico: ningun archivo de `scripts/exploratorio/`, `src/sr_aurum/research/` (salvo `holdout.py`) ni `src/sr_aurum/backtest/` nombra `load_frames`, `read_candles`, `iter_candles`, `read_daily`, `read_funding`, `open_market_db`, `open_external_db`, `sqlite3` ni `tests/fixtures`; cubre tambien el script de calibracion del paso 11c. (6) `known_exposure` coincide con los recortes posteriores al corte que listan `sources.json` y `warmup_sources.json`: sumar uno sin declararlo rompe el test |
 | Lo que no cubre | Una persona con `sqlite3` a mano: para eso estan el historial de git y el `strategy-validator` |
-
-**`tests/test_holdout_seal.py`**, con bases en `tmp_path`: (1) un rango que
-cruza el corte levanta `HoldoutViolation`, en velas y en externas; uno entero
-posterior tambien; `end == cutoff` pasa. (2) La ultima vela de cada timeframe
-devuelto cierra en el corte o antes. (3) `holdout.yaml` ausente, mal formado o
-sin UTC explicita es error. (4) El archivo versionado carga y su corte es
-`2023-10-01T00:00:00Z`: mover la fecha rompe un test y se ve en el diff.
-(5) Estatico: ningun archivo de `scripts/exploratorio/` ni de
-`src/sr_aurum/research/` (salvo `holdout.py`) nombra `load_frames`,
-`read_candles`, `iter_candles`, `read_daily`, `open_market_db`,
-`open_external_db`, `sqlite3` ni `tests/fixtures`.
-
----
 
 ## 4. Registro, metricas y benchmarks
 
-**Registro.** `docs/research/exploratorio/corridas.jsonl`, solo se agrega, una
-linea por corrida: `run_id` (hash de familia, parametros, instrumento, ventana,
-costo y commit), `ts_utc`, `git_commit`, `etapa` (`benchmark`, `descubrimiento`,
-`sensibilidad`, `verificacion`, `chicas`, `crossval`, `planB-b`, `planB-a`),
-`familia`, `params`, `instrumento`, `tf`, `ventana`, `trade_start`, `on_gap`,
-`velas_incompletas`, `trades_junto_a_hueco`, `costo`, `exposure`, `metricas`,
-`cuenta_en_N` y `nota`. Una corrida con bug no se borra: se agrega una linea
-`anulacion` con su `run_id` y el motivo. **Toda ejecucion sobre `data/` real
-queda registrada**; los scripts se desarrollan contra una base sintetica.
-
-**N que pasa a la Fase 6 (F6.4):** `N_celdas` (pares familia y parametros) y
-`N_corridas` (celda por instrumento), por familia y total. Cuentan
-descubrimiento, verificacion, chicas, validacion cruzada y plan B. No cuentan
-los benchmarks ni la sensibilidad de costo (misma celda, no se elige por ella).
+| Registro | Regla |
+|---|---|
+| `docs/research/exploratorio/corridas.jsonl` | Solo se agrega. Cada corrida escribe **una linea al empezar y otra al terminar** (un crash con salida vista deja rastro), y cada linea lleva el hash de la anterior. Una corrida con bug no se borra: se anula con motivo. **Toda ejecucion sobre `data/` real queda registrada**; los scripts se desarrollan contra una base sintetica |
+| Campos | `run_id`, `evento` (`inicio`, `fin`, `anulacion`), `ts_utc`, `git_commit`, `etapa` (`benchmark`, `descubrimiento`, `sensibilidad`, `verificacion`, `chicas`, `crossval`), `familia`, `variante` (`long`, `both`), `params`, `instrumento`, `serie_precio`, `serie_funding`, `tf`, `ventana`, `trade_start`, `on_gap`, `velas_incompletas`, `trades_junto_a_hueco`, `costo`, `exposure`, `trades_hash`, `eventos_funding`, `conflicts`, `ruined_at`, `metricas` (total, por lado y sin funding), `cuenta_en_N` y `nota` |
+| N que pasa a la Fase 6 (F6.4) | Celdas unicas (familia, **variante** y parametros) y corridas (celda por instrumento), por familia, por variante y total. Cuentan descubrimiento, verificacion (centro y vecinas), chicas y validacion cruzada, **en las dos variantes**. **La verificacion corre para toda variante con centro elegible**, pase o no los criterios 1 y 2 (A14): son a lo sumo 128 corridas (64 por variante: H1 5, H2 21, H3 10, H4 14 y H5 14), sobre celdas que el descubrimiento ya conto. No cuentan los benchmarks (tampoco el de "solo el filtro"), la sensibilidad de costo ni los recalculos sin funding sobre trades ya corridos: no eligen nada. **La calibracion sintetica del paso 11c no entra a este archivo ni al N:** no toca datos reales. Una repeticion tras un arreglo no suma celda: se cuenta aparte, con motivo |
 
 | Metrica | Como se calcula (sobre el equity de la ventana y la lista de trades) |
 |---|---|
 | CAGR, max DD, Calmar | CAGR con dias de calendario; max DD mark-to-market por vela (cierre); Calmar = CAGR / max DD |
-| Sharpe | Retornos diarios del equity (ultimo valor de cada dia UTC) en exceso de la letra a 3 meses, anualizado con 365 si hay barra todos los dias (cripto) y con 252 si no (oro, externas). No es un Sharpe por trade |
-| Por operacion | Expectativa (media de `pnl_pct` neto a exposicion 1), profit factor (con N), tasa de acierto y payoff juntas, racha maxima de perdidas |
+| Sharpe (A7) | Media sobre desvio de los retornos diarios del equity (ultimo valor de cada dia UTC), **sin restar ninguna tasa**, anualizado con 365 si hay barra todos los dias y con 252 si no. Vale igual para los benchmarks |
+| **Exceso de timing** (A6; definicion del validador sobre la v0.4, B1) | **Exceso de timing** = `L_regla - f_largo x L_comprada - f_corto x L_vendida`. `L_regla`: retorno logaritmico neto de la regla a exposicion 1 (con costos y funding). `L_comprada = suma por vela de log(close_t / base_t - phi_t)` y `L_vendida = suma por vela de log(max(2 - close_t / base_t + phi_t, 0,1))`, con `base_t` = cierre de la vela anterior (en la primera, su apertura) y `phi_t` = suma de `tasa x apertura_t / base_t` de los eventos de funding de esa vela (cero sin funding). Es tener la serie comprada, o vendida, a 1x y re-basada en cada vela base; el piso 0,1 es el mismo stop de liquidacion del corto. `f_largo` y `f_corto`: velas en cada lado sobre velas de la ventana. Por lado: `L_largo - f_largo x L_comprada` y `L_corto - f_corto x L_vendida`; suman el total. Sin funding, `L_comprada` es `log(ultimo cierre / primera apertura)`, igual que antes. **En criollo: cuanto gano la regla por elegir cuando estar comprada, vendida o afuera, por encima de haber tenido la serie comprada la misma fraccion del tiempo que la regla estuvo comprada, y vendida la misma fraccion que estuvo vendida.** Por que cambio: la cuenta anterior (`L_regla - e x L_serie`) regalaba exceso al largo en las ventanas de alza (el funding de una sola posicion de toda la ventana crece con el precio, y su logaritmo puede no existir) y se lo sacaba al corto (un corto sin edge no rinde `-L_serie`: pierde ademas la varianza acumulada). Si la corrida termino con el equity en cero, el exceso cuenta como negativo |
+| Por operacion | Expectativa (media del neto a exposicion 1), profit factor, tasa de acierto y payoff juntas, racha maxima de perdidas. **Todo en total y por lado**, mas el funding pagado o cobrado por lado y el lado comprado sin funding (1.5) |
 | Tramo plano mas largo | Dias entre maximos del equity |
-| CAGR al DD objetivo (20% y 33%, siempre las dos) | Biseccion sobre `exposure` en (0, 1] con `equity_curve` (las señales no se recalculan) hasta que el max DD iguale el objetivo (tolerancia 0,1 punto). Si con exposicion 1 no se llega, se reportan el DD real y el CAGR a 1x |
-| Costo de ruptura | Como `neto = (1 + bruto) x (1 - c)^2 - 1` y los trades no dependen de `c`, el costo por lado que anula la expectativa es `c* = 1 - (1 + media(bruto))^(-1/2)` |
+| CAGR al DD objetivo (20% y 33%, las dos) | Biseccion sobre `exposure` en (0, 1] con `equity_curve` (las señales no se recalculan) hasta que el max DD iguale el objetivo (tolerancia 0,1 punto; si hay mas de una solucion, la menor). Si con exposicion 1 no se llega, se reportan el DD real y el CAGR a 1x. **El DD objetivo solo dice cuanta exposicion entra: no frena ninguna corrida** (seccion 5) |
+| **Perfil del trade** | Lo unico que queda de A10: el dato con el que la Fase 6 va a encarar si apalancar rinde en trades cortos con mucho recorrido a favor. Sobre los trades de la corrida (sin los `end`), **en total y por lado**: **duracion**, mediana y p90, en velas base y en horas (del fill de entrada al de salida, con la hora de fill de 2.1); **excursion en contra y a favor** por trade, como fraccion del precio de entrada, contra los extremos de cada vela (`adverse` y `favorable` del camino): mediana y maximo de cada una; y el payoff, que ya esta en "Por operacion". Solo precio, sin comision ni funding. En todas las corridas, oro incluido. No decide ningun criterio |
+| Costo de ruptura | El neto de un trade es `(1 - c) x G - c x (1 - c) x X - 1`, con `G = 1 + gross_pct - funding_pct` y `X = exit_price / entry_price` (el `trade_net` de 2.1); como los trades no dependen de `c`, el costo que anula la expectativa es la raiz menor de `m(X) c^2 - (m(G) + m(X)) c + m(G) - 1 = 0` (`m` = media). Se reporta ademas el que anula la media logaritmica, por biseccion. Para el criterio 6 se mide en descubrimiento, sobre los trades del centro y con funding |
 | N y Deflated Sharpe | N por familia y total; el Deflated Sharpe es solo informativo |
 
 **Benchmarks**, sobre la ventana exacta de cada (familia, instrumento, tramo),
-con los mismos costos y el set completo; para el "CAGR al DD objetivo" el
-benchmark es un unico trade con exposicion `f`.
+con los mismos costos y el set completo. **Se corren y se commitean antes del
+descubrimiento** (paso 12), para que se vea que gate enfrenta cada ventana.
 
 | Benchmark | Calculo | Serie |
 |---|---|---|
-| 50/50 BTC y oro, trimestral (gate en cripto) | Pesos 50/50 al inicio y al primer cierre de cada trimestre calendario; costo sobre lo que rota; el oro se arrastra sabado y domingo | `spot BTCUSDT` 1d; `stooq:XAUUSD` (lag 1) |
-| Comprar y mantener BTC; comprar y mantener oro | De la primera apertura evaluable al ultimo cierre, un costo por lado | las mismas |
+| 50/50 BTC y oro, trimestral (**gate** en cripto; S6 a) | Pesos 50/50 al inicio y al primer cierre de cada trimestre; costo sobre lo que rota; el oro se arrastra sabado y domingo. BTC con etiqueta D y oro disponible en D+1, declarado | `spot BTCUSDT` 1d; `stooq:XAUUSD` |
+| Comprar y mantener oro (**gate** de H1 en la ventana larga, donde no hay BTC); comprar y mantener BTC | De la primera apertura evaluable al ultimo cierre, un costo por lado | las mismas |
 | Cripto equiponderada, trimestral | BTC, ETH, SOL, XRP spot; en cada rebalanceo, las que existan en el store | `market.db` |
-| S&P 500 | Comprar y mantener `SP500` de FRED. Indice de precio, sin dividendos: subestima algo mas de 1% anual, se declara. Solo cubre ventanas desde ~2016 | `external.db`, serie nueva |
-| Letras a 3 meses (piso y tasa libre de riesgo) | Capitaliza `DTB3` dia a dia | `external.db`, serie nueva |
-| Regla trivial, destacada | `buy: vwap_above(1d, 200)`, `sell: vwap_cross_down(1d, 200)` en BTC spot, mismo motor y costos, parametros fijos, no suma al N. Es la media de 200 dias ponderada por volumen: una EMA(200) pediria 1.600 dias | `spot BTCUSDT` 1d |
-| Retorno real (columna) | CAGR deflactado con `CPIAUCSL`, ultimo dato disponible al inicio y al fin | `external.db`, serie nueva |
-
-En la ventana larga del oro (1975 a 2023) no existen ni BTC ni el `SP500` de
-FRED: ahi el gate de H1 es comprar y mantener oro, y el 50/50 se reporta solo en
-el tramo comun [SANTI S6]. Series nuevas en `config/data/external.yaml`
-[SANTI S13]: `SP500` (`price`) y `DTB3` (`yield`) con los defaults, y `CPIAUCSL`
-(`level`, mensual) con `max_gap_days: 35` y `publication_lag_days: 45`, las tres
-con `role: control`: cero cambios en `external.py`, `manifest.py` y el esquema.
-
----
+| S&P 500 | `SP500` de FRED: indice de precio, sin dividendos (subestima algo mas de 1% anual) | `external.db`, nueva |
+| Letras a 3 meses (informativo) | Capitaliza `DTB3` dia a dia; es tasa de descuento bancario, no rendimiento: se declara | `external.db`, nueva |
+| Regla trivial, destacada | Solo largo, BTC spot: `buy: sma_above(1d, 200)`, `sell: sma_cross_down(1d, 200)`, mismo motor y costos, parametros fijos, no suma al N. **Se corre una sola vez sobre toda la historia pre-corte de BTC spot y su equity se recorta a cada ventana** (re-basado a 1 al empezar): con M1 una condicion ya prendida no entra, y corrida ventana por ventana quedaria casi plana en las que empiezan en plena suba | `spot BTCUSDT` 1d |
+| Solo el filtro (H3 y H4), informativo | Una corrida por centro e instrumento, en su misma ventana: `buy: sma_above(1d, P)`, `sell: sma_cross_down(1d, P)` (el `P` del centro en H3; 50 en H4), y en "largo y corto" tambien su espejo (`sma_below`, `sma_cross_up`). El exceso de timing no separa el filtro diario del gatillo: en una ventana con alza y baja el filtro solo ya da exceso positivo, y esta corrida muestra cuanto es de cada uno. Se corre en el paso 14b; no suma al N ni decide | la del centro |
+| Retorno real (columna) | CAGR deflactado con `CPIAUCSL` (llega revisado: se declara) | `external.db`, nueva |
+| Series nuevas (S13) | En `config/data/external.yaml`, con `role: control` y cero cambios en el codigo: `SP500` (`price`), `DTB3` (`yield`) y `CPIAUCSL` (`level`, mensual, `max_gap_days: 35`, `publication_lag_days: 45`) | FRED |
 
 ## 5. Umbrales de decision
 
-Parten de la seccion 8 de la propuesta; lo que cambia esta marcado. Todo es
-[SANTI S2] y se aprueba antes de correr.
+Los de abajo son los umbrales **de partida** (S2 b, con B1 a B3). **El unico
+cambio permitido es el del paso 11c** (A13): con el reporte de la calibracion
+sintetica Santi los confirma o los cambia una vez, el cambio se commitea antes
+del paso 12, y despues no se toca nada. Todo con 15 bps por lado.
 
-**Centro de la meseta (nuevo; hace operativo el criterio 1).** Para cada celda
-se toma la mediana del Calmar de la celda y sus vecinas inmediatas (un paso de
-grilla en un parametro). El centro es la celda que maximiza, entre los
-instrumentos de busqueda, el segundo mejor de esos valores (con dos
-instrumentos, el peor de los dos; en H1, el del oro). Empate: la mas central.
-Nunca se elige por el maximo de una celda (invariante 7).
+**El motor no corta ninguna estrategia a mitad de camino.** Cada corrida recorre
+su ventana entera a 1x y guarda la curva completa; los umbrales se aplican
+despues, sobre el resultado. El drawdown objetivo (20% y 33%) solo sirve para
+calcular cuanta exposicion entra (seccion 4): no frena nada. La unica corrida
+que termina antes es la que se queda sin equity (fila "Equity en cero").
 
-Una familia **pasa en las grandes** si, con 15 bps por lado:
+**Centro de la meseta:** para cada celda e instrumento se toma la mediana del
+Calmar de la celda y sus vecinas inmediatas (un paso de grilla en un parametro).
+
+| Punto (los huecos de B2 de los dos reportes, y las reglas de A9 y A14) | Regla |
+|---|---|
+| Variantes (A9) | Todo lo de esta seccion corre **por variante, por separado**. "Solo largo" y "largo y corto" eligen cada una **su** centro, con la regla de abajo y sobre su propia superficie, y recorren los criterios 1 a 6 sin mezclarse: un criterio no se cumple con un instrumento de una variante y otro de la otra. **La familia pasa en las grandes si pasa cualquiera de sus dos variantes.** Los umbrales son los mismos para las dos y no se relajan. En las chicas y en la validacion cruzada de H1 corre cada variante que llego hasta ahi, con su centro; si pasaron las dos, la familia lleva la prioridad de la mejor y el resultado muestra las dos filas |
+| Tablero completo (A14) | Los seis criterios se evaluan y se reportan para **toda variante que tenga centro elegible**, sin cortar en el primero que falla: cada uno con su valor, su umbral y el margen (por cuanto paso o por cuanto no), por instrumento. **La verificacion interna corre para todas las variantes con centro**, pasen o no los criterios 1 y 2. Las chicas y la validacion cruzada siguen solo para las que pasaron; en H1 eso quiere decir que el criterio 5 figura "no corrido" si la variante no cumplio los otros cinco en el oro. El tablero es lo primero del resultado despues de la conclusion (seccion 7) |
+| Como se elige el centro | Entre las celdas elegibles, la que maximiza el segundo mejor de esos valores entre los instrumentos de busqueda (con dos, el peor; en H1, el del oro). Nunca por el maximo de una celda (invariante 7). **Los centros de todas las familias y variantes se commitean antes de correr ninguna verificacion** (pasos 14a y 14b): la regla es deterministica, y asi queda probado |
+| 1. Con que valor se evaluan los criterios 1 y 6 | Criterio 1: con la **mediana de la vecindad** (centro mas vecinas), no con el valor del centro, porque el centro fue elegido. Vale para el Sharpe, el Calmar **y el exceso de timing**. Criterio 6: en descubrimiento, sobre los trades del centro, con funding |
+| 2. Celdas de borde | **Las esquinas no pueden ser centro** (2 vecinas en las grillas de dos parametros, 3 en las de tres). Vecinas que tienen que sostener el criterio 2, segun cuantas haya: 2 de 2, 3 de 3, 3 de 4, 4 de 5, 5 de 6. La grilla no se extiende; un centro en un borde se anota para la Fase 6 |
+| 3. Elegibilidad por muestra | Solo puede ser centro una celda con el minimo de trades del criterio 4 en al menos dos instrumentos de busqueda (en H1, en el oro). Si ninguna lo cumple, la variante es **"no medible en las grandes"**: para el GO cuenta como que no paso, y el resultado lo nombra aparte (falto muestra, no se probo que no haya edge) |
+| 4. Reentrada tras un stop | Decidido por Santi (A8): M1 |
+| 5. Ventana del criterio 7 | El criterio 7 se elimino (A7) |
+| 6. Validacion cruzada | Lista cerrada y minimo por serie: 1.5 |
+| 7. Empate | Hay empate si los valores coinciden a cuatro decimales. Gana la celda mas cercana al medio de la grilla (suma, por parametro, de la distancia en pasos al punto medio); si sigue, la primera en el orden de la tabla de 1.2 |
+| Eje inerte | Si a lo largo de un parametro todas las celdas vecinas dan la misma lista de trades (`trades_hash`) en un instrumento, sus vecinas no cuentan para el criterio 2 **ni entran en la mediana de la vecindad** (la que elige el centro y la de los criterios 1 y 3) en ese instrumento, y el resultado lo dice (esperado: el stop de H2 en PAXG). Si entraran, dos clones del centro arrastrarian la mediana al valor del centro, que es lo que la mediana venia a evitar. **Eje casi inerte:** por eje e instrumento se reporta que fraccion de trades comparten las vecinas (`shared_trades_fraction`). Tratar como inerte a un eje desde 90% de trades compartidos es un **candidato que Santi confirma o descarta en el paso 11c**; mientras tanto no esta fijado y solo cuenta el caso exactamente igual |
+| Equity en cero | Si un trade deja el equity en cero o menos, la corrida termina ahi, su exceso de timing cuenta como negativo, y se informa. Caso esperable: en las series de FRED (O=H=L=C) el stop de liquidacion del corto siempre llena con gap, y Henry Hub tuvo un dia de mas de +100% en 2021 |
+| "Pasaria sin funding" | Si "solo largo" no pasa con funding pero cumple los mismos criterios recalculados sin funding (1.5), el resultado la nombra asi. No es un pase: es el caso que le importa a S4, y "solo largo" en perpetuo paga un funding que en spot no existe |
+
+Una variante **pasa en las grandes** si cumple, por instrumento:
 
 | # | Criterio | Umbral |
 |---|---|---|
-| 1 | Descubrimiento | El centro supera al benchmark gate de su ventana en Sharpe y en Calmar, con Calmar positivo |
-| 2 | Meseta | Al menos 70% de las vecinas inmediatas conservan un Calmar de al menos la mitad del centro (con 6 vecinas, 5). Si el centro cae en un borde, la grilla no se extiende: se anota para la Fase 6 |
-| 3 | Verificacion interna | Con los mismos parametros, expectativa positiva y Calmar de al menos la mitad del de descubrimiento. Una mirada por familia |
-| 4 | Muestra (**cambia**, P3) | En descubrimiento y por instrumento, al menos **30 trades** en tendencia (H1, H2) y **60** en momentum y reversion (H3, H4, H5); en verificacion interna, un tercio (10 y 20). Por debajo el instrumento es **no medible**: no cuenta ni a favor ni en contra |
-| 5 | Mas de un instrumento | 1 a 3 se cumplen con los mismos parametros en al menos dos instrumentos medibles; para H1, en el oro mas expectativa positiva en al menos 60% de las series de validacion cruzada corridas |
-| 6 | Costo de ruptura | Al menos 30 bps por lado (el doble del asumido) |
-| 7 | Piso (**nuevo**, si se aprueba S6 b) | El CAGR al DD objetivo de su sleeve supera al de las letras en la misma ventana |
+| 1 | Descubrimiento | La mediana de la vecindad supera al benchmark gate de su ventana en Sharpe y en Calmar, con Calmar positivo **y exceso de timing positivo** (los tres, medianas de la vecindad) |
+| 2 | Meseta | Las vecinas exigidas (tabla de arriba) conservan un Calmar de al menos la mitad del centro |
+| 3 | Verificacion interna | Con los mismos parametros, **exceso de timing positivo en el centro y en la mediana de su vecindad** (se corren el centro y sus vecinas, una sola vez por variante y para toda variante con centro; cuentan en N). La expectativa y el cociente de Calmar contra descubrimiento se reportan, no deciden |
+| 4 | Muestra | En descubrimiento, al menos **30 trades** en tendencia (H1, H2) y **60** en momentum y reversion (H3, H4, H5), **contados sobre los trades de la variante**: en "largo y corto" sumando los dos lados; en "solo largo" hay un solo lado y el minimo es el mismo (es el de la v0.1, que era solo largo: no se baja a la mitad). En verificacion, un tercio (10 y 20). Por debajo el instrumento es **no medible**: no cuenta ni a favor ni en contra. En "largo y corto", un lado con menos de 10 trades se marca "lado no medible" (informativo) |
+| 5 | Mas de un instrumento | 1 a 3 se cumplen con **la misma variante y** los mismos parametros en al menos dos instrumentos medibles, y el resultado dice que par lo sostuvo (BTC mas ETH es una sola apuesta). Para H1: en el oro, mas dos cuentas sobre el signo del exceso de timing en la validacion cruzada. Primera cuenta: 60% o mas de las series que cuentan, con al menos 8. Segunda: las monedas que cuentan son un voto, positivo solo si mas de la mitad es positiva; 60% o mas de los votos, con al menos 5. Se cumple solo si se cumplen las dos |
+| 6 | Costo de ruptura | Al menos 30 bps por lado (el doble del asumido), en descubrimiento, sobre los trades del centro y con funding |
 
-**En las chicas** (parametros fijos, P1): una chica es medible con al menos 20
-trades (tendencia) o 30 (resto). La familia **pasa** si la expectativa neta del
-conjunto de trades de las chicas medibles es positiva, **no pasa** si es cero o
-negativa, y es **no medible** si ninguna chica llega al minimo.
+**En las chicas** (SOL y XRP perp; cada variante con su centro): una chica es
+medible con al menos 20 trades (tendencia) o 30 (resto). La variante **pasa** si
+la suma del exceso de timing de las chicas medibles es positiva, **no pasa** si
+es cero o negativa, y es **no medible** si ninguna llega al minimo.
 
 | En las grandes | En las chicas | Que se hace |
 |---|---|---|
 | Pasa | Pasa | Prioridad alta, candidata para la Fase 6 |
-| Pasa | No pasa | Prioridad baja y plan B (propuesta, seccion 4) |
-| Pasa | No medible | **Nuevo** [SANTI S8]: prioridad media, "sin comprobar en chicas"; sin plan B |
-| No pasa | no se corre | Se cae |
+| Pasa | No pasa | Prioridad baja. Sin plan B (A2) |
+| Pasa | No medible | Prioridad media, "sin comprobar en chicas" |
+| No pasa o no medible | no se corre | Se cae |
 
-Conclusion, como en la propuesta: **GO completo** si pasa alguna de H2 a H5,
-**GO reducido** si solo pasa H1, **NO-GO** si no pasa ninguna. El sleeve de cada
-familia sale del perfil medido en descubrimiento [SANTI S7]; aca esa etiqueta no
-mueve ningun gate: los criterios 1 a 6 no dependen de la escala y el "CAGR al DD
-objetivo" se reporta siempre a 20% y a 33%.
-
----
+| Conclusion | Regla |
+|---|---|
+| GO completo, GO reducido, NO-GO | GO completo si pasa alguna variante de alguna de H2 a H5, GO reducido si solo pasa H1 (en cualquiera de sus variantes), NO-GO si no pasa ninguna. **Se busca potencial, no una ganadora** (A9): alcanza con una variante de una familia. El exploratorio no ordena las que pasan ni elige entre variantes (eso es de la Fase 6), y los umbrales no se relajan por eso |
+| Que significa un NO-GO | **"Este test no lo encontro", no "no hay edge".** **Un NO-GO no descarta familias ni cambia por si solo el orden del roadmap** (S4): lo que informa es un GO y el tablero de criterios por variante. Con los umbrales de partida, la calibracion ilustrativa del validador (una familia sintetica, no las reales) dio que una familia con Sharpe neto cerca de 0,6 pasaba entre 3% y 12% de las veces, y una sin edge entre 0% y 4%: NO-GO era lo esperable hubiera o no edge. El paso 11c mide eso mismo con el motor y el runner reales antes de correr, y su reporte acompaña al resultado. El resultado dice que criterio tumbo a cada variante de cada familia, y por cuanto |
+| El GO reducido depende de que variante de H1 pase (S4) | Si pasa **"solo largo"** (sola o junto con la otra): vale el recorte "solo spot, sin perps ni funding"; en el oro esa variante ya es PAXG spot. Si pasa **solo "largo y corto"**: el recorte de las Fases 2 a 5 no puede sacar perpetuos ni funding, y reabre el oro en spot. El resultado por lado de "largo y corto" no rescata el recorte: para eso esta la otra variante |
+| Sleeve | Sale del perfil medido en descubrimiento (S7); esa etiqueta no mueve ningun gate, y el "CAGR al DD objetivo" se reporta siempre a 20% y a 33%. El perfil del trade tampoco mueve ningun gate |
 
 ## 6. Pasos
 
 Un commit por paso, cada uno con la suite completa verde (`pytest -n 4 --dist
-loadfile` como maximo, uno a la vez). Timebox: dos semanas desde la aprobacion.
-La columna de invariantes usa los numeros de `CLAUDE.md` seccion 1.
+loadfile` como maximo, uno a la vez). **No hay fecha ni timebox** (A11): manda
+el orden de dependencias de 6.1, que tambien da tanda, tamaño y gate; el numero
+de paso ya no es el orden de ejecucion. La columna de invariantes usa los de
+`CLAUDE.md` seccion 1. Si un gate devuelve **REDISEÑO**, se vuelve aca; no se
+parchea.
 
-| Paso | Contenido | Tamaño | Invariantes | Test que lo cubre | Gate |
+| Paso | Contenido | Invariantes | Test que lo cubre |
+|---|---|---|---|
+| 0 | [SANTI] aprueba esta version (la seccion 9 ya no tiene decisiones abiertas); el documento se commitea como pre-registro | 7, 8 | no aplica |
+| 1 | **SELLA EL HOLDOUT:** `holdout.yaml` con `known_exposure`, `research/holdout.py` (velas, externas, funding), `test_holdout_seal.py` | 8, 10 | `test_holdout_seal.py` |
+| 1b | **Contratos del motor como codigo** (2.1): `backtest/position.py` con `CostSpec`, `Side`, `funding_path`, `validate_trade`, `trade_net` y `equity_curve` (con y sin funding), y `tests/helpers_backtest.py` | 1, 2 (declarado), 6 | `test_backtest_position.py` |
+| 1c | **[VERIFICAR] 2, 3 y 4, con el sello ya integrado.** Los corre el PM por los cargadores sellados, con conteos acotados al corte y sin imprimir precios: filas con O=H=L=C por año en XAUUSD, filas con precio no positivo por serie externa, y tiempo y memoria de una carga de BTC perp. Se anotan en la seccion 10. Si alguna serie de validacion cruzada ademas de WTI tiene precio no positivo, sale de la lista de 1.5 antes del paso 10 | 8 | `test_holdout_seal.py` (los cargadores) |
+| 2 | Datos: `since` nuevos de SOL y XRP en `universe.yaml` (A3), las tres series nuevas en `external.yaml`, y **relleno hacia atras del funding**: hoy `sync_funding` arranca desde el ultimo evento guardado y no baja lo anterior al primero | 10 | `test_data_manifest.py`; test nuevo de relleno en los de funding |
+| 3 | [SANTI] corre `python -m sr_aurum.data sync`, `funding`, `external` y `gaps`. **Lo corre el, no un agente.** Un hueco sin explicar en lo nuevo se explica antes de seguir (criterio de la Fase 1); ese criterio mira el salto de precio a traves del hueco: solo pre-corte y solo ese numero | 10 | no aplica |
+| 4 | Indicador SMA con sus cuatro reglas, y `ema_trend_down` (A5) | 1 | paridad, referencia, truncamiento, warmup |
+| 5 | Schema y loader: `direction: both`, `short_entry`, `short_exit` | 6 | `test_config_yaml.py` |
+| 6 | Motor: M1, M3 y M6 en el largo (apertura siguiente, flanco, SL con gap, `trade_start`) | 1, 6 | `test_backtest.py` |
+| 7 | Motor: M4, M5 y M2 en el loop (costo, exposicion, camino de cada trade con sus dos extremos, cierre `end`, equity y DD por vela con el `equity_curve` del paso 1b) | 1, 2 (declarado), 6 | `test_backtest.py` |
+| 8 | Motor: M7 y M8 (lados como catalogo, corto, dar vuelta, liquidacion, y el funding del paso 1b aplicado en el loop) | 1, 2 (declarado), 6 | `test_backtest.py` |
+| 9 | Cuatro commits (9a, 9b, 9c, 9d): `backtest/metrics.py` (set del roadmap, exceso de timing con las dos series pasivas, CAGR al DD objetivo, perfil del trade, largo sin funding, costo de ruptura), `research/plateau.py`, `research/benchmarks.py` y `research/decision.py` (los criterios y el tablero) | 6, 7 | `test_backtest_metrics.py`, `test_research_plateau.py`, `test_research_benchmarks.py`, `test_research_decision.py` |
+| 10 | `config/research/exploratorio.yaml`: familias en sus dos variantes, grillas, ventanas de 1.3 (las de SOL y XRP salen de la regla de 1.3, ya con el dato real), la lista de series sin funding, costos y umbrales (el unico lugar donde viven los numeros de la seccion 5); su cargador `research/preregistro.py`; y **el test de integracion entre frentes** | 1, 6, 7 | `test_research_preregistro.py` (carga, y cada celda resuelve sus arboles en las dos variantes: dos y cuatro) y `test_exploratorio_integration.py` (6.1) |
+| 11 | `scripts/exploratorio/`: runner con registro y benchmarks (11a) y reporte (11b). El runner separa cargar (solo por `research/holdout.py`) de correr sobre marcos ya cargados: el 11c usa lo segundo, con marcos sinteticos. Sin tests propios (relajado); se prueban a mano contra una base sintetica | 1, 6, 8 | el estatico del paso 1 |
+| 11c | **Calibracion sintetica.** Con el runner y el motor reales, sobre una base sintetica (ningun dato real), se corre la regla de decision completa de la seccion 5 en cuatro mundos: sin edge y sin deriva; sin edge con un tramo de alza y otro de baja en descubrimiento; y con un edge plantado de Sharpe neto cercano a 0,5 y a 1,0. Dos instrumentos con correlacion 0,85, familias de 4h (H2 y H3), al menos 100 caminos por mundo. Se reporta cuantas veces pasa cada variante y que criterio la tumba. No entra a `corridas.jsonl` ni al N. Con ese reporte Santi confirma o cambia los umbrales UNA vez, y el cambio se commitea antes del paso 12. Despues del paso 12 no se toca nada. **Donde vive:** `scripts/exploratorio/calibrate.py`, sin tests y con las semillas escritas en el script; arma su base sintetica en memoria y no abre `data/` (el test estatico del sello lo cubre). Su reporte queda en `docs/research/exploratorio/CALIBRACION.md`: el tablero por mundo y, aparte, la fraccion de trades compartidos por eje (el candidato de "eje casi inerte" de la seccion 5). **El PM frena aca** [SANTI]: el cambio, si lo hay, es un solo commit a `config/research/exploratorio.yaml` y a la seccion 5 de este documento | 7, 8 | el estatico del paso 1 |
+| 12 | **Benchmarks:** se corren sobre todas las ventanas y se commitean; la regla trivial, una vez sobre toda la historia pre-corte de BTC spot | 8 | no aplica |
+| 13 | **PRIMERA CORRIDA:** descubrimiento (438 corridas: 219 por variante). Commit de `corridas.jsonl` | 7, 8 | no aplica |
+| 14a | **Centros** de todas las familias y variantes, con la regla de la seccion 5. Se commitean antes de correr ninguna verificacion | 7, 8 | no aplica |
+| 14b | Sensibilidad de costo, benchmark "solo el filtro" (H3 y H4) y **verificacion interna** de toda variante con centro (centro y vecinas, una vez por variante) | 7, 8 | no aplica |
+| 15 | Solo variantes que pasaron: chicas y validacion cruzada de H1 | 8 | no aplica |
+| 16 | `RESULTADO_EXPLORATORIO.md` | 7, 8 | no aplica |
+
+### 6.1 Construccion en paralelo (A12)
+
+Pedido de Santi: varios agentes a la vez, con archivos que no se toquen, para
+commitear cada progreso por separado. **Regla dura: dos frentes de la misma
+tanda no comparten ningun archivo.** Revisado contra el repo, archivo por
+archivo. `+` crea, `~` modifica; rutas desde la raiz del repo.
+
+| Frente | Tanda | Pasos | Tamaño | Archivos | Depende de |
 |---|---|---|---|---|---|
-| 0 | [SANTI] cierra la seccion 9; este documento se actualiza y se commitea como pre-registro | S | 7, 8 | no aplica | `strategy-validator` sobre el plan, antes del paso 1 |
-| 1 | Motor: M1 y M3 (apertura siguiente, SL y TP desde la vela de entrada, gap del SL) | M | 1, 6 | `test_backtest.py` (M1, M3) | no |
-| 2 | Motor: M4, M5, M6 y M2 (`CostSpec`, exposicion, `trade_start`, `equity_curve`, DD por vela) | M | 1, 2 (declarado), 6 | `test_backtest.py` (M2, M4, M5, M6) | no |
-| 3 | `backtest/metrics.py`: set del roadmap, CAGR al DD objetivo, costo de ruptura | M | 6 | `test_backtest_metrics.py` | `mutation-tester` (una vez, pasos 1 a 3) y `design-reviewer` (una vez: que no nacio un motor paralelo) |
-| 4 | **SELLA EL HOLDOUT:** `holdout.yaml`, `research/holdout.py`, `test_holdout_seal.py` | S | 8, 10 | `test_holdout_seal.py` | no |
-| 5 | `config/research/exploratorio.yaml` (familias, grillas, ventanas de 1.3, costos, umbrales) y las tres series nuevas en `external.yaml` | S | 7 | test de que carga y de que cada celda resuelve con las reglas existentes; `test_data_manifest.py` sigue verde | no |
-| 6 | `scripts/exploratorio/`: runner con registro, benchmarks y reporte. Sin tests propios (relajado); se prueban a mano contra una base sintetica | M | 1, 6, 8 | el estatico del paso 4 | no |
-| 7 | [SANTI] corre `python -m sr_aurum.data sync` y `python -m sr_aurum.data external`. **Lo corre el, no un agente** | S | 10 | no aplica | no |
-| 8 | **PRIMERA CORRIDA:** benchmarks y descubrimiento (219 corridas). Commit de `corridas.jsonl` | M | 7, 8 | no aplica | no |
-| 9 | Centros por la regla de la seccion 5, sensibilidad de costo y verificacion interna (una vez por familia) | S | 7, 8 | no aplica | no |
-| 10 | Solo familias que pasaron: chicas, validacion cruzada de H1 y, si corresponde, plan B | S | 8 | no aplica | no |
-| 11 | `RESULTADO_EXPLORATORIO.md` | M | 7, 8 | no aplica | `strategy-validator` sobre el resultado; reporte en `docs/reportes_agentes/strategy-validator/` |
+| S. Sello | 0 | 1 | S | + `config/research/holdout.yaml`; + `src/sr_aurum/research/__init__.py`; + `src/sr_aurum/research/holdout.py`; + `tests/test_holdout_seal.py` | Paso 0. **Se integra primero** |
+| P. Posicion | 0 | 1b | M | + `src/sr_aurum/backtest/position.py`; ~ `src/sr_aurum/backtest/__init__.py`; + `tests/test_backtest_position.py`; + `tests/helpers_backtest.py` | Paso 0 |
+| C. Schema | 0 | 5 | S | ~ `src/sr_aurum/config/schema.py`; ~ `src/sr_aurum/config/loader.py`; ~ `tests/test_config_yaml.py` | Paso 0 |
+| B. Datos | 0 | 2 | S | ~ `config/data/universe.yaml`; ~ `config/data/external.yaml`; ~ `src/sr_aurum/data/funding.py`; ~ `tests/test_data_funding.py`; ~ `tests/test_data_manifest.py`. Todo `src/sr_aurum/data/`, `config/data/` y `tests/test_data_*.py` queda reservado a B | Paso 0. No cambia la firma de `read_funding`, `load_frames` ni `read_daily`, que usa S |
+| A. Motor | 1 | 6, 7 y 8, en serie | M, S, M | ~ `src/sr_aurum/backtest/simple.py`; ~ `tests/test_backtest.py` | P y C |
+| D. SMA | 1 | 4 | S | + `src/sr_aurum/rules/_sma.py`; ~ `src/sr_aurum/rules/_ema.py`; ~ `tests/conftest.py`; + `tests/fixtures/indicators/sma.csv`; ~ `tests/fixtures/reference/generate.py` y `meta.json`; + `tests/fixtures/reference/synthetic/sma.csv` y `btcusdt_1h/sma.csv`; ~ `tests/test_warmup_sufficiency.py` y, solo si hace falta, `tests/test_indicator_reference.py` | Solo la tanda 0 integrada |
+| E1. Metricas | 1 | 9a | M | + `src/sr_aurum/backtest/metrics.py`; + `tests/test_backtest_metrics.py` | P |
+| E2. Meseta y decision | 1 | 9b y 9d, en serie | M | + `src/sr_aurum/research/plateau.py`; + `tests/test_research_plateau.py`; + `src/sr_aurum/research/decision.py`; + `tests/test_research_decision.py` | S (el paquete) |
+| E3. Benchmarks | 1 | 9c | S | + `src/sr_aurum/research/benchmarks.py`; + `tests/test_research_benchmarks.py` | S y P |
+| PM. Verificaciones | al cerrar la tanda 0 | 1c | S | Ninguno de codigo: anota en la seccion 10 de este documento | S integrado; usa `data/` por los cargadores sellados |
+| Santi. Descarga | apenas pueda | 3 | S | `data/` de la raiz (fuera de git) | B integrado y con su gate |
+| G. Pre-registro | 2 | 10 | M | + `config/research/exploratorio.yaml`; + `src/sr_aurum/research/preregistro.py`; + `tests/test_research_preregistro.py`; + `tests/test_exploratorio_integration.py` | A, C, D, E1, E2 y el paso 3 (fechas reales de SOL y XRP) |
+| H1. Runner | 2 | 11a | M | + `scripts/exploratorio/run.py`, `registro.py` y `benchmarks.py` | Tandas 0 y 1, y la firma de `load_preregistro` (2.1). Se prueba a mano con G integrado |
+| H2. Reporte | 2 | 11b | M | + `scripts/exploratorio/report.py` | Los campos del registro (seccion 4), E1 y E2 (el tablero sale de `decision.py`) |
+| K. Calibracion | 3 | 11c | M | + `scripts/exploratorio/calibrate.py`; + `docs/research/exploratorio/CALIBRACION.md` | G, H1 y E2 integrados. **Al terminar, el PM frena y Santi confirma o cambia los umbrales** |
+| Corridas | 4 | 12, 13, 14a, 14b, 15 y 16, en serie, con Santi | S, M, S, S, S, M | + `docs/research/exploratorio/corridas.jsonl`; + `docs/research/RESULTADO_EXPLORATORIO.md` | Todo integrado y los umbrales confirmados. Sin paralelo |
 
-Si un gate devuelve **REDISEÑO**, se vuelve a este documento; no se parchea.
-
----
+| Tema | Regla |
+|---|---|
+| Camino critico | Tanda 0 (el mas largo de S, P, C y B), despues el motor **6, 7 y 8 en serie** (un solo archivo), despues G, despues la calibracion (11c) con la confirmacion de Santi, despues las corridas. D, E1, E2 y E3 corren al costado y terminan antes que el paso 8; H va junto con G. **El paso 3 es tiempo de reloj de Santi**: si la descarga o un hueco sin explicar tardan mas que el motor, el camino critico pasa por ahi (G necesita las fechas reales). Por eso B va en la tanda 0 |
+| Partir el motor | Se parte **una vez**: sale `position.py` (costos, lados, funding, equity; 2.1). Vale la pena porque es justo lo que otros frentes importan: sin eso E1 y E3 esperan al paso 7, y el paso 8 carga tambien con el funding. No rompe "una sola semilla": no tiene loop ni señales, y `simple.py` la usa para su propio equity; lo confirma el `design-reviewer`. **No se parte mas** (fills del stop o flancos en modulos propios): los une el mismo loop, y el camino critico seguiria siendo 6, 7 y 8 sobre un archivo |
+| Archivos que pedian dos frentes | `tests/conftest.py`: solo D; los helpers de trades van en `tests/helpers_backtest.py` (P). `tests/test_backtest.py`: solo A; los tests de `equity_curve` se mudan (2.1). `backtest/__init__.py`: solo P (A no lo necesita: `run_backtest` y `BacktestResult` ya se exportan; `metrics.py` se importa por su ruta). `research/__init__.py`: solo S. `rules/__init__.py`: nadie, descubre `_sma.py` solo. `test_indicator_parity.py` y `test_truncation_invariance.py`: nadie, leen `INDICATOR_SPECS` y `PARAM_POOL`. Docs (`CLAUDE.md`, `ROADMAP.md`, `docs/research/`): ningun frente; un commit del PM al cerrar cada tanda |
+| Nombres prohibidos | El test estatico del sello (seccion 3, test 5) lee `backtest/`, `research/` (salvo `holdout.py`) y `scripts/exploratorio/`, comentarios y docstrings incluidos. `position.py`, `metrics.py`, `plateau.py`, `decision.py`, `benchmarks.py` y `preregistro.py` reciben series, trades o metricas como argumento, y `calibrate.py` fabrica sus propias series; solo los scripts cargan datos, y solo por `research/holdout.py` |
+| Test de integracion | `tests/test_exploratorio_integration.py` (G, tanda 2), con velas sinteticas: (1) cada celda del pre-registro resuelve y corre en el motor, en las dos variantes; (2) los trades de una celda de cada familia y variante no cambian al truncar (el guard de M1); (3) lo que devuelve el motor pasa por `validate_trade`, `metrics.py`, `plateau.py` y `decision.py` sin adaptar nada, y componer `trade_net` da el final del equity; (4) la regla trivial corre con la SMA. Es el primer punto donde A, C, D y E se prueban juntos |
+| Fixture de la SMA sin `data/` ni red | Unico caso donde un frente podria necesitar `data/`: `tests/fixtures/reference/generate.py` rearma el tramo real desde los zips de `data/raw/` y, si no estan, sale a la red. D le agrega la opcion de saltear ese paso (el tramo ya esta en git, con su sha256 en `meta.json`) y, al regenerar, solo pueden aparecer `sma.csv` y la entrada `sma` de `meta.json`; cualquier otro diff frena. TA-Lib 0.8.1 y numpy 2.4.4 estan en el `.venv` y son los de `meta.json` (comprobado) |
+| Reglas generales | Worktree por agente, `PYTHONPATH` al `src` del worktree, tests livianos por frente y suite completa solo del PM, integracion por `cherry-pick` de a un commit, cuando frena el PM y cuando corre un gate: **`docs/ORQUESTADOR_FASES.md`, seccion 8**. No se repiten aca; CPU y frenadas las cerro Santi (seccion 9). Lo propio de este trabajo: S se integra primero; 6, 7 y 8 en ese orden; los generadores de fixtures tambien van con el `PYTHONPATH` del worktree; y si a un frente no le alcanza un contrato de 2.1, frena y eleva |
+| Donde frena el PM | Al cerrar las tandas 0, 1 y 2 (`ORQUESTADOR_FASES.md`, seccion 8). **Despues del 11c**: Santi mira el reporte de calibracion y confirma o cambia los umbrales una vez; el cambio se commitea antes del paso 12 y despues no se toca nada. Y en cada paso de las corridas (12 a 16), que van de a uno y con Santi. Un fallo o una consulta frena solo ese frente |
+| Gates de este trabajo | `strategy-validator` sobre este plan (v0.5), antes de la tanda 0. `security-reviewer` sobre el commit integrado de B, **antes del paso 3** (es codigo de red que Santi va a ejecutar) y, como siempre, antes del merge. `mutation-tester` y `design-reviewer`, una vez cada uno, al cerrar la tanda 1, sobre la rama integrada (pasos 1b a 9): el segundo mira que no nacio un motor paralelo ni cadenas de `if` por lado. `strategy-validator` sobre el resultado (paso 16), con reporte en `docs/reportes_agentes/strategy-validator/` |
 
 ## 7. Formato de `RESULTADO_EXPLORATORIO.md`
 
 | # | Seccion | Contenido |
 |---|---|---|
-| 1 | Conclusion | Cinco lineas: GO completo, GO reducido o NO-GO, y por que |
-| 2 | Que se corrio | Commits del pre-registro, del sello y de cada tanda; N por familia y total; corridas anuladas; desvios del pre-registro, con fecha (no cuentan como resultado) |
-| 3 | Declaraciones | `float`; costos; oro sobre XAUUSD con costo de PAXG y premio sin modelar; S&P sin dividendos; DOGE sin funding; huecos con `allow`; series excluidas |
-| 4 | Por familia | La superficie (Calmar por celda e instrumento, con el centro y su vecindad marcados); set completo del centro contra cada benchmark, por instrumento, en descubrimiento y en verificacion; CAGR al DD de 20% y de 33%; costo de ruptura y metricas a 30 bps; trades y velas junto a huecos; y los criterios 1 a 7, cada uno con pasa, no pasa o no medible |
-| 5 | Chicas y validacion cruzada | Por serie: trades, expectativa y signo |
-| 6 | Tabla final | Familia, grandes, chicas, prioridad, perfil medido (acierto y payoff juntos), racha maxima de perdidas y tramo plano mas largo |
-| 7 | Cierre | Lo que no se pudo medir, lo anotado para la Fase 6, y la implicancia para las Fases 2 a 5 segun [SANTI S4] |
+| 1 | Conclusion | Cinco lineas: GO completo, GO reducido o NO-GO, por que, **que variante de que familia lo sostuvo**, y que significa (seccion 5) |
+| 2 | **Tablero** (A14) | Lo primero despues de la conclusion. Una fila por familia, variante, criterio (1 a 6) e instrumento, para toda variante con centro elegible: valor, umbral, margen (por cuanto paso o por cuanto no) y estado (pasa, no pasa, no medible, no corrido). Las variantes sin centro figuran con su motivo. Marca "pasaria sin funding" donde corresponda. Cierra con los umbrales usados, si cambiaron en el 11c (con el commit) y que decia la calibracion para esos umbrales |
+| 3 | Que se corrio | Commits del pre-registro, del sello, de la calibracion y de cada tanda; N por familia, por variante y total; repeticiones y corridas anuladas; desvios del pre-registro, con fecha (no cuentan como resultado) |
+| 4 | Declaraciones | `float`; costos, con un solo modo de fill (el deslizamiento del stop va dentro de los 5 bps); caja a 0% y Sharpe sin tasa; dos variantes por familia, o sea dos intentos; **largo en perpetuo con funding:** paga un funding que en spot no existe y puede dar NO-GO a una regla viable en spot, y el "sin funding" es una aproximacion y no un backtest en spot; **funding en el borde:** `t_in <= evento < t_out` le da el evento de la hora exacta a la posicion que abre, y en el exchange lo paga la que estaba abierta en ese instante (la que cierra): misma cantidad de eventos por trade, distinto evento, tipicamente 1 bp contra 30 bps de ida y vuelta; **stop fechado al cierre de la vela:** exacto mientras el funding sea cada 8 h y la vela base de 1h o 4h (SOL tiene 75 eventos pre-corte mas de los que dan tres por dia: hubo un tramo con otro intervalo); el gate 50/50 va en spot y no paga funding, contra una estrategia en perpetuo que si: conservador; **verificacion y chicas arrancan afuera:** una regla lenta pierde la tendencia que ya venia; oro sobre XAUUSD y PAXG sin funding, con costo de PAXG y premio sin modelar, y corto de oro no operable antes de 2025-03: un pase de H2 sostenido por PAXG en "largo y corto" incluye un corto que no era operable y no tiene funding; **chicas:** la suma del exceso la domina SOL, por su volatilidad; el apalancamiento no se probo (A10); S&P sin dividendos; `DTB3` y `CPIAUCSL`; alineacion del 50/50; la cripto equiponderada con las series que existan en cada fecha; trades `end` fuera de las metricas por operacion; huecos con `allow`; series excluidas; corridas que terminaron con el equity en cero y liquidaciones (cantidad); la exposicion conocida de `known_exposure`; que el holdout que queda es un solo regimen |
+| 5 | Por familia | Un bloque por variante: la superficie (Calmar por celda e instrumento, con el centro, su vecindad y los ejes inertes marcados, la dispersion por eje y la fraccion de trades que comparten las vecinas de cada eje); set completo del centro contra cada benchmark, por instrumento, en descubrimiento y en verificacion, **en total y por lado**; en H3 y H4, la corrida de "solo el filtro" al lado; funding por lado, y **el lado comprado con y sin funding**; CAGR al DD de 20% y de 33%; **el perfil del trade** (duracion y excursiones, en total y por lado); costo de ruptura y metricas a 30 bps; stops por celda; trades y velas junto a huecos; y que par sostuvo el criterio 5 |
+| 6 | Chicas y validacion cruzada | Por variante y por serie: ventana, eventos de funding aplicados, trades, exceso de timing y signo; en H1, las dos cuentas del criterio 5 |
+| 7 | Tabla final | Una fila por familia y variante: grandes, chicas, prioridad, perfil medido (acierto y payoff juntos), racha maxima de perdidas, tramo plano mas largo, costo del funding del lado comprado y duracion mediana del trade |
+| 8 | Cierre | Lo que no se pudo medir; la implicancia para las Fases 2 a 5 segun S4 y segun que variante de H1 paso; y lo anotado para la Fase 6, que incluye las tres lineas de A10 (seccion 10) |
 
----
+## 8. Que se tomo de los dos reportes del gate
 
-## 8. Tres preguntas del PM
+| Parte del reporte sobre la v0.1 | Se tomo | Donde, o por que no |
+|---|---|---|
+| REDISEÑO y B1 a B3 | Si | A2, A6, A7, A8 y la seccion 5 |
+| "A DECLARAR", todo | Si | Fila 3 de la seccion 7 y la conclusion de la seccion 5 |
+| "NO TOCAR" | Sin cambios | M1 a M6, alineacion MTF, externas, N, warmups |
+| Sellar antes de tocar el motor; test estatico ampliado a `backtest/` y motor solo con datos sinteticos; fixtures post-corte como exposicion conocida | Si | Paso 1 (lo primero que se integra, 6.1) y seccion 3, tests (5) y (6) |
+| Registro con linea de inicio y de fin, hash encadenado, archivo fuera del chequeo de arbol sucio, N sobre celdas unicas | Si | Secciones 3 y 4 |
+| Tests para la seleccion del centro y el 50/50; truncamiento del motor con los cinco arboles | Si | `research/plateau.py` y `research/benchmarks.py` (paso 9); M1 |
+| SMA; DOGE afuera; verificar la vecindad y no solo el centro; ejes inertes | Si | A5, A4, criterio 3, seccion 5. Las cadenas de stop y reentrada ya no existen (A8); se reportan los stops por celda |
+| Costo de ruptura sobre la media logaritmica; drawdown contra el extremo adverso de la vela | Si, informativos | Seccion 4 y M2 |
+| Conteo ciego de trades antes de congelar umbrales | **No** | Abre una puerta nueva: tocar umbrales despues de ver algo de los datos reales. Los conteos salen con la primera tanda. La calibracion del 11c (A13) no es esa puerta: corre sobre series sinteticas |
 
-| | Que se verifico | Opciones | Recomendacion |
-|---|---|---|---|
-| **P1.** Las chicas casi no tienen datos antes del corte | En el store, SOL y XRP spot tienen 395 dias pre-corte (568.718 y 568.719 minutos) y DOGE perp 30 dias (43.200). Despues del warmup (1.3): DOGE no es medible en ninguna familia (solo H5 deja 639 velas de 1h, 2 a 14 trades). SOL y XRP son medibles en H5 (60 a 85 trades cada una con el centro), quedan al borde en H3 (32 a 55) y H4 (42 a 66), casi nunca en H2 (16 a 30) y nunca en H1. Con la tabla de la propuesta, "no medible" caeria en "no pasa" y casi todo iria al plan B | (a) "no medible" es un tercer estado: prioridad media, sin plan B. (b) "No medible" va al plan B. (c) Bajar mas historia de SOL, XRP y DOGE (`since: 2020-09-01`): las hace medibles sin tocar nada posterior al corte, pero reabre la profundidad de historia, que esta cerrada, y cuesta disco [VERIFICAR] | **(a).** El plan B mira SOL, XRP y DOGE despues de 2023-10, que correlacionan 0,85 o mas con el BTC y el ETH del holdout: mandar ahi todo lo que no se pudo medir es espiar el holdout por un instrumento vecino. Si Santi quiere que las chicas pesen, el camino honesto es (c) |
-| **P2.** SOL en H2 contra "se busca solo en BTC, ETH y oro" | Es una contradiccion de la propuesta: la seccion 6 lista SOL en H2 y la seccion 4, marcada como definida, lo prohibe. Ademas SOL deja 1.410 a 2.048 velas de 4h: no alcanza para ver una meseta | (a) SOL sale de H2 y queda solo como chica. (b) Como (a), y entra PAXG 4h como tercer instrumento de busqueda (es "oro", tiene 5.811 velas evaluables y el mismo corte). (c) SOL se busca en H2 como excepcion | **(b).** BTC y ETH correlacionan 0,85 o mas: "dos instrumentos" con esos dos es casi una sola apuesta, y PAXG es el unico intradiario del universo que no es beta cripto. Cuesta 27 corridas mas, que cuentan en el N |
-| **P3.** El minimo de 30 trades en diario | La estimacion del PM se confirma y queda corta. En BTC diario, 2/3 de la ventana son 3,4 años sin warmup: 3 a 8 trades con cruce de EMAs y 14 a 27 con precio contra EMA. El warmup de 8n se come ademas 400 a 1.600 dias: quedan 1 a 32 trades en toda la ventana, y en ETH menos. **H1 solo junta 30 en el oro** (29 a 260 segun la celda). El "100 en intradia" tampoco se alcanza parejo: H5 si (113 a 270 con el centro), H3 y H4 solo en BTC (130 a 230; en ETH, 74 a 137) y H2 nunca (78 a 100 en BTC, 44 a 56 en ETH) | (a) Literal: 30 y 100; solo H5 podria cumplir "dos instrumentos". (b) Por tipo de tenencia: 30 en tendencia (H1, H2), 60 en momentum y reversion, un tercio en verificacion interna, y "no medible" por debajo. (c) Muestra conjunta entre instrumentos (60 y 150) con piso de 20 y 50 por instrumento | **(b).** No se baja mas: con 30 trades de tendencia o 60 de reversion el estadistico t de la expectativa ya ronda 1; por debajo es ruido. (c) suma trades de BTC y ETH como si fueran independientes |
-
----
+| Parte del reporte sobre la v0.4 | Se tomo | Donde, o por que no |
+|---|---|---|
+| REDISEÑO: la regla casi no puede decir GO | Si, la opcion A (decision de Santi) | A13, paso 11c con el texto del validador, intro de la seccion 5. De la opcion B se tomo la frase sobre el NO-GO (S4) |
+| B1: exceso de timing | Si, con su texto | Seccion 4; `passive_log_returns` y `timing_excess` en 2.1; sus tres tests. `signed_exposure` paso a `side_fractions`, porque la cuenta nueva usa las dos fracciones y no su diferencia |
+| B2.1: segunda cuenta del criterio 5 de H1 | Si, con su texto | Criterio 5 |
+| B2.2: ventana de las chicas y cobertura de funding | Si, con su texto y **una correccion**: la serie de funding vacia se acepta para las de oro y tambien para las 13 de validacion cruzada, que corren sin funding | 1.3, paso 10, campo `eventos_funding` |
+| B2.3 y B2.4: con que valor se evaluan los criterios 1 y 6; ejes inertes fuera de la mediana | Si | Seccion 5 (filas 1 y "Eje inerte"), `neighborhood_median` y `choose_center` en 2.1 |
+| B2.5: trades `end` | Si, sin `leverage_limits`, que ya no existe | 2.1, fila "Trades `end`" |
+| B2.6: equity en cero | Si, con su texto | Seccion 5, M2, M7, `ruined_at` |
+| Corte interno comun por familia | Si | 1.1; 1.3 y 1.4 recalculadas para ETH y PAXG |
+| Centros commiteados antes de verificar | Si | Pasos 14a y 14b |
+| La regla trivial arranca afuera | Si | Benchmarks de la seccion 4 y paso 12 |
+| Benchmark "solo el filtro" para H3 y H4 | Si, informativo; en "largo y corto" se le sumo el espejo | Benchmarks de la seccion 4 y paso 14b |
+| Eje casi inerte | La fraccion de trades compartidos, si. **El umbral de 90%, no se fija aca** | Es un candidato que Santi confirma o descarta en el 11c (seccion 5) |
+| Tope de apalancamiento fuera de muestra; texto de "Como leerla"; Calmar apalancado fuera de la tabla final; punto f | **Sin efecto** | El apalancamiento salio del exploratorio (A10) |
+| Etiqueta "pasaria sin funding" | Si | Seccion 5 y tablero de la seccion 7 |
+| [VERIFICAR] 2, 3 y 4 despues del sello | Si | Paso 1c |
+| `conflicts > 0` como anomalia; flanco en la vela del stop | Si | M7 y el runner; test de reentrada de M1 |
+| S9: decir cuando PAXG sostiene un pase de "largo y corto" | Si | Criterio 5 (que par lo sostuvo) y declaraciones |
+| "A DECLARAR", todo | Si | Fila 4 de la seccion 7; lo que faltaba en `known_exposure`, seccion 3; el hueco nuevo, paso 3 |
+| "NO TOCAR" | Sin cambios | M1, M3, M7, M8, "en posicion", ultima fila del camino, costo de 15 bps, sello y registro |
 
 ## 9. Decisiones de Santi
 
-Entre parentesis, el punto de la seccion 10 de la propuesta (el 1 esta cerrado).
+| Cerradas (no se reabren) | Como quedo |
+|---|---|
+| Antes del 2026-10-06 | Drawdown por sleeve, sleeves por perfil, holdout (c), warmups 1,5x, PSAR lento afuera (`CLAUDE.md` seccion 10 y la propuesta) |
+| 2026-10-06 | **S2** umbrales: (b) con B1 a B3. **S5** familias: (b), las cinco con SMA. **S6** gate: (a), solo el 50/50 (y comprar y mantener oro en la ventana larga de H1). **S8** chicas: (c), mas historia; "no medible" es un tercer estado. **Plan B:** sale, a la Fase 6. **Corto:** largo y corto en la misma estrategia, corto en perpetuo a 1x con funding real, oro sin funding. **Reentrada:** tras un stop, recien con una señal nueva; sin cooldown. **DOGE:** afuera. **Caja:** 0% fuera de posicion, Sharpe sin tasa, sin criterio de piso |
+| 2026-10-06, respuestas a la v0.2 | **El corto sigue**, con el costo declarado (dos pasos nuevos y el relleno del funding). **S15** mercado: (a), todo en perpetuos, "por simplicidad", discriminando cuanto costo el funding para comparar spot contra futuros. **S16** plazo: no hay; "lo ideal es hacerlo cuanto antes, pero no es un proyecto a entregarle a alguien". **S17** historia: (a), XRP desde 2020-09-01 y SOL desde 2021-03-01, en spot y en perpetuo. **Variantes:** cada familia en "solo largo" y en "largo y corto", y pasa con cualquiera; "no estamos buscando a la ganadora, buscamos alguna que demuestre potencial". **Paralelo:** construir con varios agentes a la vez, con archivos que no se toquen, para commitear por separado (6.1) |
+| 2026-10-06, respuestas a la v0.3 | **S18** apalancamiento: quedo como dato del informe ("el leverage se que aumenta el DD pero puede ser util en trades cortos si tienen un fuerte upside, es lo que quiero ver si rinde"); **despues salio del exploratorio**, ver la fila de abajo. **S19** CPU en paralelo: "los test corren livianos por su cuenta y la suite al finalizar la corres vos"; cada agente corre solo su archivo de tests, sin `-n`, y la suite completa la corre solo el PM al integrar, de a una, con `-n 4`. Fuera del paralelo sigue la regla de siempre. **S20** cuando frena el PM: "frenas al final de cada tanda"; un fallo o una consulta frena solo ese frente, y holdout, `push`, PR, merge, instalar y bajar archivos siguen parando siempre. La regla general quedo en `docs/ORQUESTADOR_FASES.md`, seccion 8 |
+| 2026-10-06, despues del gate sobre la v0.4 | **Las nueve pendientes: aprobadas** ("dale"); estan en la tabla de abajo. **REDISEÑO del validador:** opcion A, calibrar antes de la primera corrida (paso 11c, A13): los umbrales de S2 pasan a ser los de partida. **S18** apalancamiento: **sale, a la Fase 6**. Con velas de 1h no se puede probar scalping bien, y el stop tiene que ser porcentual a la posicion (a `L` veces el stop en precio es `stop / L`): apalancar cambia los trades y no sale de multiplicar las mismas corridas. Queda el perfil del trade. **Tablero:** "vamos a poder evaluar donde pierde en vez de cuales pasaron" (A14) |
 
-| # | Decision | Opciones | Recomendacion y por que |
-|---|---|---|---|
-| S2 (2) | Umbrales de la seccion 5 | (a) los de la propuesta, literales; (b) los de la seccion 5: centro por vecindad, muestra por tipo de tenencia, estado "no medible"; (c) mas estrictos (80% de vecinas, costo de ruptura 3x) | **(b).** Con (a) solo H5 puede pasar entera (P3) |
-| S3 (3) | Fee y slippage pesimistas | (a) 10 + 5 bps por lado en todo; (b) 10 + 10 en SOL, XRP, DOGE y PAXG; (c) 7,5 + 5 (descuento por pagar en BNB) | **(a).** Es taker pleno, cubre el spread medido de PAXG, y la sensibilidad al doble cubre (b) |
-| S4 (4) | Si el GO reducido cambia el alcance de las Fases 2 a 5 | (a) vinculante: se recortan; (b) solo informa; (c) es insumo obligatorio del diseño de la Fase 2, y recortar exige una decision escrita en `ROADMAP.md` | **(c).** Un research relajado no deberia recortar solo cuatro fases, ni ignorarse |
-| S5 (5) | Lista de familias | (a) las cinco de 1.2; (b) las mismas con un plugin de SMA para los filtros, H1 y la regla trivial (un paso S mas, con fixture de paridad y referencia); (c) cuatro familias, sin H5 | **(a).** Todo sale con reglas existentes; la SMA no cambia que H1 solo junta muestra en el oro |
-| S6 (6) | Benchmarks que son gate | (a) solo el 50/50 (comprar y mantener oro en la ventana larga de H1, donde no hay BTC); (b) lo de (a) mas las letras como piso; (c) lo de (b) mas la regla trivial de 200 dias | **(b).** Perder contra no arriesgar nada no puede ser un pase; la regla trivial tiene pocos trades para ser gate |
-| S7 (7) | Criterio de sleeve; huecos de spot; reparto 75/25 | Sleeve: (a) por perfil medido en descubrimiento (acierto de 55% o mas, conservador; 45% o menos, agresivo; en el medio se reporta contra los dos); (b) por tipo de familia. Huecos: (a) `allow` y vela incompleta como normal; (b) `allow` sin entrar con señal de vela incompleta (pide tocar el motor); (c) decidir sobre el perpetuo. 75/25: (a) se deja para la Fase 6; (b) lo evalua el exploratorio | **(a), (a), (a).** La etiqueta no mueve gates aca; el spot estaba detenido en los huecos; el exploratorio mide familias sueltas, no carteras |
-| S8 | "No medible" en las chicas (P1) | (a) tercer estado, prioridad media, sin plan B; (b) va al plan B; (c) bajar mas historia de las chicas | **(a).** Ver P1 |
-| S9 | SOL en H2 (P2) | (a) sale; (b) sale y entra PAXG 4h; (c) se queda como excepcion | **(b).** Ver P2 |
-| S10 | `trade_start`, fuera de la tabla de la propuesta | (a) se agrega (M6); (b) no se agrega y se opera durante el warmup; (c) el script recorta el frame y cada celda pierde su warmup | **(a).** Sin eso el warmup medido en la Fase 1 no se respeta |
-| S11 | Sobre que se parte 2/3 y 1/3 | (a) sobre el tramo evaluable de cada familia e instrumento; (b) sobre el calendario pre-corte, igual para todas | **(a).** Con (b) el warmup sale entero del descubrimiento |
-| S12 | Donde viven las metricas | (a) `backtest/metrics.py`, con tests; (b) en el script, sin tests, como dice la propuesta al pie de la letra | **(a).** Deciden el GO y la Fase 4 las necesita igual |
-| S13 | Series de benchmark en `external.yaml` | (a) `SP500`, `DTB3` y `CPIAUCSL` con `role: control`; (b) un rol nuevo `benchmark` (cambia `manifest.py` y pide una migracion de `external.db`); (c) sin `CPIAUCSL` ni columna de retorno real | **(a).** Cero codigo de la Fase 1 tocado |
-| S14 | Fecha exacta del corte | (a) `2023-10-01T00:00:00Z`, fija; (b) tres años antes del ultimo sync | **(a).** Una fecha que se mueve con cada sync no es un sello |
+| # | Decision | Como quedo (aprobadas por Santi el 2026-10-06) |
+|---|---|---|
+| S3 | Costos | (a) 10 + 5 bps por lado en todo, sensibilidad a 30 |
+| S4 | Si el GO reducido cambia las Fases 2 a 5 | (c) es insumo obligatorio del diseño de la Fase 2; recortar exige una decision escrita en `ROADMAP.md`. Un NO-GO no descarta familias ni cambia por si solo el orden del roadmap |
+| S7 | Sleeve, huecos, 75/25 | (a) por perfil medido (acierto de 55% o mas, conservador; 45% o menos, agresivo; en el medio, contra los dos); (a) `allow`; (a) el 75/25 queda para la Fase 6 |
+| S9 | SOL en H2 | (b) sale de la busqueda y entra PAXG 4h |
+| S10 | `trade_start` | (a) se agrega (M6) |
+| S11 | Sobre que se parte 2/3 y 1/3 | (a) sobre el tramo evaluable, con el corte interno comun por familia (1.1) |
+| S12 | Donde viven las metricas | (a) en modulos con tests |
+| S13 | Series de benchmark | (a) `role: control`, sin tocar codigo |
+| S14 | Fecha del corte | (a) `2023-10-01T00:00:00Z`, fija |
 
----
+**Abierta, una sola, y posterior** [SANTI]: en el paso 11c, con el reporte de la
+calibracion sintetica, confirmar o cambiar los umbrales de la seccion 5 (y el
+candidato de "eje casi inerte" desde 90% de trades compartidos). Una vez, antes
+del paso 12.
 
 ## 10. Choques, riesgos y pendientes
 
-**Ningun choque obliga a frenar.**
+**Ningun choque con una invariante obliga a frenar.** El corto cuesta mas que
+"un paso": dos pasos nuevos (5 y 8), un arreglo en codigo de la Fase 1 que no
+estaba previsto (el relleno del funding, paso 2) y mas sello, metricas y runner.
+A9 no suma pasos ni toca el loop: duplica corridas. El apalancamiento salio.
 
 | Con que | Que pasa | Que se hace |
 |---|---|---|
-| Invariante 2 | `float` en el motor | No hay dinero ni ledger; se declara en el docstring y en el resultado |
-| Invariante 8 | El plan B no toca el holdout de BTC, ETH y oro, pero mira 2023-10 en adelante en instrumentos que correlacionan 0,85 o mas con ellos: no rompe la letra, debilita el holdout | No se reabre (esta cerrado). Se recomienda no ampliarlo (S8) y que el resultado diga cada vez que se uso |
-| Invariante 8 | `tests/fixtures/binance/` tiene recortes de 2024 a 2026 | Se usaron para verificar indicadores, no para evaluar reglas; el test estatico impide que los scripts los lean |
-| La propuesta | Stop por ATR de H2 no expresable; SOL en H2 contradice el holdout; el 50/50 no existe antes de 2018-09; `trade_start` no esta en la tabla; los umbrales de muestra son inalcanzables en diario cripto y en H2; la salida por señal tambien va a la apertura siguiente (la tabla solo nombra la entrada) | 1.2, P2, S6, S10, P3 y M1 |
-| Fases 4 y 6 | Sin choque: M1 a M6 son F4.3, F4.7, F4.9, F4.12 y el arranque del reloj historico; el fill del SL es una forma del fill pesimista de F4.10; `research/holdout.py` es la semilla de F6.3 sin el registro de uso | Los benchmarks y el barrido son scripts que la Fase 6 reescribe como modulos |
+| Invariante 2 | `float` en el motor, ahora tambien para el funding | No hay dinero ni ledger; se declara en el docstring y en el resultado |
+| Invariante 6 y F4.13 | El corto entra al motor semilla | Como catalogo de lados, sin `if` por direccion (M7). `position.py` (2.1) es aritmetica pura que usa el mismo loop, no un segundo motor. Lo revisa el `design-reviewer` |
+| Invariante 8 | `tests/fixtures/binance/` tiene recortes de 2024 a 2026 | Declarados en `known_exposure`; el test estatico impide que scripts y motor los lean |
+| `ROADMAP.md` | "El oro va en spot, solo largo" y "Profundidad de historia" quedan reabiertos (A1, A3) | Anotarlo en ROADMAP; la primera se decide solo si pasa en el oro la variante "largo y corto" y no la otra |
+| La propuesta | Ademas de la seccion 0: stop por ATR no expresable; el 50/50 no existe antes de 2018-09; `trade_start` no esta en su tabla; la salida por señal tambien va a la apertura siguiente; muestras inalcanzables en diario cripto | 1.2, seccion 4, M6, M1 y criterio 4 |
+| Codigo de la Fase 1 | `data/funding.py` cambia (relleno hacia atras) | Paso 2, con test y `security-reviewer` |
+| Fases 4 y 6 | Sin choque: M1 a M8 son F4.3, F4.7, F4.9, F4.12, F4.13 y el arranque del reloj historico; `research/holdout.py` es la semilla de F6.3 | Los benchmarks y el barrido son scripts que la Fase 6 reescribe |
 
-**Riesgos de lo relajado** (se dicen; no se reintroduce nada):
-
-| Riesgo | Por que |
+| Riesgo (se dice; no se reintroduce exigencia) | Por que |
 |---|---|
-| BTC y ETH no son dos instrumentos | Correlacionan 0,85 o mas: el criterio 5 con esos dos es debil. Solo H2 (PAXG) y H1 (validacion cruzada) tienen una segunda evidencia real |
-| Un solo regimen por tramo | En cripto el descubrimiento es sobre todo 2019 a 2021 (alcista) y la verificacion 2022 a 2023 (bajista y rebote): una familia larga puede pasar o caer por el regimen, y el corte 2/3 y 1/3 no lo separa como lo haria el walk-forward |
-| Scripts sin tests | Un error en el reporte o en los benchmarks cambia la conclusion sin romper nada. Mitigacion: S12 y el `strategy-validator` |
+| Dos variantes por familia son dos intentos (A9) | La chance de que una familia sin edge pase por suerte sube: hasta el doble si las variantes fueran independientes, menos porque comparten los largos. No se compensa con umbrales mas duros: los fija el 11c, donde las dos variantes corren juntas y el falso pase se mide con ellas. El N cuenta las dos, el resultado dice cual paso y con que criterio cayo la otra, y la Fase 6 lo hereda |
+| La calibracion del 11c es el unico lugar donde se mueven umbrales (A13) | Se hace una vez, antes de cualquier dato real y sobre series que no dicen nada de la real. El riesgo que queda es calibrar para que "algo pase": por eso se reportan los cuatro mundos (los dos sin edge miden el falso pase), el cambio va en un commit propio y lo mira el `strategy-validator` sobre el resultado. La base sintetica es una simplificacion: fija el orden de magnitud, no los porcentajes |
+| Aun calibrada, la regla puede decir NO-GO con edge | Dos años de Calmar son ruido, y BTC y ETH son una sola apuesta. Por eso un NO-GO no descarta familias (S4) y el tablero muestra por cuanto fallo cada criterio |
+| Paralelo: un contrato mal congelado (A12) | Si un campo del trade o una firma de 2.1 esta mal, hay que rehacer en dos frentes a la vez. Por eso lo que se puede va como codigo (`position.py`, `validate_trade`) y se integra antes de la tanda 1; un cambio de contrato frena a los frentes que lo usan y pasa primero por ahi |
+| Paralelo: programar contra lo que todavia no existe | E1 prueba con trades armados a mano, G y H1 contra firmas. Un error de lectura del contrato puede estar en los dos lados y pasar los tests de cada frente: recien lo ve `tests/test_exploratorio_integration.py` (paso 10, tanda 2), que corre el motor real y le pasa su salida a metricas y meseta. Hasta ahi, "verde en cada frente" no es "verde junto" |
+| Paralelo: mas consumo y mas verificacion para el PM | Hasta 5 agentes a la vez y unas 16 integraciones, cada una con la suite completa. Los riesgos generales del paralelo, y que hace el PM con ellos, estan en `docs/ORQUESTADOR_FASES.md`, seccion 8 |
+| Toda la cripto se prueba en 2020 a 2023 | Con el perpetuo BTC pierde 2018 y 2019. Son dos o tres regimenes, no mas, y el corte 2/3 y 1/3 no los separa como lo haria el walk-forward |
+| BTC y ETH no son dos instrumentos | Correlacionan 0,85 o mas. Solo H2 (PAXG) y H1 (validacion cruzada) tienen una segunda evidencia real |
+| El corto en cripto | Deriva positiva y subas violentas contra el corto; sin SL en H3 depende de que el MACD salga a tiempo. Por eso se reporta por lado y se cuenta cada liquidacion |
+| El corto de oro | Sin funding y no operable antes de 2025-03: mide la regla, no una operacion posible |
+| Scripts sin tests | Un error en el runner o el reporte cambia la conclusion sin romper nada. Mitigacion: lo que decide el GO (metricas, centro, 50/50) tiene tests |
 | Warmups medidos con parametros canonicos | EMA(200), RSI(7) y MACD (24, 52, 18) usan multiplicadores no medidos para esos periodos (`CLAUDE.md` seccion 5) |
 | Muestras chicas | Con 30 a 60 trades los criterios filtran lo obviamente malo, no prueban edge. Eso lo hace la Fase 6 |
 
-**[VERIFICAR]:** (1) que FRED sirve `SP500`, `DTB3` y `CPIAUCSL` por
-`fredgraph.csv` y que `SP500` cubre desde 2018-09 (no habia red al planificar);
-(2) que `stooq:XAUUSD` trae apertura real en los años viejos y no O=H=L=C (las
-14.627 filas tienen OHLC; no se miraron valores): si no, la "apertura siguiente"
-en el oro es el cierre siguiente, y se declara; (3) que WTI es la unica serie
-con precio no positivo antes del corte; (4) memoria y tiempo de `read_candles`
-con 2,67 millones de filas (BTC); no se escriben caches a disco, el disco C
-tiene poco lugar; (5) si se elige S8 (c), el primer mes publicado de SOL, XRP y
-DOGE en Data Vision y el espacio que ocupan; (6) los trades de 1.4: la primera
+| Anotado para la Fase 6 (A10) | Detalle |
+|---|---|
+| Apalancamiento con stop porcentual a la posicion | A `L` veces, un stop de `s` sobre la posicion es `s / L` en precio. Eso cambia que trades se cortan: se corre con el motor, no se multiplica una corrida a 1x. Va con la regla de distancia a liquidacion de `ROADMAP.md` y con el sizing por riesgo de la Fase 4 |
+| Scalping en velas de 5m o 15m | Con velas de 1h no se puede probar. Hoy los warmups de 1m, 5m y 15m se midieron con dos dias de datos (`CLAUDE.md` seccion 5), y `ROADMAP.md` marca el piso de 0,8%: por debajo de ese movimiento hacen falta datos tick a tick |
+| Las comisiones escalan igual que la ganancia | Apalancar multiplica por lo mismo la ganancia, la comision y el funding: no mejora la relacion entre el edge y el costo. El insumo que deja el exploratorio es el perfil del trade (duracion y excursiones, seccion 4) |
+| Take profit (Santi, 2026-10-07) | En el exploratorio ninguna familia lleva TP, por simplicidad: se sale por señal contraria o por stop. La Fase 6 evalua las mismas familias con y sin TP. El insumo es el mismo perfil del trade: la excursion a favor dice cuanto recorrido se devuelve antes de la salida por señal |
+
+**[VERIFICAR]** (2, 3 y 4 se resuelven en el paso 1c)**:**
+(1) que FRED sirve `SP500`, `DTB3` y `CPIAUCSL` y que `SP500`
+cubre desde 2020-01; (2) que `stooq:XAUUSD` trae apertura real en los años
+viejos y no O=H=L=C: si no, la "apertura siguiente" en el oro es el cierre
+siguiente, y se declara; (3) que WTI es la unica serie con precio no positivo
+antes del corte; (4) memoria y tiempo de `read_candles` con 1,97 millones de
+filas (BTC perp); no se escriben caches a disco; (5) **fechas de listado de
+SOLUSDT y XRPUSDT, spot y perpetuo** (de memoria, sin red: XRP spot 2018-05 y
+perp 2020-01; SOL spot 2020-08 y perp 2020-09) y que Data Vision publica desde
+los `since` de 1.3; (6) que la API de funding devuelve historia de SOL y XRP
+desde esas fechas; (7) que lo nuevo de SOL y XRP no trae huecos sin explicar;
+(8) la comision cero de BTC spot de 2022-07 a 2023-03; (9) que el perpetuo de
+PAXG se lanzo el 2025-03-27 (dato del PM); (10) los trades de 1.4: la primera
 tanda los reemplaza por conteos.
