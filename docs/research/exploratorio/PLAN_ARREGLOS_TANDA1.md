@@ -1,7 +1,8 @@
 # Exploratorio: plan intermedio de arreglos al cierre de la tanda 1 (paso 9e)
 
 Escrito por el PM de nube el 2026-10-07, para que Santi lo termine de decidir
-en su PC. **Estado: borrador, sin aprobar.** Ningun arreglo esta empezado.
+en su PC. **Estado: aprobado por Santi el 2026-10-07** (respuestas en las
+secciones 0 y 6).
 Contexto: `docs/research/exploratorio/DECISIONES_TANDA1.md` (que se encontro y
 por que se corto) y los reportes de los gates de la tanda 1 en
 `docs/reportes_agentes/` (design-reviewer y mutation-tester, `..._TANDA1_v0.1.md`).
@@ -14,7 +15,7 @@ que el 9e este integrado y su gate no de BLOQUEANTE.
 
 | Punto | Decision |
 |---|---|
-| Stop o TP que no llena cuando el extremo toca exacto su nivel (mutation S05/S18) | **Se arregla** (seccion 2 de este plan) |
+| Stop o TP que no llena cuando el extremo toca exacto su nivel (mutation S05/S18) | **No se arregla** (cambio del 2026-10-07, en la PC; antes decia "se arregla"). Santi: el error de aproximacion es despreciable y el motor de la Fase 4 no lo va a tener. Queda como deuda anotada (seccion 2) |
 | `compound_discount_rate` y `deflated_sharpe`, que faltan | **Se implementan** (seccion 3) |
 | B1, B2 y B3 del design-reviewer | Se arreglan; **falta elegir COMO** (seccion 1). Lo termina Santi en la PC |
 | Mejoras chicas (a a g) | Pendiente (seccion 4) |
@@ -153,7 +154,13 @@ Tests: cada fila de la tabla de prioridad, el borde exacto del minimo de las
 chicas por familia, suma cero (no pasa), ninguna medible, "pasaria sin funding"
 con `both` (siempre False), y que no se relaje nada entre variantes.
 
-## 2. Stop o TP que no llena con el toque exacto (decidido: se arregla)
+## 2. Stop o TP que no llena con el toque exacto (decidido: NO se arregla)
+
+> **Decision de Santi, 2026-10-07.** No se toca en el exploratorio. Solo falla
+> cuando el extremo de la vela coincide exacto con el nivel y ademas el nivel
+> quedo corrido un ulp; el take profit esta fuera del exploratorio. Queda como
+> deuda para el motor de la Fase 4. Las mutaciones S05 y S18 siguen vivas a
+> sabiendas. Lo que sigue es el analisis original, como antecedente.
 
 **Que pasa.** `simple.py:429-435` compara `sign * (adverse - level) <= 0.0`, con
 `level = entry * (1 - sign * pct)`. En punto flotante el nivel puede quedar
@@ -215,7 +222,7 @@ Dos frentes en paralelo, sin archivos en comun:
 
 | Frente | Que | Archivos | Modelo |
 |---|---|---|---|
-| A' | B1, B2 (opcion elegida), punto 2, `deflated_sharpe`, a, b, d | `backtest/position.py`, `simple.py`, `metrics.py`, `tests/helpers_backtest.py` (excepcion), `tests/test_backtest_position.py`, `test_backtest.py`, `test_backtest_metrics.py` | Opus, alta |
+| A' | B1, B2 (opcion elegida), `deflated_sharpe`, a, b, d | `backtest/position.py`, `simple.py`, `metrics.py`, `tests/helpers_backtest.py` (excepcion), `tests/test_backtest_position.py`, `test_backtest.py`, `test_backtest_metrics.py` | Opus, alta |
 | E' | B3, `compound_discount_rate`, e, f, g | `research/decision.py`, `research/benchmarks.py`, `data/funding.py` (solo docstring), `tests/test_research_decision.py`, `test_research_benchmarks.py`, `test_holdout_seal.py` | Opus, media |
 
 Un commit por arreglo (o por grupo chico), cada uno con la suite completa.
@@ -224,11 +231,15 @@ queden cerrados contra el codigo. Si no da BLOQUEANTE, sigue la tanda 2.
 
 ## 6. Lo que tiene que decidir Santi para arrancar
 
-1. B1: opcion A (catalogo) o B (test de coherencia); y la excepcion para tocar
+**Resuelto por Santi el 2026-10-07, en la PC:**
+
+1. B1: **opcion A** (catalogo unico), con la excepcion para tocar
    `tests/helpers_backtest.py`.
-2. B2: opcion A (solo la funcion) o B (tambien `timing_excess`, cambia su firma);
-   y que "eventos aplicados" sean los de la ventana.
-3. B3: aprobar las cuatro firmas.
-4. Punto 2: tolerancia relativa (A) o redondeo (B).
-5. Punto 3: confirmar las convenciones de las dos funciones.
-6. Mejoras a a g: cuales entran.
+2. B2: **opcion B** (`funding_by_candle` y ademas `timing_excess` arma la pasiva
+   adentro; cambia su firma de 2.1). "Eventos aplicados" son los de la ventana
+   de la corrida.
+3. B3: **aprobadas** las cuatro firmas.
+4. Punto 2: ~~tolerancia relativa (A) o redondeo (B)~~. **Resuelto 2026-10-07:
+   no se arregla.**
+5. Punto 3: **confirmadas** las convenciones de las dos funciones.
+6. Mejoras: **entran a, b, d, e, f y g. La c queda para la Fase 4** (F4.13).
