@@ -89,6 +89,7 @@ from dataclasses import dataclass, field
 import numpy as np
 import pandas as pd
 
+from sr_aurum.backtest.metrics import max_drawdown, trade_stats
 from sr_aurum.backtest.position import (
     MAX_EXPOSURE,
     REASONS,
@@ -132,6 +133,7 @@ class BacktestResult:
     equity     : `equity_curve` de la corrida, sobre las velas desde `trade_start`.
     stats      : resumen para los tests del motor. Las metricas por trade no
                  cuentan los `end`; el retorno y el drawdown salen de `equity`.
+                 Con la convencion de `metrics.py` (ver `_compute_stats`).
     *_signal   : condiciones evaluadas por vela. Las del corto son None en
                  "solo largo".
     conflicts  : velas desde `trade_start` con flanco de entrada de los dos
@@ -505,30 +507,37 @@ def _ruin(trade: dict, cost: CostSpec, exposure: float) -> pd.Timestamp | None:
 
 def _compute_stats(trades: list[dict], equity: pd.Series, cost: CostSpec) -> dict:
     """
-    Resumen de la corrida.
+    Resumen de la corrida, con las funciones y la convencion de `metrics.py`
+    (paso 9e, mejora b): ninguna cuenta propia.
 
-    `total_return_pct` y `max_drawdown_pct` salen de `equity`: mark-to-market
-    por vela, con la posicion abierta al final incluida y el capital inicial 1.0
-    como primer maximo. El drawdown es negativo o cero. El resto son metricas
-    por trade, sin los `end`, con el neto de `trade_net` a exposicion 1.
+    `total_return_pct` sale del ultimo valor de `equity`, y `max_drawdown_pct`
+    es `metrics.max_drawdown(equity)`: mark-to-market por vela, con la
+    posicion abierta al final incluida y el capital inicial 1.0 como primer
+    maximo, como fraccion POSITIVA (0.2 es una caida de 20%). Sin velas, los
+    dos valen 0.0.
+
+    `n_trades`, `win_rate` y `avg_pnl_pct` son `n`, `win_rate` y `expectancy`
+    de `metrics.trade_stats` (sin los `end`, con funding, a exposicion 1). Sin
+    trades el acierto es `nan`, no un 0 inventado, y no hay `avg_pnl_pct`,
+    `best_pnl_pct` ni `worst_pnl_pct`; esos dos ultimos son el mayor y el
+    menor `trade_net` de los mismos trades.
     """
-    values = equity.to_numpy(dtype=np.float64)
-    if values.size:
-        running_max = np.maximum.accumulate(np.concatenate(([1.0], values)))[1:]
-        total_return = float(values[-1] - 1.0)
-        max_drawdown = float((values / running_max - 1.0).min())
+    if len(equity):
+        total_return = float(equity.iloc[-1] - 1.0)
+        drawdown = max_drawdown(equity)
     else:
-        total_return = max_drawdown = 0.0
+        total_return = drawdown = 0.0
 
-    nets = np.array([trade_net(t, cost) for t in trades if t["reason"] != "end"])
+    per_trade = trade_stats(trades, cost)
     stats = {
-        "n_trades": len(nets),
-        "win_rate": float((nets > 0).mean()) if nets.size else 0.0,
+        "n_trades": per_trade["n"],
+        "win_rate": per_trade["win_rate"],
         "total_return_pct": total_return,
-        "max_drawdown_pct": max_drawdown,
+        "max_drawdown_pct": drawdown,
     }
-    if nets.size:
-        stats["avg_pnl_pct"] = float(nets.mean())
-        stats["best_pnl_pct"] = float(nets.max())
-        stats["worst_pnl_pct"] = float(nets.min())
+    if per_trade["n"]:
+        nets = [trade_net(t, cost) for t in trades if t["reason"] != "end"]
+        stats["avg_pnl_pct"] = per_trade["expectancy"]
+        stats["best_pnl_pct"] = float(max(nets))
+        stats["worst_pnl_pct"] = float(min(nets))
     return stats

@@ -21,6 +21,7 @@ los espejos de los del largo y el retorno bruto es el mismo.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Iterable
 from pathlib import Path
 
@@ -28,7 +29,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from sr_aurum.backtest import CostSpec, equity_curve, run_backtest, trade_net, validate_trade
+from sr_aurum.backtest import CostSpec, equity_curve, metrics, run_backtest, trade_net, validate_trade
 from sr_aurum.config import StrategySpec, load_strategy
 from sr_aurum.config.loader import ResolvedStrategy, resolve
 
@@ -243,6 +244,29 @@ def test_no_signal_means_no_trades():
     assert result.trades == []
     assert result.ruined_at is None
     pd.testing.assert_series_equal(result.equity, pd.Series(1.0, index=idx, name="equity"))
+
+
+def test_stats_follow_the_convention_of_metrics():
+    """
+    Mejora b del paso 9e: `stats` sale de `metrics.py`. El drawdown es una
+    fraccion positiva (`max_drawdown` del equity), el acierto y la expectativa
+    son los de `trade_stats` (sin los `end`), y sin trades el acierto es `nan`,
+    no un 0 inventado.
+    """
+    df = _flagged(synthetic_ohlcv([100.0, 100.0, 95.0, 80.0, 100.0, 90.0, 85.0, 120.0]), buy=[1, 5], sell=[3])
+    cost = CostSpec(0.001, 0.0)
+    result = run_backtest(_bt_strategy(risk={}), {"1h": df}, cost)
+    assert [t["reason"] for t in result.trades] == ["signal", "end"]
+    per_trade = metrics.trade_stats(result.trades, cost)
+    assert result.stats["max_drawdown_pct"] == metrics.max_drawdown(result.equity) > 0.0
+    assert result.stats["n_trades"] == per_trade["n"] == 1
+    assert result.stats["win_rate"] == per_trade["win_rate"] == 0.0  # el unico cerrado pierde
+    assert result.stats["avg_pnl_pct"] == per_trade["expectancy"]
+
+    idle = run_backtest(_bt_strategy(risk={}), {"1h": _flagged(synthetic_ohlcv([100.0] * 5))}, cost)
+    assert idle.stats["n_trades"] == 0
+    assert math.isnan(idle.stats["win_rate"])
+    assert idle.stats["max_drawdown_pct"] == 0.0
 
 
 # ---------------------------------------------------------------------------
@@ -859,8 +883,8 @@ def test_mtm_drawdown_sees_open_excursion(side):
     assert trade_net(result.trades[0], CostSpec(c, 0.0)) > 0.0
     trough = _units_end(c, 1.0, 100.0, 80.0, exiting=False)
     assert result.equity.min() == pytest.approx(trough)
-    assert result.stats["max_drawdown_pct"] == pytest.approx(trough - 1.0)
-    assert result.stats["max_drawdown_pct"] < -0.19
+    assert result.stats["max_drawdown_pct"] == pytest.approx(1.0 - trough)
+    assert result.stats["max_drawdown_pct"] > 0.19
 
 
 def test_run_ends_when_a_trade_wipes_the_equity():
@@ -887,7 +911,7 @@ def test_run_ends_when_a_trade_wipes_the_equity():
     assert (result.equity.iloc[:2] == 1.0).all()
     assert (result.equity.iloc[2:] == 0.0).all()
     assert result.stats["total_return_pct"] == -1.0
-    assert result.stats["max_drawdown_pct"] == -1.0
+    assert result.stats["max_drawdown_pct"] == 1.0
 
     half = run_backtest(strategy, {"1h": df.copy()}, wipe, exposure=0.5)
     assert _spans(half.trades, df.index) == _spans(control.trades, df.index)
