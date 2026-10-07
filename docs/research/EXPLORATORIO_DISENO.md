@@ -229,6 +229,14 @@ LONG = Side("long", +1, "low", "high", None);  SHORT = Side("short", -1, "high",
 SIDES = {"long": LONG, "short": SHORT};  MAX_EXPOSURE = 1.0
 funding_path(events: pd.Series, labels: pd.DatetimeIndex, opens: np.ndarray, entry_price: float,
              t_in: pd.Timestamp, t_out: pd.Timestamp) -> np.ndarray   # F acumulado por vela (M8)
+funding_by_candle(events: pd.Series, labels: pd.DatetimeIndex, end: pd.Timestamp) -> np.ndarray
+                                                  # paso 9e (B2): suma de tasas por vela; cada evento con
+                                                  # labels[0] <= t < end cae en la ultima vela con etiqueta <= t.
+                                                  # Unica regla: la usan funding_path y timing_excess (y el runner)
+ExitReason(name, fills_at_open: bool, last_row_extreme: frozenset[str]);  REASONS = {motivo: ExitReason}
+exit_fill_time(trade: dict, candle: pd.Timedelta) -> pd.Timestamp   # paso 9e (B1): hora del fill de salida; KeyError si el motivo no existe
+trade_marks(trade, prices, equity, cost, exposure, *, with_funding=True) -> np.ndarray
+                                                  # paso 9e (mejora a): la marca de M2 por fila, sin el costo de salida
 validate_trade(trade: dict) -> None               # ValueError si no cumple la tabla de abajo
 trade_net(trade: dict, cost: CostSpec, *, with_funding: bool = True) -> float
 equity_curve(index, trades: list[dict], cost: CostSpec, exposure: float, *, with_funding: bool = True) -> pd.Series
@@ -266,8 +274,11 @@ trade_stats(trades, cost, *, side=None, with_funding=True) -> dict    # sin los 
 passive_log_returns(opens, closes, funding_by_candle=None) -> tuple[float, float]
                                                     # (L_comprada, L_vendida) de la seccion 4; funding_by_candle: suma de tasas por vela
 side_fractions(index, trades) -> tuple[float, float]                  # (f_largo, f_corto): velas en cada lado sobre velas de la ventana
-timing_excess(index, trades, cost, passive: tuple[float, float], *, side=None, with_funding=True) -> float
-                                                    # -inf si la corrida termino con el equity en cero
+timing_excess(index, trades, cost, opens, closes, events, *, side=None, with_funding=True) -> float
+                                                    # paso 9e (B2 opcion B): arma la pasiva adentro con
+                                                    # passive_log_returns(opens, closes, funding_by_candle(events, index,
+                                                    # cierre de la ultima vela) si with_funding, si no None); opens y closes,
+                                                    # uno por vela de index. -inf si la corrida termino con el equity en cero
 trade_profile(trades, candle_hours: float, *, side=None) -> dict      # sin los `end`. Claves: bars_median, bars_p90, hours_median,
                                                     # hours_p90, mae_median, mae_max, mfe_median, mfe_max
 shared_trades_fraction(trades_a, trades_b) -> float                   # trades en comun sobre trades de cualquiera de las dos listas
@@ -294,6 +305,9 @@ evaluate_variant(inputs: dict, thresholds: Thresholds) -> list[CriterionResult] 
                                                     # timing_median, n_trades) y breakeven; en H1, ademas, crossval
 h1_crossval_votes(signs: dict[str, bool], currencies: set[str]) -> dict          # las dos cuentas del criterio 5 de H1
 variant_passes(results: list[CriterionResult]) -> bool;  conclusion(passed: dict[str, list[str]]) -> str
+SmallResult(estado, suma: float | None, medibles: tuple[str, ...])    # paso 9e (B3): las chicas de una variante
+evaluate_small(results: dict[str, tuple[float, int]], familia, th) -> SmallResult;  priority(pasa_grandes, chicas) -> str
+would_pass_without_funding(variante, board_con, board_sin) -> bool;  side_measurable(n_trades_side, th) -> bool
 # research/benchmarks.py (9c). Reciben series como argumento; no cargan datos
 align_daily(series: dict[str, pd.Series]) -> pd.DataFrame             # union de fechas, arrastre hacia adelante
 rebalanced_portfolio(closes: pd.DataFrame, weights: dict[str, float] | None, cost: CostSpec) -> pd.Series
