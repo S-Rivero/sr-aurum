@@ -1,0 +1,394 @@
+"""
+Aritmetica pura de una posicion: costos, lados, funding, neto de un trade y
+equity por vela.
+
+ALCANCE
+-------
+Esto es el contrato entre frentes del research exploratorio
+(`docs/research/EXPLORATORIO_DISENO.md`, seccion 2.1), escrito como codigo.
+Lo importan el loop de `simple.py` (para su propio equity) y las metricas.
+No tiene loop de senales, no decide nada y NO es otro motor (invariante 6):
+recibe trades ya corridos y los convierte en numeros.
+
+FLOAT, DECLARADO
+----------------
+Todo es `float` porque aca no hay dinero ni ledger: son fracciones de un
+equity normalizado a 1.0. Vale tambien para el funding, que la Fase 4 aplica
+con `Decimal`. Esta excepcion a la invariante 2 NO se hereda a la Fase 3: el
+ledger nace en `Decimal` y no reusa esta aritmetica.
+
+LADOS COMO CATALOGO (M7)
+------------------------
+Un `Side` lleva su signo `s` y que columna de la vela es su extremo adverso y
+cual el favorable. Toda la aritmetica se escribe una sola vez sobre esos
+campos: ninguna funcion de este modulo pregunta por el nombre del lado.
+
+UNIDADES
+--------
+- Precios: los de la vela, sin costo.
+- `gross_pct`, `funding_pct` y `trade_net`: fracciones (0.05 es 5%) del
+  nocional de entrada, a exposicion 1.
+- `F` (funding acumulado): suma de `tasa x apertura / fill` de los eventos
+  cobrados, sin signo de lado (tasa positiva suma). El lado lo pone `s`.
+- `c` = `CostSpec.per_side`: fraccion del nocional que se paga en cada lado.
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+
+import numpy as np
+import pandas as pd
+
+__all__ = [
+    "LONG",
+    "MAX_EXPOSURE",
+    "SHORT",
+    "SIDES",
+    "CostSpec",
+    "Side",
+    "equity_curve",
+    "funding_path",
+    "trade_net",
+    "validate_trade",
+]
+
+
+@dataclass(frozen=True, slots=True)
+class CostSpec:
+    """Costo por lado: fee mas slippage, como fracciones del nocional."""
+
+    fee_pct: float
+    slippage_pct: float
+
+    @property
+    def per_side(self) -> float:
+        """La `c` de M2: lo que se paga sobre el nocional de cada lado."""
+        return self.fee_pct + self.slippage_pct
+
+
+@dataclass(frozen=True, slots=True)
+class Side:
+    """
+    Un lado de la posicion.
+
+    sign      : +1 comprado, -1 vendido (la `s` de M2).
+    adverse   : columna de la vela con el extremo en contra.
+    favorable : columna de la vela con el extremo a favor.
+    liq_pct   : stop implicito de liquidacion a 1x (fraccion contra el fill), o None.
+    """
+
+    name: str
+    sign: int
+    adverse: str
+    favorable: str
+    liq_pct: float | None
+
+
+LONG = Side("long", +1, "low", "high", None)
+SHORT = Side("short", -1, "high", "low", 0.9)
+SIDES = {"long": LONG, "short": SHORT}
+MAX_EXPOSURE = 1.0
+
+# Contrato del trade (seccion 2.1). Privados: el contrato publico es la tabla.
+_TRADE_FIELDS = frozenset(
+    {
+        "side",
+        "entry_time",
+        "exit_time",
+        "entry_price",
+        "exit_price",
+        "gross_pct",
+        "funding_pct",
+        "reason",
+        "path",
+    }
+)
+_REASONS = frozenset({"signal", "flip", "sl", "tp", "liq", "end"})
+_PATH_COLUMNS = frozenset({"close", "adverse", "favorable", "funding"})
+# Razones cuya ultima fila del camino lleva el extremo de la vela, por columna.
+# El resto de las razones lleva `exit_price` en esa columna.
+_LAST_ROW_EXTREME = {"adverse": frozenset({"tp", "end"}), "favorable": frozenset({"end"})}
+# Para los chequeos de extremos: el adverso queda del lado contrario a `s`.
+_EXTREME_DIRECTION = {"adverse": -1, "favorable": +1}
+# Igualdad de valores derivados (gross_pct, funding_pct) que el motor calcula en float.
+_REL_TOL = 1e-9
+_ABS_TOL = 1e-12
+
+
+# ---------------------------------------------------------------------------
+# Funding (M8)
+# ---------------------------------------------------------------------------
+
+
+def funding_path(
+    events: pd.Series,
+    labels: pd.DatetimeIndex,
+    opens: np.ndarray,
+    entry_price: float,
+    t_in: pd.Timestamp,
+    t_out: pd.Timestamp,
+) -> np.ndarray:
+    """
+    `F` acumulado al cierre de cada vela del camino.
+
+    events      : tasas (fraccion, positiva = paga el largo) indexadas por su
+                  timestamp real.
+    labels      : etiquetas (hora de apertura) de las velas base del camino,
+                  de la de entrada a la de salida.
+    opens       : apertura de cada una de esas velas.
+    entry_price : precio de fill de la entrada.
+    t_in, t_out : hora del fill de entrada y de salida (seccion 2.1).
+
+    Se cobra todo evento con `t_in <= evento < t_out`. Cae en la vela cuya
+    etiqueta es la ultima menor o igual a el, y suma `tasa x apertura / fill`
+    de esa vela: el nocional valuado a la apertura de la vela que lo contiene.
+    """
+    labels = pd.DatetimeIndex(labels)
+    opens = np.asarray(opens, dtype=np.float64)
+    if len(opens) != len(labels):
+        raise ValueError(f"opens tiene {len(opens)} valores para {len(labels)} velas")
+    if len(labels) == 0:
+        raise ValueError("el camino no tiene velas")
+    if not (labels.is_unique and labels.is_monotonic_increasing):
+        raise ValueError("las etiquetas del camino tienen que ser crecientes y sin repetir")
+    if t_in < labels[0]:
+        raise ValueError(f"t_in={t_in} es anterior a la primera vela del camino ({labels[0]})")
+    if t_out < t_in:
+        raise ValueError(f"t_out={t_out} es anterior a t_in={t_in}")
+    if not (math.isfinite(entry_price) and entry_price > 0):
+        raise ValueError(f"entry_price invalido: {entry_price!r}")
+    if not isinstance(events.index, pd.DatetimeIndex):
+        raise ValueError("los eventos de funding necesitan un DatetimeIndex")
+
+    times = events.index
+    inside = np.asarray((times >= t_in) & (times < t_out), dtype=bool)
+    rates = events.to_numpy(dtype=np.float64)[inside]
+    if not np.isfinite(rates).all():
+        raise ValueError("hay tasas de funding no finitas dentro de la tenencia")
+
+    per_candle = np.zeros(len(labels), dtype=np.float64)
+    candle = labels.searchsorted(times[inside], side="right") - 1
+    np.add.at(per_candle, candle, rates * opens[candle] / entry_price)
+    return np.cumsum(per_candle)
+
+
+# ---------------------------------------------------------------------------
+# Contrato del trade
+# ---------------------------------------------------------------------------
+
+
+def _is_price(value) -> bool:
+    return isinstance(value, float) and math.isfinite(value) and value > 0
+
+
+def validate_trade(trade: dict) -> None:
+    """
+    `ValueError` si el trade no cumple la tabla de campos de la seccion 2.1.
+
+    Exige exactamente los campos del contrato (ni de menos ni de mas), tipos,
+    signos (`gross_pct` y `funding_pct` contra `s`) y el camino vela a vela:
+    `float64`, indexado por etiquetas crecientes de la vela de entrada a la de
+    salida, la ultima fila segun el motivo de salida, y cada extremo de la vela
+    del lado que le corresponde (el adverso contra `s`, el favorable a favor)
+    respecto del cierre y, en la primera vela, del precio de entrada.
+    """
+    if not isinstance(trade, dict):
+        raise ValueError(f"un trade es un dict, no {type(trade).__name__}")
+    keys = set(trade)
+    if keys != _TRADE_FIELDS:
+        raise ValueError(
+            f"campos del trade fuera de contrato: faltan {sorted(_TRADE_FIELDS - keys)}, "
+            f"sobran {sorted(keys - _TRADE_FIELDS)}"
+        )
+
+    side = SIDES.get(trade["side"]) if isinstance(trade["side"], str) else None
+    if side is None:
+        raise ValueError(f"side invalido: {trade['side']!r} (claves: {sorted(SIDES)})")
+    reason = trade["reason"]
+    if reason not in _REASONS:
+        raise ValueError(f"reason invalido: {reason!r} (validos: {sorted(_REASONS)})")
+
+    entry_time, exit_time = trade["entry_time"], trade["exit_time"]
+    if not (isinstance(entry_time, pd.Timestamp) and isinstance(exit_time, pd.Timestamp)):
+        raise ValueError("entry_time y exit_time tienen que ser pd.Timestamp")
+    if exit_time < entry_time:
+        raise ValueError(f"exit_time={exit_time} es anterior a entry_time={entry_time}")
+
+    entry_price, exit_price = trade["entry_price"], trade["exit_price"]
+    if not (_is_price(entry_price) and _is_price(exit_price)):
+        raise ValueError(f"precios invalidos: entry={entry_price!r}, exit={exit_price!r}")
+
+    path = trade["path"]
+    if not isinstance(path, pd.DataFrame):
+        raise ValueError("path tiene que ser un DataFrame")
+    if set(path.columns) != _PATH_COLUMNS or len(path.columns) != len(_PATH_COLUMNS):
+        raise ValueError(f"columnas del camino: {list(path.columns)}; se esperan {sorted(_PATH_COLUMNS)}")
+    if not all(dtype == np.float64 for dtype in path.dtypes):
+        raise ValueError(f"el camino tiene que ser float64: {dict(path.dtypes)}")
+    if len(path) == 0:
+        raise ValueError("el camino no tiene filas")
+    if not isinstance(path.index, pd.DatetimeIndex):
+        raise ValueError("el camino tiene que estar indexado por etiquetas de vela")
+    if not (path.index.is_unique and path.index.is_monotonic_increasing):
+        raise ValueError("las etiquetas del camino tienen que ser crecientes y sin repetir")
+    if path.index[0] != entry_time or path.index[-1] != exit_time:
+        raise ValueError(
+            f"el camino va de {path.index[0]} a {path.index[-1]}; el trade, de {entry_time} a {exit_time}"
+        )
+    if not np.isfinite(path.to_numpy()).all():
+        raise ValueError("el camino tiene valores no finitos")
+
+    s = side.sign
+    close = path["close"].to_numpy()
+    if close[-1] != exit_price:
+        raise ValueError(f"el ultimo cierre del camino ({close[-1]}) no es exit_price ({exit_price})")
+
+    for name in ("gross_pct", "funding_pct"):
+        value = trade[name]
+        if not (isinstance(value, float) and math.isfinite(value)):
+            raise ValueError(f"{name} tiene que ser un float finito: {value!r}")
+    expected = {
+        "gross_pct": s * (exit_price / entry_price - 1.0),
+        "funding_pct": s * float(path["funding"].iloc[-1]),
+    }
+    for name, value in expected.items():
+        if not math.isclose(trade[name], value, rel_tol=_REL_TOL, abs_tol=_ABS_TOL):
+            raise ValueError(f"{name}={trade[name]!r} no coincide con el contrato ({value!r})")
+
+    # Extremos de la vela. En las filas intermedias las dos columnas llevan un
+    # extremo; en la ultima, segun el motivo de salida. Un extremo se compara con
+    # los precios que ocurrieron dentro de esa vela: su cierre (salvo en la
+    # ultima fila, donde el "cierre" es el fill de salida, excepto con `end`) y,
+    # en la primera, la apertura, que es el fill de entrada.
+    n = len(path)
+    is_close = np.ones(n, dtype=bool)
+    is_close[-1] = reason == "end"
+    for column, direction in _EXTREME_DIRECTION.items():
+        values = path[column].to_numpy()
+        extreme = np.ones(n, dtype=bool)
+        extreme[-1] = reason in _LAST_ROW_EXTREME[column]
+        if not extreme[-1] and values[-1] != exit_price:
+            raise ValueError(f"con reason={reason!r} la ultima fila de {column!r} tiene que ser exit_price")
+        bad = extreme & is_close & (direction * s * (values - close) < 0)
+        if extreme[0]:
+            bad[0] |= direction * s * (values[0] - entry_price) < 0
+        if bad.any():
+            where = path.index[np.flatnonzero(bad)[0]]
+            raise ValueError(
+                f"{column!r} en {where} no es el extremo {column} de un {side.name} "
+                f"(columna de la vela: {getattr(side, column)!r})"
+            )
+
+
+# ---------------------------------------------------------------------------
+# Neto y equity (M2, M4, M5)
+# ---------------------------------------------------------------------------
+
+
+def trade_net(trade: dict, cost: CostSpec, *, with_funding: bool = True) -> float:
+    """
+    Neto del trade a exposicion 1, como fraccion del equity al entrar:
+
+        (1 - c) x (1 + gross_pct - funding_pct) - c x (1 - c) x exit_price / entry_price - 1
+
+    El primer `(1 - c)` es el costo de entrada; el segundo termino, el de
+    salida sobre el nocional de salida. Con `with_funding=False`,
+    `funding_pct` vale 0. No se guarda en el trade porque depende del costo.
+    """
+    c = cost.per_side
+    funding = trade["funding_pct"] if with_funding else 0.0
+    ratio = trade["exit_price"] / trade["entry_price"]
+    return (1.0 - c) * (1.0 + trade["gross_pct"] - funding) - c * (1.0 - c) * ratio - 1.0
+
+
+def _position(index: pd.Index, label: pd.Timestamp) -> int:
+    try:
+        position = index.get_loc(label)
+    except KeyError:
+        raise ValueError(f"la vela {label} del trade no esta en el indice de la corrida") from None
+    return int(position)
+
+
+def equity_curve(
+    index,
+    trades: list[dict],
+    cost: CostSpec,
+    exposure: float,
+    *,
+    with_funding: bool = True,
+) -> pd.Series:
+    """
+    Equity al CIERRE de cada vela de `index`, con capital inicial 1.0 (no es una fila).
+
+    index    : etiquetas de la vela base desde `trade_start`.
+    trades   : en orden y sin pisarse, salvo la vela que comparten los dos de
+               un `flip` (primero cierra el viejo). Se asume que pasaron
+               `validate_trade`; aca solo se verifica que caigan en `index`, con
+               una fila del camino por vela, y el orden.
+    exposure : fraccion `f` del equity que entra en cada trade, en
+               (0, MAX_EXPOSURE]; el resto queda en caja a 0%.
+
+    Fuera de posicion el equity es constante. En posicion, con equity `E0` al
+    entrar (M2):
+
+        E_t = E0 x (1 - f + f x (1 - c) x (1 + s x (close_t / fill - 1) - s x F_t))
+
+    y en la vela de salida se resta el costo sobre el nocional de salida, de
+    modo que el equity al cierre de esa vela es `E0 x (1 + f x trade_net)`;
+    tambien con `end`, que cierra al ultimo cierre. Si una vela deja el equity
+    en cero o menos, vale 0.0 desde esa vela hasta el final y no se aplica
+    ningun trade mas. `with_funding=False` pone `F_t = 0`.
+    """
+    if not (0.0 < exposure <= MAX_EXPOSURE):
+        raise ValueError(f"exposure={exposure!r} fuera de (0, {MAX_EXPOSURE}]")
+    index = pd.Index(index)
+    if not (index.is_unique and index.is_monotonic_increasing):
+        raise ValueError("el indice de la corrida tiene que ser creciente y sin repetir")
+
+    c = cost.per_side
+    f = float(exposure)
+    values = np.empty(len(index), dtype=np.float64)
+    equity = 1.0
+    filled = 0  # primera vela todavia sin valor
+    previous: dict | None = None
+
+    for trade in trades:
+        start = _position(index, trade["entry_time"])
+        stop = _position(index, trade["exit_time"])
+        path = trade["path"]
+        if stop - start + 1 != len(path) or not path.index.equals(index[start : stop + 1]):
+            raise ValueError(
+                f"el camino del trade que entra en {trade['entry_time']} "
+                "no tiene una fila por vela del indice"
+            )
+        if previous is not None:
+            shared = trade["entry_time"] == previous["exit_time"]
+            flip = previous["reason"] == "flip" and previous["side"] != trade["side"]
+            if trade["entry_time"] < previous["exit_time"] or (shared and not flip):
+                raise ValueError(
+                    f"el trade que entra en {trade['entry_time']} pisa al que sale en "
+                    f"{previous['exit_time']} (solo un flip comparte la vela)"
+                )
+
+        values[filled:start] = equity
+        s = SIDES[trade["side"]].sign
+        fill = trade["entry_price"]
+        close = path["close"].to_numpy(dtype=np.float64)
+        funding = path["funding"].to_numpy(dtype=np.float64) if with_funding else 0.0
+        marks = equity * (1.0 - f + f * (1.0 - c) * (1.0 + s * (close / fill - 1.0) - s * funding))
+        marks[-1] = equity * (1.0 + f * trade_net(trade, cost, with_funding=with_funding))
+        values[start : stop + 1] = marks
+
+        ruined = np.flatnonzero(marks <= 0.0)
+        if ruined.size:
+            values[start + ruined[0] :] = 0.0
+            return pd.Series(values, index=index, name="equity", dtype=np.float64)
+
+        equity = float(marks[-1])
+        filled = stop + 1
+        previous = trade
+
+    values[filled:] = equity
+    return pd.Series(values, index=index, name="equity", dtype=np.float64)
