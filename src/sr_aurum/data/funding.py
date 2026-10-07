@@ -57,7 +57,10 @@ class FundingInfo:
 
 
 class FundingResponseError(ValueError):
-    """Campo faltante, tipo raro, simbolo ajeno o timestamps no crecientes. Nada se inserta."""
+    """Campo faltante, tipo raro, simbolo ajeno, timestamps no crecientes o fuera de rango.
+
+    Nada se inserta.
+    """
 
 
 class FundingConflict(RuntimeError):
@@ -184,7 +187,9 @@ def fetch_funding_history(symbol: str, start_ms: int, end_ms: int, *, http: Fetc
     Pagina avanzando `startTime` al ultimo `fundingTime + 1`, nunca al mismo
     valor: repetirlo pediria de nuevo el ultimo evento. Se detiene con una
     pagina de menos de 1000 o al pasar `end_ms`. Timestamps no crecientes
-    entre paginas: `FundingResponseError`.
+    entre paginas, o un evento fuera de `[start_ms, end_ms]` (la API ignoro el
+    rango): `FundingResponseError`. Un evento fuera de rango no se descarta en
+    silencio: entraria al store y moveria el borde desde el que se rellena.
     """
     events: list[FundingEvent] = []
     start = start_ms
@@ -195,6 +200,12 @@ def fetch_funding_history(symbol: str, start_ms: int, end_ms: int, *, http: Fetc
                 f"fundingRate {symbol}: pagina que empieza en {page[0].funding_time_ms}, "
                 f"no posterior al ultimo evento {events[-1].funding_time_ms}"
             )
+        for ev in page:
+            if not start_ms <= ev.funding_time_ms <= end_ms:
+                raise FundingResponseError(
+                    f"fundingRate {symbol}: evento con fundingTime {ev.funding_time_ms} fuera del "
+                    f"rango pedido [{start_ms}, {end_ms}]"
+                )
         events.extend(page)
         if len(page) < PAGE_LIMIT:
             break

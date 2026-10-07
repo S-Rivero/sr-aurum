@@ -19,6 +19,7 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
+from sr_aurum.data import funding as funding_module
 from sr_aurum.data.candles import SCALE
 from sr_aurum.data.download import FetchError
 from sr_aurum.data.funding import (
@@ -436,6 +437,102 @@ def test_sync_funding_backfill_failure_inserts_nothing(conn):
     assert _stored_times(conn) == times
 
 
+class _RangeBlindFapi(FakeFapi):
+    """Una API defectuosa que ignora un borde del rango pedido: `startTime` o `endTime`."""
+
+    def __init__(self, times: list[int], *, ignore: str) -> None:
+        super().__init__(times)
+        self.ignore = ignore
+
+    def __call__(self, url: str) -> bytes:
+        q = {
+            k: int(v[0])
+            for k, v in urllib.parse.parse_qs(urllib.parse.urlsplit(url).query).items()
+            if k != "symbol"
+        }
+        self.calls.append(q)
+        lo = -(10**18) if self.ignore == "start" else q["startTime"]
+        hi = 10**18 if self.ignore == "end" else q["endTime"]
+        return _payload([_item(t) for t in self.times if lo <= t <= hi][: q["limit"]])
+
+
+def test_fetch_rejects_an_event_before_start_ms():
+    times = [_T0 + i * 8 * _H for i in range(6)]
+    api = _RangeBlindFapi(times, ignore="start")
+    with pytest.raises(FundingResponseError, match=rf"{times[0]}.*fuera del rango.*{times[2]}"):
+        fetch_funding_history("BTCUSDT", times[2], times[3], http=api)
+
+
+def test_fetch_rejects_an_event_after_end_ms():
+    times = [_T0 + i * 8 * _H for i in range(6)]
+    api = _RangeBlindFapi(times, ignore="end")
+    with pytest.raises(FundingResponseError, match=rf"{times[4]}.*fuera del rango.*{times[3]}"):
+        fetch_funding_history("BTCUSDT", times[2], times[3], http=api)
+
+
+def test_fetch_accepts_events_exactly_on_both_bounds():
+    times = [_T0 + i * 8 * _H for i in range(6)]
+    got = fetch_funding_history("BTCUSDT", times[2], times[4], http=FakeFapi(times))
+    assert [e.funding_time_ms for e in got] == times[2:5]
+
+
+def test_sync_funding_backward_leg_out_of_range_inserts_nothing(conn):
+    """La API ignora `startTime` en el tramo hacia atras: un evento anterior a `since` no entra al store."""
+    times = [_T0 + i * 8 * _H for i in range(10)]
+    healthy = FakeFapi(times)
+    sync_funding(conn, "BTCUSDT", since_ms=times[4], http=healthy, now_ms=times[7])
+
+    blind = _RangeBlindFapi(times, ignore="start")
+    with pytest.raises(FundingResponseError, match="fuera del rango"):
+        sync_funding(conn, "BTCUSDT", since_ms=times[2], http=blind, now_ms=times[9])
+    assert _stored_times(conn) == times[4:8]
+
+    rep = sync_funding(conn, "BTCUSDT", since_ms=times[2], http=healthy, now_ms=times[9])
+    assert rep.inserted == 4  # times[2], times[3] y times[8], times[9]
+    assert _stored_times(conn) == times[2:]
+
+
+def test_sync_funding_forward_leg_out_of_range_inserts_nothing_even_the_good_backward_leg(conn):
+    """La API ignora `endTime`: el tramo hacia adelante trae eventos posteriores a `now`. Rollback de todo."""
+    times = [_T0 + i * 8 * _H for i in range(10)]
+    healthy = FakeFapi(times)
+    sync_funding(conn, "BTCUSDT", since_ms=times[4], http=healthy, now_ms=times[7])
+
+    def http(url):
+        q = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)
+        if int(q["startTime"][0]) > times[7]:  # tramo hacia adelante
+            return _RangeBlindFapi(times, ignore="end")(url)
+        return healthy(url)
+
+    with pytest.raises(FundingResponseError, match="fuera del rango"):
+        sync_funding(conn, "BTCUSDT", since_ms=times[2], http=http, now_ms=times[8])
+    assert _stored_times(conn) == times[4:8]  # tampoco quedo el tramo de atras
+
+    rep = sync_funding(conn, "BTCUSDT", since_ms=times[2], http=healthy, now_ms=times[8])
+    assert rep.inserted == 3  # times[2], times[3], times[8]
+    assert _stored_times(conn) == times[2:9]
+
+
+def test_sync_funding_out_of_range_timestamp_is_a_symbol_error_not_an_integrity_error(conn):
+    """N1: un fundingTime absurdo (viola el CHECK del schema) ya no sale como sqlite3.IntegrityError."""
+    api = lambda url: _payload([_item(10**9)])  # noqa: E731  (1970: antes de 2017)
+    res = sync_funding_universe(conn, [_perp("BTCUSDT")], http=api, now_ms=_T0)
+    assert [f.error_type for f in res.failures] == ["FundingResponseError"]
+    assert _stored_times(conn) == []
+
+
+def test_sync_funding_asks_only_up_to_now_when_now_precedes_the_first_event(conn):
+    """`min(primero - 1, now)`: con `now` antes del primer evento, el tramo hacia atras no pasa de `now`."""
+    times = [_T0 + i * 8 * _H for i in range(10)]
+    api = FakeFapi(times)
+    sync_funding(conn, "BTCUSDT", since_ms=times[5], http=api, now_ms=times[7])
+    api.calls.clear()
+    rep = sync_funding(conn, "BTCUSDT", since_ms=times[0], http=api, now_ms=times[2])
+    assert _ranges(api) == [(times[0], times[2])]
+    assert rep.inserted == 3
+    assert _stored_times(conn) == times[0:3] + times[5:8]
+
+
 # ---------------------------------------------------------------------------
 # fundingInfo
 # ---------------------------------------------------------------------------
@@ -579,7 +676,7 @@ def test_universe_sync_error_in_funding_info_propagates(conn):
 
 
 @pytest.mark.parametrize("error_type", ["FetchError", "FundingConflict", "FundingResponseError"])
-def test_universe_sync_isolates_each_symbol_error_class(conn, error_type):
+def test_universe_sync_isolates_each_symbol_error_class(conn, error_type, monkeypatch):
     """Cada clase de error de simbolo se aisla y el siguiente perpetuo se sincroniza (CLI-F3, CLI-F4)."""
     api = MultiFapi({"BTCUSDT": [_T0], "ETHUSDT": [_T0]})
     http = api
@@ -591,14 +688,16 @@ def test_universe_sync_isolates_each_symbol_error_class(conn, error_type):
             return api(url)
 
     elif error_type == "FundingConflict":
-        # Guardado con otra tasa; la API ignora startTime y lo devuelve de nuevo.
-        insert_funding(conn, FUNDING_VENUE, "BTCUSDT", [FundingEvent(_T0, 99, None)])
+        # Con el chequeo de rango (V1) una API que devuelve lo ya guardado ya no llega al
+        # conflicto: falla antes, por fuera de rango. Se fuerza el conflicto en el alta.
+        real_insert = funding_module.insert_funding
 
-        def http(url):
-            if "symbol=BTCUSDT" in url:
-                return _payload([_item(_T0)])
-            return api(url)
+        def insert_with_conflict(conn_, venue, symbol, events):
+            if symbol == "BTCUSDT":
+                raise FundingConflict("BTCUSDT: almacenado distinto de nuevo")
+            return real_insert(conn_, venue, symbol, events)
 
+        monkeypatch.setattr(funding_module, "insert_funding", insert_with_conflict)
     else:
         api.apis["BTCUSDT"].symbol = "XRPUSDT"
     result = sync_funding_universe(conn, [_perp("BTCUSDT"), _perp("ETHUSDT")], http=http, now_ms=_T0 + 8 * _H)
