@@ -30,7 +30,7 @@ bien planteado.
 | Mediciones de PAXG: premio, spread, USDT/USDC, fin de semana (`docs/research/RESULTADO_PAXG.md`) | |
 | Indicadores verificados contra TA-Lib, warmups medidos con el store real y margen 1,5x (`docs/research/REFERENCIA_INDICADORES.md`) | |
 | CLI `python -m sr_aurum.data` (`sync`, `funding`, `gaps`, `external`, `paxg-aggtrades`, `paxg-report`) | |
-| Research exploratorio, tandas 0 y 1: sello del holdout (`research/holdout.py`, corte 2023-10-01), `backtest/position.py`, `backtest/metrics.py`, `research/plateau.py`, `research/decision.py` y `research/benchmarks.py` | Pre-registro, runner, reporte y calibracion (tandas 2 y 3); fixture de TA-Lib de la SMA (PC) |
+| Research exploratorio, tandas 0 y 1: sello del holdout (`research/holdout.py`, corte 2023-10-01), `backtest/position.py`, `backtest/metrics.py`, `research/plateau.py`, `research/decision.py` y `research/benchmarks.py` | Pre-registro, runner, reporte y calibracion (tandas 2 y 3) |
 
 Varias invariantes de la seccion 1 hablan de modulos que todavia no se
 escribieron. **Estan ahi como contrato para cuando se escriban, no como
@@ -250,6 +250,14 @@ Evidencia: `tests/test_indicator_reference.py` (con `XFAIL` vacia) y
   `load_frames(on_gap="raise")` corta todo rango que los toque. Que hacer
   (`allow`, acortar el rango o decidir sobre el perpetuo) se decide por
   estrategia y antes de mirar resultados (`HUECOS.md`, conclusiones).
+
+**Abierta, del exploratorio:**
+
+- **Un stop no llena si el extremo de la vela toca exacto su nivel** y el
+  nivel quedo corrido un ulp por punto flotante (`backtest/simple.py`). Santi
+  decidio no arreglarlo en el motor semilla (2026-10-07): es despreciable y el
+  motor de la Fase 4 no lo va a tener. Detalle en
+  `docs/research/exploratorio/PLAN_ARREGLOS_TANDA1.md`, seccion 2.
 
 Los pendientes de seguridad de la Fase 1 estan en `docs/FASES.md`, Fase 2,
 "Pendientes heredados de la Fase 1".

@@ -13,6 +13,11 @@ y `docs/reportes_agentes/mutation-tester/REPORTE_MUTACION_EXPLORATORIO_TANDA1_v0
 > `docs/research/exploratorio/PLAN_ARREGLOS_TANDA1.md` (paso 9e), que Santi
 > termina de decidir en su PC.
 
+> **Actualizacion 2026-10-07, en la PC.** Santi aprobo el plan del 9e y cambio
+> una decision: **el stop con toque exacto NO se arregla** (despreciable; deuda
+> para la Fase 4). Las respuestas completas estan en
+> `PLAN_ARREGLOS_TANDA1.md`, secciones 0 y 6, que manda sobre este documento.
+
 ## 1. Los tres BLOQUEANTES del design-reviewer (antes de la tanda 2)
 
 Ninguno es un error que hoy cambie un resultado: los tests pasan y el

@@ -3,9 +3,10 @@ Actuá como PM (orquestador) del proyecto `sr-aurum` siguiendo
 leé `CLAUDE.md` completo antes de hacer nada: es la ley del proyecto.
 
 Seguís el **research exploratorio**, que va entre la Fase 1 (cerrada) y la
-Fase 2. El plan está aprobado y commiteado. **La tanda 0 está integrada y
-pusheada** (sello, posición, schema y datos). Lo que sigue es la tanda 1, que
-**no arranca sin la autorización explícita de Santi** en el chat.
+Fase 2. El plan está aprobado y commiteado. **Las tandas 0 y 1 están integradas
+y pusheadas.** Lo que sigue es terminar el **paso 9e** (arreglos de la tanda 1),
+cuyo plan Santi ya aprobó, y después las tandas 2 y 3. Santi lo autoriza en su
+mensaje de este chat.
 
 **Estás en una sesión de nube.** Eso cambia cuatro cosas respecto de lo que
 dicen los documentos, que se escribieron pensando en la PC de Santi:
@@ -23,8 +24,8 @@ dicen los documentos, que se escribieron pensando en la PC de Santi:
 autoriza Santi en su mensaje de este chat. Si su mensaje no lo dice, preguntá
 antes.
 
-Relevo escrito el 2026-10-07, al cerrar la tanda 0, con HEAD `1eacabb` más el
-commit de este archivo.
+Relevo actualizado el 2026-10-07 desde la PC de Santi, con el plan del 9e
+aprobado y el 9e empezado (lo chico). El HEAD es el commit de este archivo.
 
 ## Estado al arrancar (verificalo vos, no confíes en esto a ciegas)
 
@@ -37,17 +38,29 @@ commit de este archivo.
   sin `deflated_sharpe`). Gates de la tanda 1 commiteados en
   `docs/reportes_agentes/` (security v0.2, design, mutation).
 - **La tanda 2 NO arrancó**: el `design-reviewer` dio tres BLOQUEANTES (sin
-  REDISEÑO) y Santi había dicho "si sale bloqueante o rediseño, cortás". Todo
-  lo que él tiene que decidir está en
-  `docs/research/exploratorio/DECISIONES_TANDA1.md`, y el COMO de cada
-  arreglo, con opciones y recomendación, en
-  `docs/research/exploratorio/PLAN_ARREGLOS_TANDA1.md` (paso 9e, borrador sin
-  aprobar). Santi ya decidió: el stop con toque exacto se arregla y las dos
-  funciones informativas se implementan. Lo demás lo termina en la PC.
-- Suite: **1745 verdes y 1 rojo aceptado**,
-  `tests/test_indicator_reference.py::test_every_registered_kind_has_a_reference_fixture`
-  (el fixture de TA-Lib de la SMA se genera en la PC; pendiente 5 de abajo).
-  `ruff` limpio.
+  REDISEÑO) al cerrar la tanda 1. El arreglo es el paso 9e, y su plan,
+  `docs/research/exploratorio/PLAN_ARREGLOS_TANDA1.md`, **está aprobado**
+  (`0589219`): las respuestas de Santi están en sus secciones 0 y 6. En corto:
+  B1 opción A (catálogo único, con la excepción para tocar
+  `tests/helpers_backtest.py`), B2 opción B (`timing_excess` arma la pasiva,
+  cambia su firma; "eventos aplicados" son los de la ventana), B3 aprobado,
+  mejoras a, b, d, e, f y g. **El stop con toque exacto NO se arregla** (Santi
+  cambió esa decisión: es despreciable, deuda para la Fase 4) y la mejora c
+  queda para la Fase 4.
+- **Hecho del 9e y de los pendientes de la PC** (2026-10-07, en la PC):
+  fixture de TA-Lib de la SMA (`0c4b71c`), `deflated_sharpe` (`bca422e`),
+  paso 1c (`004ac7b`, resultado en la sección 10 del plan),
+  `compound_discount_rate` (`4bbbfc4`) y las mejoras e, f y g (`ff9850e`).
+  Cada commit se integró con la suite completa y `ruff`.
+- **Falta del 9e**: B1, B2 y las mejoras a, b y d (frente A'), y B3 (frente
+  E'). Ver "Qué hacer, en orden".
+- Lecturas del contrato de lo integrado: `compound_discount_rate` da
+  `ValueError` con serie vacía, valores no finitos o índice no creciente, y con
+  una sola fila devuelve `[1.0]`; `deflated_sharpe` también da `ValueError` si
+  el denominador es NaN.
+- Suite: **1765 verdes, sin rojos.** `ruff` limpio. Si en la raíz hay una
+  carpeta `.claude/worktrees/`, `ruff check .` la recorre: usá
+  `--exclude .claude/worktrees` o borrá los worktrees viejos.
 - No hay worktrees ni agentes corriendo.
 
 ## Primero: armar el entorno y confirmar que la suite da verde
@@ -62,8 +75,8 @@ ruff check . && ruff format --check .
 pytest -p no:cacheprovider
 ```
 
-Tienen que dar **1745 verdes y 1 rojo aceptado** (el de la referencia de la
-SMA, arriba) y `ruff` limpio **antes de tocar nada**. Si falla otra cosa, pará
+Tienen que dar **1765 verdes, sin rojos**, y `ruff` limpio **antes de tocar
+nada**. Si falla otra cosa, pará
 y reportá: no arregles el entorno improvisando versiones. El lock existe para
 que una suite verde signifique lo mismo en todos lados.
 
@@ -133,8 +146,11 @@ exigencia por agente.
 En orden. El orquestador de la PC los tiene que proponer apenas arranque.
 
 1. `git pull` de `exploratorio-post_fase_1`.
-2. **Paso 1c**: las tres comprobaciones del PM sobre la base, por los
-   cargadores sellados (`[VERIFICAR]` 2, 3 y 4 de la sección 10 del plan).
+2. ~~**Paso 1c**~~: **hecho el 2026-10-07 en la PC.** Resultado en la sección
+   10 del plan: el oro tiene apertura real desde 1975 (hasta 1974 hay días
+   planos, se declara), WTI es la única serie con precio no positivo, y una
+   carga de BTC perp tarda 22 s con un pico de 1,7 GB (el runner carga los
+   instrumentos de a uno).
 3. **CPIAUCSL, antes del paso 3**: decidir si `max_gap_days: 35` se sube (por
    ejemplo a 62) por si FRED no trae el IPC de octubre de 2025, o si se ve en
    el paso 3. Dato de memoria del frente B, sin verificar.
@@ -142,9 +158,9 @@ En orden. El orquestador de la PC los tiene que proponer apenas arranque.
    `external` y `gaps`, con el arreglo V1 ya integrado. Un hueco sin explicar
    en lo nuevo de SOL y XRP se explica antes de seguir. Las revisiones anuales
    del IPC van a dar `ExternalConflict` en una bajada futura: esperable (V2).
-5. **Fixture de referencia de la SMA** (paso 4): instalar TA-Lib en la versión
-   de `tests/fixtures/reference/meta.json` y regenerar; solo pueden cambiar
-   `sma.csv` y la entrada `sma` de `meta.json`. Cualquier otro diff frena.
+5. ~~**Fixture de referencia de la SMA**~~ (paso 4): **hecho el 2026-10-07 en
+   la PC** (`0c4b71c`, TA-Lib 0.8.1; solo cambiaron `sma.csv` y la entrada
+   `sma` de `meta.json`). Ya no hay rojo aceptado en la suite.
 6. **Ventanas de SOL y XRP** (cierre del paso 10): calcularlas con la regla de
    la sección 1.3 del plan sobre lo bajado en el paso 3, y commitearlas en
    `config/research/exploratorio.yaml`.
@@ -167,15 +183,22 @@ días).
 
 1. Armar el entorno y confirmar la suite (arriba). En la PC: `git pull` y la
    suite con el `.venv`.
-2. Repasar con Santi `docs/research/exploratorio/PLAN_ARREGLOS_TANDA1.md`,
-   sección 6 (seis decisiones), y escribir sus respuestas en ese mismo
-   documento (pasa de borrador a aprobado). No arranques nada antes.
-3. Con el plan aprobado: el paso 9e en dos frentes (A' y E', sección 5 del
-   plan), un commit por arreglo con la suite completa, y `design-reviewer`
-   acotado sobre el 9e.
+2. El plan del 9e ya está aprobado: no vuelvas a preguntar sus seis
+   decisiones. Leé `docs/research/exploratorio/PLAN_ARREGLOS_TANDA1.md` entero.
+3. Terminar el paso 9e, en dos frentes sin archivos en común, un commit por
+   arreglo con la suite completa:
+   - **A'** (Opus, alta): B1 (catálogo `REASONS` y `exit_fill_time`), B2
+     opción B (`funding_by_candle` y la firma nueva de `timing_excess`), y las
+     mejoras a (`trade_marks`), b (`stats` delega en `metrics.py`) y d. Archivos
+     en la sección 5 del plan. `deflated_sharpe` ya está.
+   - **E'** (Opus, media): B3 (las cuatro funciones de `decision.py`, sección
+     1 del plan). `compound_discount_rate`, e, f y g ya están.
+   Después, `design-reviewer` acotado sobre el 9e.
 4. Sin BLOQUEANTE: tanda 2 (G sin las ventanas de SOL y XRP, H1, H2) y tanda 3
-   (calibración 11c, donde se frena siempre). Santi autorizó las tandas
-   seguidas salvo BLOQUEANTE o REDISEÑO; confirmalo con él al retomar.
+   (calibración 11c, donde se frena siempre). Santi, 2026-10-07: "las tandas 2
+   y 3 quedaron bloqueadas por esto que vamos a arreglar", o sea que siguen de
+   corrido cuando el 9e cierre sin BLOQUEANTE ni REDISEÑO. Confirmalo con él
+   en su primer mensaje.
 5. Modelo por agente (decisión de Santi, plan 6.1 "Ajustes de construcción"):
    Opus alta en lo que decide resultados, Sonnet en lo que el procedimiento ya
    resuelve. Costo de la sesión de nube del 2026-10-07 según `/usage`: ~60 USD
