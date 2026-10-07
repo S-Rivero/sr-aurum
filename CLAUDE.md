@@ -30,6 +30,7 @@ bien planteado.
 | Mediciones de PAXG: premio, spread, USDT/USDC, fin de semana (`docs/research/RESULTADO_PAXG.md`) | |
 | Indicadores verificados contra TA-Lib, warmups medidos con el store real y margen 1,5x (`docs/research/REFERENCIA_INDICADORES.md`) | |
 | CLI `python -m sr_aurum.data` (`sync`, `funding`, `gaps`, `external`, `paxg-aggtrades`, `paxg-report`) | |
+| Research exploratorio, tanda 0: sello del holdout (`research/holdout.py`, corte 2023-10-01), aritmetica de posicion (`backtest/position.py`, que el loop todavia no usa), schema con `direction: both`, relleno hacia atras del funding | Motor con corto, funding y apertura siguiente (tanda 1) |
 
 Varias invariantes de la seccion 1 hablan de modulos que todavia no se
 escribieron. **Estan ahi como contrato para cuando se escriban, no como
@@ -39,9 +40,11 @@ idempotentes de datos (`data/download.py`, `data/funding.py`,
 `data/external.py`); la capa de ordenes no los reusa (docstring de
 `download.py`).
 
-Lo que sigue: diseñar la Fase 2 (Venue) con `docs/PLANTILLA_DISENO_FASE.md`,
-incluidos los pendientes heredados de la Fase 1 que lista `docs/FASES.md`.
-Ver seccion 6.
+En curso: el research exploratorio, entre la Fase 1 y la Fase 2. Plan aprobado
+y pre-registro en `docs/research/EXPLORATORIO_DISENO.md`; se construye por
+tandas (seccion 6.1 del plan). Despues: diseñar la Fase 2 (Venue) con
+`docs/PLANTILLA_DISENO_FASE.md`, incluidos los pendientes heredados de la
+Fase 1 que lista `docs/FASES.md`. Ver seccion 6.
 
 ---
 
@@ -81,6 +84,7 @@ No se negocian. Un cambio que las rompa no entra, aunque los tests pasen.
 
 ```
 config/strategies/*.yaml   Config de estrategias. FUENTE DE VERDAD, versionada.
+config/research/holdout.yaml  Corte del holdout y exposicion conocida. Versionado.
 config/data/               Config de datos, versionada:
   universe.yaml              Series de velas 1m (venue, symbol, since).
   external.yaml              Series externas: oro largo y validacion cruzada.
@@ -97,6 +101,9 @@ src/sr_aurum/
   config/                  Schema Pydantic + loader YAML.
   persistence/             Conexion SQLite + migraciones atomicas por user_version.
   backtest/simple.py       Semilla del SimulatedVenue. NO es el motor final.
+  backtest/position.py     Aritmetica pura de una posicion (costos, lados, funding,
+                             equity). Contrato del exploratorio; no es otro motor.
+  research/holdout.py      Sello del holdout: unica puerta de los scripts a data/.
   data/                    Datos de mercado (Fase 1). No importa config ni rules.
     timeframes.py            Catalogo unico de timeframes (lo usa pipeline).
     schema.py                DDL y migraciones de market.db y external.db.
@@ -171,6 +178,8 @@ Si no, fallan `test_every_rule_param_is_covered` y
 | `test_pipeline.py` | Calculo y colocacion de columnas. |
 | `test_warmup.py` | Timeframe base y plan de carga. |
 | `test_persistence.py` | Pragmas de SQLite y migraciones. |
+| `test_holdout_seal.py` | **Holdout.** El sello y el test estatico de que nada lee `data/` por fuera. |
+| `test_backtest_position.py` | Costos, lados, funding y equity de una posicion. |
 
 ```bash
 pytest                  # TODO, slow incluido. Obligatorio antes de commitear; es lo que corre el CI.

@@ -148,6 +148,12 @@ cobrarse cada hora. Se opera **PAXG**: de los dos tokens de oro disponibles, el
 emisor es una trust company regulada, lo que importa cuando el activo queda
 quieto semanas. Solo largo (en spot no hay corto).
 
+> **Reabierto por el research exploratorio** (2026-10-06, A1 de
+> `research/EXPLORATORIO_DISENO.md`): el oro se prueba ademas con corto, sobre
+> el precio y sin funding. No se resuelve ahi: si el resultado se apoya en el
+> corto de oro (pasa "largo y corto" y no "solo largo"), la decision se escribe
+> aca.
+
 Pendiente de medir en Fase 1: spread de PAXG y su premio o descuento contra el
 oro spot, y si conviene el par contra USDC, que tiene promocion de comision
 taker pero menos volumen.
@@ -172,6 +178,12 @@ Profundidad de historia por instrumento:
 
 No se usa el maximo disponible: los primeros meses de cada serie tienen una
 microestructura muy distinta a la actual y contaminan la validacion.
+
+> **Reabierto por el research exploratorio** (2026-10-06, A3 de
+> `research/EXPLORATORIO_DISENO.md`): SOL y XRP llevan mas historia que la de
+> la tabla, en spot y en perpetuo (`config/data/universe.yaml`: XRP desde
+> 2020-09-01, SOL desde 2021-03-01), salteando los primeros meses de cada
+> listado. Si la tabla cambia, se decide con el resultado.
 
 ### Series de validacion frente a series de ejecucion
 
