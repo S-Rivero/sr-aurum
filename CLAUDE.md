@@ -17,10 +17,10 @@ bien planteado.
 | Existe | No existe todavia |
 |---|---|
 | Arbol de reglas con Singletons y alineacion MTF | Ledger |
-| 10 indicadores, 26 reglas como plugins | Conexion a exchange con claves u ordenes (Fase 2) |
+| 11 indicadores, 31 reglas como plugins (la SMA y `ema_trend_down`, del exploratorio) | Conexion a exchange con claves u ordenes (Fase 2) |
 | Config de estrategias en YAML con validacion | Puerto de venue y CostModel |
 | Pipeline de indicadores y calculo de warmup | Motor de backtest real (`TradingLoop`) |
-| Backtest semilla, sin ledger ni sizing | Research |
+| Backtest semilla, sin ledger ni sizing: apertura siguiente, entrada en el flanco, largo y corto, funding, equity por vela (exploratorio, tanda 1) | Research |
 | Engine de SQLite con migraciones atomicas | Cualquier cosa que mande una orden |
 | Store de velas 1m (`market.db`) desde los dumps de Binance Data Vision con checksum, precios como enteros exactos, cuarentena de velas imposibles | |
 | Resampleo verificado contra el 1h de Binance, `load_frames` y `FrameCache` | |
@@ -30,7 +30,7 @@ bien planteado.
 | Mediciones de PAXG: premio, spread, USDT/USDC, fin de semana (`docs/research/RESULTADO_PAXG.md`) | |
 | Indicadores verificados contra TA-Lib, warmups medidos con el store real y margen 1,5x (`docs/research/REFERENCIA_INDICADORES.md`) | |
 | CLI `python -m sr_aurum.data` (`sync`, `funding`, `gaps`, `external`, `paxg-aggtrades`, `paxg-report`) | |
-| Research exploratorio, tanda 0: sello del holdout (`research/holdout.py`, corte 2023-10-01), aritmetica de posicion (`backtest/position.py`, que el loop todavia no usa), schema con `direction: both`, relleno hacia atras del funding | Motor con corto, funding y apertura siguiente (tanda 1) |
+| Research exploratorio, tandas 0 y 1: sello del holdout (`research/holdout.py`, corte 2023-10-01), `backtest/position.py`, `backtest/metrics.py`, `research/plateau.py`, `research/decision.py` y `research/benchmarks.py` | Pre-registro, runner, reporte y calibracion (tandas 2 y 3); fixture de TA-Lib de la SMA (PC) |
 
 Varias invariantes de la seccion 1 hablan de modulos que todavia no se
 escribieron. **Estan ahi como contrato para cuando se escriban, no como
@@ -103,7 +103,11 @@ src/sr_aurum/
   backtest/simple.py       Semilla del SimulatedVenue. NO es el motor final.
   backtest/position.py     Aritmetica pura de una posicion (costos, lados, funding,
                              equity). Contrato del exploratorio; no es otro motor.
+  backtest/metrics.py      Metricas del exploratorio, puras (semilla de engine/metrics).
   research/holdout.py      Sello del holdout: unica puerta de los scripts a data/.
+  research/plateau.py      Centro y vecindad de la meseta (invariante 7).
+  research/decision.py     Criterios de la seccion 5 del plan y el tablero.
+  research/benchmarks.py   Cartera 50/50, comprar y mantener, deflactor.
   data/                    Datos de mercado (Fase 1). No importa config ni rules.
     timeframes.py            Catalogo unico de timeframes (lo usa pipeline).
     schema.py                DDL y migraciones de market.db y external.db.
@@ -180,6 +184,8 @@ Si no, fallan `test_every_rule_param_is_covered` y
 | `test_persistence.py` | Pragmas de SQLite y migraciones. |
 | `test_holdout_seal.py` | **Holdout.** El sello y el test estatico de que nada lee `data/` por fuera. |
 | `test_backtest_position.py` | Costos, lados, funding y equity de una posicion. |
+| `test_backtest_metrics.py` | Metricas: exceso de timing, costo de ruptura, CAGR al DD objetivo. |
+| `test_research_plateau.py`, `test_research_decision.py`, `test_research_benchmarks.py` | Centro de la meseta, criterios del GO y benchmarks. |
 
 ```bash
 pytest                  # TODO, slow incluido. Obligatorio antes de commitear; es lo que corre el CI.
@@ -223,8 +229,9 @@ Evidencia: `tests/test_indicator_reference.py` (con `XFAIL` vacia) y
 
 - **El rol `vwap`** es un VWAP rolling sobre `period` velas, no el anclado a la
   sesion que muestra TradingView. Los nombres de las reglas sugieren otra cosa.
-- **El drawdown del backtest** es sobre trades cerrados, no mark-to-market.
-  Subestima el real. El DD que decide el gate se calcula por vela (F4.12).
+- ~~**El drawdown del backtest** es sobre trades cerrados~~: resuelta en el
+  exploratorio (paso 7). El motor semilla mide el equity y el drawdown por vela,
+  mark-to-market, con `equity_curve` de `backtest/position.py`.
 
 **Abierta, de la Fase 1** (detalle en `docs/research/REFERENCIA_INDICADORES.md`,
 "Limitaciones", y `docs/research/HUECOS.md`):
