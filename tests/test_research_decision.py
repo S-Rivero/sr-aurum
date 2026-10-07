@@ -28,12 +28,21 @@ from sr_aurum.research.decision import (
     NO_MEDIBLE,
     NO_PASA,
     PASA,
+    PRIORIDAD_ALTA,
+    PRIORIDAD_BAJA,
+    PRIORIDAD_MEDIA,
+    SE_CAE,
     CriterionResult,
+    SmallResult,
     Thresholds,
     conclusion,
+    evaluate_small,
     evaluate_variant,
     h1_crossval_votes,
+    priority,
+    side_measurable,
     variant_passes,
+    would_pass_without_funding,
 )
 
 FAMILIES = ("H1", "H2", "H3", "H4", "H5")
@@ -535,6 +544,180 @@ def test_conclusion(passed, expected):
 def test_conclusion_rejects_unknown_families_and_variants(passed):
     with pytest.raises(ValueError):
         conclusion(passed)
+
+
+# --- Chicas (seccion 5) -------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("familia", FAMILIES)
+def test_small_minimum_per_family_at_the_border(familia):
+    """En el minimo de la familia la chica es medible; uno menos, no (y no entra a la suma)."""
+    minimum = PLAN["min_trades_small"][familia]
+    r = evaluate_small({"SOL": (0.25, minimum), "XRP": (-1.0, minimum - 1)}, familia, TH)
+    assert r == SmallResult(PASA, 0.25, ("SOL",))
+
+    r = evaluate_small({"SOL": (0.25, minimum - 1), "XRP": (-1.0, minimum - 1)}, familia, TH)
+    assert r == SmallResult(NO_MEDIBLE, None, ())
+
+
+def test_small_minimum_is_the_one_of_the_plan():
+    """Tendencia 20, el resto 30: 25 trades es medible en H2 y no en H3."""
+    assert evaluate_small({"SOL": (0.5, 25)}, "H2", TH).estado == PASA
+    assert evaluate_small({"SOL": (0.5, 25)}, "H3", TH).estado == NO_MEDIBLE
+
+
+@pytest.mark.parametrize(
+    ("results", "expected"),
+    [
+        ({"SOL": (0.5, 40), "XRP": (-0.25, 40)}, SmallResult(PASA, 0.25, ("SOL", "XRP"))),
+        ({"SOL": (0.25, 40), "XRP": (-0.5, 40)}, SmallResult(NO_PASA, -0.25, ("SOL", "XRP"))),
+        # Suma cero: "no pasa", no "pasa".
+        ({"SOL": (0.25, 40), "XRP": (-0.25, 40)}, SmallResult(NO_PASA, 0.0, ("SOL", "XRP"))),
+        ({"SOL": (0.0, 40)}, SmallResult(NO_PASA, 0.0, ("SOL",))),
+        # La no medible no entra: sin XRP la suma seria negativa.
+        ({"SOL": (-0.25, 40), "XRP": (1.0, 29)}, SmallResult(NO_PASA, -0.25, ("SOL",))),
+        ({"SOL": (0.25, 29), "XRP": (-1.0, 0)}, SmallResult(NO_MEDIBLE, None, ())),
+        # Equity en cero en una chica: exceso -inf, cuenta como negativo.
+        ({"SOL": (-math.inf, 40), "XRP": (5.0, 40)}, SmallResult(NO_PASA, -math.inf, ("SOL", "XRP"))),
+    ],
+)
+def test_small_sum_of_the_measurable_ones(results, expected):
+    assert evaluate_small(results, "H3", TH) == expected
+
+
+@pytest.mark.parametrize(
+    ("results", "familia"),
+    [
+        ({}, "H2"),
+        ({"SOL": (0.25, 40)}, "H6"),
+        ({"SOL": (math.nan, 40)}, "H2"),
+        ({"SOL": (0.25, 40.0)}, "H2"),
+        ({"SOL": (0.25, -1)}, "H2"),
+        ({"SOL": 0.25}, "H2"),
+        ({"": (0.25, 40)}, "H2"),
+        ({"SOL": (math.inf, 40), "XRP": (-math.inf, 40)}, "H2"),
+    ],
+)
+def test_small_rejects_malformed_inputs(results, familia):
+    with pytest.raises(ValueError):
+        evaluate_small(results, familia, TH)
+
+
+@pytest.mark.parametrize(
+    ("estado", "suma", "medibles"),
+    [
+        ("no corrido", None, ()),
+        ("no corrido", -0.25, ("SOL",)),  # las chicas no tienen "no corrido": se corrieron o no hay resultado
+        (PASA, 0.0, ("SOL",)),
+        (NO_PASA, 0.25, ("SOL",)),
+        (PASA, None, ("SOL",)),
+        (PASA, 0.25, ()),
+        (NO_MEDIBLE, 0.0, ()),
+        (NO_MEDIBLE, None, ("SOL",)),
+        (PASA, 0.25, ["SOL"]),
+        (PASA, 0.25, ("SOL", "SOL")),
+    ],
+)
+def test_small_result_rejects_incoherent_states(estado, suma, medibles):
+    with pytest.raises(ValueError):
+        SmallResult(estado, suma, medibles)
+
+
+# --- Prioridad (tabla de la seccion 5) -----------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("pasa_grandes", "chicas", "expected"),
+    [
+        (True, SmallResult(PASA, 0.25, ("SOL", "XRP")), PRIORIDAD_ALTA),
+        (True, SmallResult(NO_PASA, 0.0, ("SOL",)), PRIORIDAD_BAJA),
+        (True, SmallResult(NO_MEDIBLE, None, ()), PRIORIDAD_MEDIA),
+        (False, None, SE_CAE),
+    ],
+)
+def test_priority_table(pasa_grandes, chicas, expected):
+    assert priority(pasa_grandes, chicas) == expected
+
+
+def test_priority_strings_are_the_plan_ones():
+    assert (PRIORIDAD_ALTA, PRIORIDAD_BAJA, PRIORIDAD_MEDIA, SE_CAE) == ("alta", "baja", "media", "se cae")
+
+
+@pytest.mark.parametrize(
+    ("pasa_grandes", "chicas"),
+    [
+        (False, SmallResult(PASA, 0.25, ("SOL",))),  # no paso: las chicas no se corren
+        (False, SmallResult(NO_MEDIBLE, None, ())),
+        (True, None),  # paso: las chicas se corren
+        (1, SmallResult(PASA, 0.25, ("SOL",))),
+        (True, PASA),
+    ],
+)
+def test_priority_rejects_impossible_combinations(pasa_grandes, chicas):
+    with pytest.raises(ValueError):
+        priority(pasa_grandes, chicas)
+
+
+# --- "Pasaria sin funding" ----------------------------------------------------------------------
+
+
+_PASSING = evaluate_variant(_inputs(BTC=_inst(), ETH=_inst()), TH)
+_FAILING = evaluate_variant(_inputs(BTC=_inst(median={"timing": -0.25}), ETH=_inst()), TH)
+
+
+@pytest.mark.parametrize(
+    ("board_con", "board_sin", "expected"),
+    [
+        (_FAILING, _PASSING, True),  # el unico caso
+        (_PASSING, _PASSING, False),  # pasa con funding: es un pase, no una etiqueta
+        (_PASSING, _FAILING, False),
+        (_FAILING, _FAILING, False),
+    ],
+)
+def test_would_pass_without_funding_long(board_con, board_sin, expected):
+    assert variant_passes(_PASSING) and not variant_passes(_FAILING)
+    assert would_pass_without_funding("long", board_con, board_sin) is expected
+
+
+@pytest.mark.parametrize("boards", [(_FAILING, _PASSING), (_PASSING, _PASSING), (_PASSING, _FAILING)])
+def test_would_pass_without_funding_is_never_for_both(boards):
+    assert would_pass_without_funding("both", *boards) is False
+
+
+def test_would_pass_without_funding_rejects_bad_inputs():
+    with pytest.raises(ValueError, match="variante"):
+        would_pass_without_funding("short", _FAILING, _PASSING)
+    with pytest.raises(ValueError, match="tablero"):
+        would_pass_without_funding("long", _FAILING, [])
+    other = evaluate_variant(_inputs(BTC=_inst(), PAXG=_inst()), TH)
+    with pytest.raises(ValueError, match="misma variante"):
+        would_pass_without_funding("long", _FAILING, other)
+
+
+# --- Lado no medible ----------------------------------------------------------------------------
+
+
+def test_side_measurable_at_the_border():
+    """Un lado con menos de `min_side_trades` (10) trades es "lado no medible"."""
+    assert side_measurable(10, TH)
+    assert not side_measurable(9, TH)
+    assert not side_measurable(0, TH)
+
+
+@pytest.mark.parametrize("n", [-1, 9.0, True, None])
+def test_side_measurable_rejects_non_counts(n):
+    with pytest.raises(ValueError):
+        side_measurable(n, TH)
+
+
+def test_small_and_side_read_their_thresholds():
+    """Los minimos salen de `Thresholds`, no del codigo."""
+    th = Thresholds(
+        **(copy.deepcopy(PLAN) | {"min_side_trades": 3, "min_trades_small": dict.fromkeys(FAMILIES, 5)})
+    )
+    assert side_measurable(3, th) and not side_measurable(2, th)
+    assert evaluate_small({"SOL": (0.25, 5)}, "H4", th).estado == PASA
+    assert evaluate_small({"SOL": (0.25, 4)}, "H4", th).estado == NO_MEDIBLE
 
 
 # --- Umbrales y entradas -------------------------------------------------------------------------

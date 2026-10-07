@@ -69,9 +69,26 @@ CONVENCIONES QUE NO DICTA EL PLAN
 - `h1_crossval_votes` devuelve las dos cuentas (conteos); los umbrales de 60%,
   8 y 5 los aplica `evaluate_variant` con `Thresholds`, porque la firma de 2.1
   no recibe umbrales y los numeros no van en el codigo.
-- Las chicas y "pasaria sin funding" no tienen firma propia en 2.1. "Pasaria
-  sin funding" se arma afuera: `evaluate_variant` sobre las metricas
-  recalculadas sin funding y `variant_passes` de los dos resultados.
+- Las chicas, la prioridad, "pasaria sin funding" y "lado no medible" no tienen
+  firma en 2.1: las suma el paso 9e (B3 de `PLAN_ARREGLOS_TANDA1.md`), abajo.
+
+CHICAS, PRIORIDAD Y ETIQUETAS (paso 9e, B3)
+-------------------------------------------
+- `evaluate_small`: una chica es medible con al menos `min_trades_small[familia]`
+  trades. Pasa si la suma del exceso de timing de las medibles es positiva, no
+  pasa si es cero o negativa, no medible si ninguna llega (suma `None`). Las no
+  medibles no entran a la suma. Un exceso de `-inf` (equity en cero) cuenta
+  como negativo. Sin ninguna chica es error: "no se corrieron" no es "no medible".
+- `priority`: la tabla de la seccion 5. Pasar en las grandes y no traer chicas
+  es error (las chicas corren para toda variante que paso), y no pasar y traer
+  chicas tambien (no se corren). "No medible en las grandes" llega como
+  `pasa_grandes=False`: para el GO no paso.
+- `would_pass_without_funding`: solo "solo largo" (`long`), que no pasa con
+  funding y pasa sin el (`variant_passes` de los dos tableros). En `both`
+  siempre False. Los dos tableros tienen que ser de la misma variante: las
+  mismas filas de 1, 2, 3, 4 y 6 por instrumento.
+- `side_measurable`: un lado es medible con al menos `min_side_trades` trades.
+  Informativo: no decide ningun criterio.
 """
 
 from __future__ import annotations
@@ -90,6 +107,7 @@ __all__ = [
     "CROSSVAL_SERIES",
     "CROSSVAL_VOTES",
     "ESTADOS",
+    "ESTADOS_CHICAS",
     "FAMILIAS",
     "GO_COMPLETO",
     "GO_REDUCIDO",
@@ -98,13 +116,23 @@ __all__ = [
     "NO_MEDIBLE",
     "NO_PASA",
     "PASA",
+    "PRIORIDADES",
+    "PRIORIDAD_ALTA",
+    "PRIORIDAD_BAJA",
+    "PRIORIDAD_MEDIA",
+    "SE_CAE",
     "VARIANTES",
     "CriterionResult",
+    "SmallResult",
     "Thresholds",
     "conclusion",
+    "evaluate_small",
     "evaluate_variant",
     "h1_crossval_votes",
+    "priority",
+    "side_measurable",
     "variant_passes",
+    "would_pass_without_funding",
 ]
 
 PASA: Final = "pasa"
@@ -112,6 +140,14 @@ NO_PASA: Final = "no pasa"
 NO_MEDIBLE: Final = "no medible"
 NO_CORRIDO: Final = "no corrido"
 ESTADOS: Final = (PASA, NO_PASA, NO_MEDIBLE, NO_CORRIDO)
+# Las chicas solo se evaluan si se corrieron: "no corrido" no es un estado suyo.
+ESTADOS_CHICAS: Final = (PASA, NO_PASA, NO_MEDIBLE)
+
+PRIORIDAD_ALTA: Final = "alta"
+PRIORIDAD_BAJA: Final = "baja"
+PRIORIDAD_MEDIA: Final = "media"
+SE_CAE: Final = "se cae"
+PRIORIDADES: Final = (PRIORIDAD_ALTA, PRIORIDAD_BAJA, PRIORIDAD_MEDIA, SE_CAE)
 
 GO_COMPLETO: Final = "GO completo"
 GO_REDUCIDO: Final = "GO reducido"
@@ -514,3 +550,135 @@ def conclusion(passed: dict[str, list[str]]) -> str:
     if passed.get(_GOLD_FAMILY):
         return GO_REDUCIDO
     return NO_GO
+
+
+# --- Chicas, prioridad y etiquetas (paso 9e, B3) -------------------------------------------------
+
+
+@dataclass(frozen=True)
+class SmallResult:
+    """
+    Las chicas de una variante (seccion 5): estado, suma del exceso de timing de
+    las medibles y cuales fueron medibles. Coherente por construccion: "no
+    medible" sin suma ni medibles; "pasa" con suma positiva; "no pasa" con suma
+    cero o negativa.
+    """
+
+    estado: str
+    suma: float | None
+    medibles: tuple[str, ...]
+
+    def __post_init__(self) -> None:
+        if self.estado not in ESTADOS_CHICAS:
+            raise ValueError(f"estado {self.estado!r} de las chicas no es uno de {ESTADOS_CHICAS}")
+        if not isinstance(self.medibles, tuple) or not all(isinstance(c, str) and c for c in self.medibles):
+            raise ValueError(f"medibles tiene que ser una tupla de nombres: {self.medibles!r}")
+        if len(set(self.medibles)) != len(self.medibles):
+            raise ValueError(f"medibles repetidas: {self.medibles!r}")
+        if self.estado == NO_MEDIBLE:
+            if self.suma is not None or self.medibles:
+                raise ValueError(f"chicas no medibles con suma o medibles: {self.suma!r}, {self.medibles!r}")
+            return
+        if not self.medibles:
+            raise ValueError(f"chicas en {self.estado!r} sin ninguna medible")
+        suma = _real("suma de las chicas", self.suma)
+        if (suma > 0) != (self.estado == PASA):
+            raise ValueError(f"chicas en {self.estado!r} con suma {suma!r}: pasa si y solo si es positiva")
+
+
+def evaluate_small(results: dict[str, tuple[float, int]], familia: str, th: Thresholds) -> SmallResult:
+    """
+    Las chicas de una variante, con su centro (seccion 5).
+
+    `results`: {chica: (exceso de timing, trades)}, en el orden del reporte.
+    Una chica es medible si trades >= `th.min_trades_small[familia]`. La
+    variante pasa si la suma del exceso de las medibles es positiva, no pasa si
+    es cero o negativa, y es no medible (suma `None`) si ninguna llega. Las no
+    medibles no entran a la suma.
+    """
+    if not isinstance(th, Thresholds):
+        raise ValueError(f"th tiene que ser un Thresholds: {th!r}")
+    if familia not in FAMILIAS:
+        raise ValueError(f"familia {familia!r} no es una de {FAMILIAS}")
+    if not isinstance(results, Mapping) or not results:
+        raise ValueError(f"results tiene que ser un dict chica -> (exceso, trades) no vacio: {results!r}")
+    minimum = th.min_trades_small[familia]
+    medibles: list[str] = []
+    suma = 0.0
+    for chica, pair in results.items():
+        if not isinstance(chica, str) or not chica:
+            raise ValueError(f"las chicas se nombran con un str no vacio: {chica!r}")
+        if not isinstance(pair, tuple) or len(pair) != 2:
+            raise ValueError(f"results[{chica!r}] tiene que ser (exceso, trades): {pair!r}")
+        excess = _real(f"results[{chica!r}] exceso", pair[0])
+        trades = _count(f"results[{chica!r}] trades", pair[1])
+        if trades >= minimum:
+            medibles.append(chica)
+            suma += excess
+    if not medibles:
+        return SmallResult(NO_MEDIBLE, None, ())
+    if math.isnan(suma):
+        raise ValueError(f"suma del exceso de las chicas indefinida: {dict(results)!r}")
+    return SmallResult(PASA if suma > 0 else NO_PASA, suma, tuple(medibles))
+
+
+def priority(pasa_grandes: bool, chicas: SmallResult | None) -> str:
+    """
+    La tabla de la seccion 5.
+
+    | Grandes | Chicas | Prioridad |
+    |---|---|---|
+    | pasa | pasa | "alta" |
+    | pasa | no pasa | "baja" |
+    | pasa | no medible | "media" ("sin comprobar en chicas") |
+    | no pasa o no medible | no se corren (`None`) | "se cae" |
+
+    Combinaciones imposibles, `ValueError`: pasa sin chicas (las chicas corren
+    para toda variante que paso) y no pasa con chicas (no se corren).
+    """
+    if not isinstance(pasa_grandes, bool):
+        raise ValueError(f"pasa_grandes tiene que ser un bool: {pasa_grandes!r}")
+    if chicas is not None and not isinstance(chicas, SmallResult):
+        raise ValueError(f"chicas tiene que ser un SmallResult o None: {chicas!r}")
+    if not pasa_grandes:
+        if chicas is not None:
+            raise ValueError("una variante que no paso en las grandes no corre las chicas (seccion 5)")
+        return SE_CAE
+    if chicas is None:
+        raise ValueError("una variante que paso en las grandes corre las chicas: falta su resultado")
+    return {PASA: PRIORIDAD_ALTA, NO_PASA: PRIORIDAD_BAJA, NO_MEDIBLE: PRIORIDAD_MEDIA}[chicas.estado]
+
+
+def _board_shape(results: list[CriterionResult]) -> tuple[list[tuple[int, str | None]], int]:
+    """Filas de 1, 2, 3, 4 y 6 (criterio, instrumento) y cantidad de filas del 5."""
+    rows = [(r.criterio, r.instrumento) for r in results if r.criterio != 5]
+    return rows, sum(r.criterio == 5 for r in results)
+
+
+def would_pass_without_funding(
+    variante: str, board_con: list[CriterionResult], board_sin: list[CriterionResult]
+) -> bool:
+    """
+    "Pasaria sin funding" (seccion 5): True solo si `variante` es "long", no
+    pasa con funding y pasa con los criterios recalculados sin funding (1.5).
+    No es un pase. En "both" es siempre False. Los dos tableros se validan
+    (`variant_passes`) y tienen que ser de la misma variante: las mismas filas
+    de 1, 2, 3, 4 y 6, por instrumento.
+    """
+    if variante not in VARIANTES:
+        raise ValueError(f"variante {variante!r} no es una de {VARIANTES}")
+    con = variant_passes(board_con)
+    sin = variant_passes(board_sin)
+    if _board_shape(board_con) != _board_shape(board_sin):
+        raise ValueError("board_con y board_sin no son tableros de la misma variante (filas distintas)")
+    return variante == "long" and not con and sin
+
+
+def side_measurable(n_trades_side: int, th: Thresholds) -> bool:
+    """
+    "Lado no medible" (criterio 4, informativo): en "largo y corto", un lado
+    con menos de `th.min_side_trades` trades no es medible. True si llega.
+    """
+    if not isinstance(th, Thresholds):
+        raise ValueError(f"th tiene que ser un Thresholds: {th!r}")
+    return _count("n_trades_side", n_trades_side) >= th.min_side_trades
