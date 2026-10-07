@@ -628,3 +628,21 @@ desde esas fechas; (7) que lo nuevo de SOL y XRP no trae huecos sin explicar;
 (8) la comision cero de BTC spot de 2022-07 a 2023-03; (9) que el perpetuo de
 PAXG se lanzo el 2025-03-27 (dato del PM); (10) los trades de 1.4: la primera
 tanda los reemplaza por conteos.
+
+**Resultado del paso 1c** (PM, 2026-10-07, en la PC, por los cargadores
+sellados, hasta el corte y solo con conteos):
+
+- **(2) `stooq:XAUUSD`: apertura real desde 1975.** De 13.852 filas, 326 son
+  planas (O=H=L=C): 321 entre 1969 y 1974 (41, 134, 75, 42, 21 y 8 por año,
+  hasta el 53% de 1970) y 5 sueltas entre 1995 y 2002. Ninguna fila sin
+  apertura. Se declara: hasta 1974 inclusive, en los dias planos la "apertura
+  siguiente" en el oro es el cierre siguiente.
+- **(3) WTI es la unica serie con precio no positivo** antes del corte
+  (`fred:DCOILWTICO`, 1 fila). Las otras 12 de validacion cruzada y XAUUSD dan
+  cero: la lista de 1.5 no cambia. `SP500`, `DTB3` y `CPIAUCSL` todavia no
+  estan en `external.db` (se bajan en el paso 3) y no se pudieron contar.
+- **(4) Carga de BTC perp** (`load_frames_sealed`, 1h, 4h y 1d, 2019-09-08 al
+  corte, `on_gap="allow"`): 1.971.360 filas de 1m, 22 s y un pico de 1,7 GB de
+  memoria (178 MB una vez cargado). El tiempo se midio con otros procesos
+  corriendo. El pico importa si el runner carga varios instrumentos a la vez:
+  de a uno, entra.
