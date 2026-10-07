@@ -10,9 +10,9 @@ semilla de `engine/metrics.py`: el set de metricas del roadmap, el exceso de
 timing con las dos series pasivas, el CAGR al DD objetivo, el perfil del
 trade, el recalculo sin funding sobre los mismos trades y el costo de ruptura.
 
-Falta `deflated_sharpe`: la firma de 2.1 no dice en que unidades viene el
-Sharpe, si la curtosis es la excedente ni de donde sale la varianza del Sharpe
-entre intentos, que la formula necesita. Quedo en consulta; no se improvisa.
+`deflated_sharpe` es informativa: no decide ningun criterio. Sus convenciones
+(Sharpe por observacion, curtosis total, varianza de la hipotesis nula) estan en
+su docstring.
 
 Las funciones reciben el equity, los trades y las series como argumento: no
 cargan nada ni deciden nada. `equity` es siempre la `Series` de
@@ -52,6 +52,7 @@ from __future__ import annotations
 
 import hashlib
 import math
+from statistics import NormalDist
 
 import numpy as np
 import pandas as pd
@@ -64,6 +65,7 @@ __all__ = [
     "cagr",
     "cagr_at_target_dd",
     "calmar",
+    "deflated_sharpe",
     "longest_flat_days",
     "max_drawdown",
     "passive_log_returns",
@@ -89,6 +91,8 @@ PASSIVE_SHORT_FLOOR = 0.1
 TARGET_DD_TOLERANCE = 0.001
 TARGET_DD_SCAN_STEPS = 20
 _BISECTION_ITERATIONS = 200
+# Constante de Euler-Mascheroni, para el maximo esperado de `deflated_sharpe`.
+_EULER_GAMMA = 0.5772156649015329
 
 # Hora del fill de salida (seccion 2.1): estas razones llenan dentro de la vela
 # (o al cierre, `end`) y se fechan al cierre; el resto, en la apertura.
@@ -680,3 +684,44 @@ def breakeven_cost(trades: list[dict], *, log: bool = False, with_funding: bool 
         else:
             high = middle
     return (low + high) / 2.0
+
+
+# ---------------------------------------------------------------------------
+# Deflated Sharpe (informativa)
+# ---------------------------------------------------------------------------
+
+
+def deflated_sharpe(sharpe: float, n_trials: int, n_obs: int, skew: float, kurtosis: float) -> float:
+    """
+    Deflated Sharpe Ratio de Bailey y Lopez de Prado: la probabilidad de que el
+    Sharpe verdadero supere el maximo que se esperaria por azar entre
+    `n_trials` intentos sin edge. Es informativa: no decide ningun criterio.
+
+    Convenciones:
+    - `sharpe` es POR OBSERVACION, no anualizado: quien llama divide el
+      anualizado por la raiz de 365 o de 252.
+    - `kurtosis` es la total (3 en la normal), no el exceso. `skew` es la
+      asimetria. Ambos, de los retornos por observacion.
+    - La varianza del Sharpe entre intentos es la de la hipotesis nula,
+      `1 / (n_obs - 1)`. El Sharpe de referencia es `sqrt(V) x E[max]`, con
+      `E[max] = (1 - g) Phi^-1(1 - 1/N) + g Phi^-1(1 - 1/(N e))` y `g` la
+      constante de Euler. Con `n_trials == 1` el de referencia es 0 y da el
+      Probabilistic Sharpe contra 0.
+
+    `ValueError` si `n_trials < 1`, `n_obs < 2` o el denominador
+    `1 - skew x sharpe + (kurtosis - 1) / 4 x sharpe^2` no es positivo.
+    """
+    if n_trials < 1 or n_obs < 2:
+        raise ValueError(f"n_trials={n_trials!r} debe ser >= 1 y n_obs={n_obs!r} >= 2")
+    z = NormalDist()
+    if n_trials == 1:
+        benchmark = 0.0
+    else:
+        expected_max = (1.0 - _EULER_GAMMA) * z.inv_cdf(1.0 - 1.0 / n_trials) + _EULER_GAMMA * z.inv_cdf(
+            1.0 - 1.0 / (n_trials * math.e)
+        )
+        benchmark = math.sqrt(1.0 / (n_obs - 1)) * expected_max
+    denominator = 1.0 - skew * sharpe + (kurtosis - 1.0) / 4.0 * sharpe**2
+    if not denominator > 0.0:
+        raise ValueError("el denominador del Deflated Sharpe no es positivo")
+    return z.cdf((sharpe - benchmark) * math.sqrt(n_obs - 1) / math.sqrt(denominator))

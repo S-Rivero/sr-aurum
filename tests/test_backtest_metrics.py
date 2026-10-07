@@ -11,6 +11,7 @@ unidades de `test_backtest_position.py`, `trade_net` contra la raiz del costo).
 from __future__ import annotations
 
 import math
+from statistics import NormalDist
 
 import numpy as np
 import pandas as pd
@@ -23,6 +24,7 @@ from sr_aurum.backtest.metrics import (
     cagr,
     cagr_at_target_dd,
     calmar,
+    deflated_sharpe,
     longest_flat_days,
     max_drawdown,
     passive_log_returns,
@@ -873,3 +875,57 @@ def test_long_without_funding_reuses_the_trades():
     assert cagr_at_target_dd(ohlc.index, funded, COST, 0.02, with_funding=False) == cagr_at_target_dd(
         ohlc.index, unfunded, COST, 0.02
     )
+
+
+# ---------------------------------------------------------------------------
+# Deflated Sharpe
+# ---------------------------------------------------------------------------
+
+
+def test_deflated_sharpe_single_trial_zero_sharpe_is_a_coin_flip():
+    assert deflated_sharpe(0.0, 1, 100, 0.0, 3.0) == pytest.approx(0.5, abs=1e-15)
+
+
+def test_deflated_sharpe_single_trial_is_the_probabilistic_sharpe():
+    # Normal: el denominador es 1 + 0,1^2 / 2 = 1,005 y (n_obs - 1) = 100.
+    expected = NormalDist().cdf(0.1 * 10 / math.sqrt(1.005))
+    assert deflated_sharpe(0.1, 1, 101, 0.0, 3.0) == pytest.approx(expected, abs=1e-12)
+
+
+def test_deflated_sharpe_decreases_with_trials_and_grows_with_observations():
+    by_trials = [deflated_sharpe(0.1, n, 500, 0.0, 3.0) for n in (1, 2, 10, 100, 1000)]
+    assert by_trials == sorted(by_trials, reverse=True)
+    assert len(set(by_trials)) == len(by_trials)
+    by_obs = [deflated_sharpe(0.1, 10, n, 0.0, 3.0) for n in (50, 100, 500, 2000)]
+    assert by_obs == sorted(by_obs)
+    assert len(set(by_obs)) == len(by_obs)
+
+
+def test_deflated_sharpe_penalizes_negative_skew_and_fat_tails():
+    normal = deflated_sharpe(0.1, 1, 101, 0.0, 3.0)
+    assert deflated_sharpe(0.1, 1, 101, -1.0, 8.0) < normal
+
+
+def test_deflated_sharpe_multiple_trials_against_the_hand_computed_value():
+    # Diez intentos: E[max] = (1 - g) Phi^-1(0,9) + g Phi^-1(1 - 1/(10 e)).
+    gamma = 0.5772156649015329
+    q1 = 1.2815515655446004  # Phi^-1(0,9)
+    q2 = NormalDist().inv_cdf(1.0 - 1.0 / (10.0 * math.e))
+    expected_max = (1.0 - gamma) * q1 + gamma * q2
+    assert 1.5 < expected_max < 1.7  # sanidad de la cuenta
+    benchmark = expected_max / math.sqrt(100)  # V = 1 / (n_obs - 1), n_obs = 101
+    z = (0.2 - benchmark) * 10 / math.sqrt(1.0 + 0.2**2 / 2.0)
+    assert deflated_sharpe(0.2, 10, 101, 0.0, 3.0) == pytest.approx(NormalDist().cdf(z), abs=1e-12)
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        (0.1, 0, 100, 0.0, 3.0),  # n_trials < 1
+        (0.1, 1, 1, 0.0, 3.0),  # n_obs < 2
+        (2.0, 1, 100, 1.0, 1.0),  # denominador 1 - 2 + 0 = -1
+    ],
+)
+def test_deflated_sharpe_rejects_invalid_inputs(args):
+    with pytest.raises(ValueError):
+        deflated_sharpe(*args)
