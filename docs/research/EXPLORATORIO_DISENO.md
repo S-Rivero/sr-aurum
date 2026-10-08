@@ -352,6 +352,13 @@ Run(familia, variante, params, instrumento, spec: StrategySpec, ventana, trade_s
     # serie_precio: "<venue>:<SYMBOL>" de market.db (spot, usdm_perp) o "<source>:<symbol>" de external.db
     # (stooq, fred). serie_funding: "usdm_perp:<SYMBOL>" o None (instrumento en no_funding).
     # on_gap: "raise" o "allow" (1.5)
+    # Paso 10b (Santi, 2026-10-08, opcion A): Run suma warmup_bars: int | None. En crossval
+    # trade_start es None y warmup_bars es el warmup del centro en velas de la base: la ventana carga
+    # la serie entera hasta el corte (validacion_cruzada.carga) y run.py opera desde la vela numero
+    # warmup_bars (contando desde 0) de lo cargado (resolve_trade_start). Es la regla de 1.1 sin
+    # traducirla a fecha: en series de dias habiles N velas no son una fecha fija. En el resto de las
+    # etapas, warmup_bars es None y trade_start es una fecha. Preregistro suma crossval_family y
+    # crossval_currencies
 
 # scripts/exploratorio/run.py (H1). Separa cargar de correr (paso 11)
 run_one(run: Run, dfs: dict[str, pd.DataFrame], funding: pd.Series, cost: CostSpec) -> RunOutcome
