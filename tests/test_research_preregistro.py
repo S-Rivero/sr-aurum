@@ -252,7 +252,7 @@ def test_thresholds_match_section_5(prereg):
         for f in dataclasses.fields(th)
     }
     assert as_dict == {
-        "plateau_fraction": 0.5,
+        "plateau_fraction": 0.25,
         "min_trades": {"H1": 30, "H2": 30, "H3": 60, "H4": 60, "H5": 60},
         "min_trades_verification": {"H1": 10, "H2": 10, "H3": 20, "H4": 20, "H5": 20},
         "min_side_trades": 10,

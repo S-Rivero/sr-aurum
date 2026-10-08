@@ -26,12 +26,13 @@ costos:
   base: {fee_pct: 0.0010, slippage_pct: 0.0005}
   sensibilidad: {fee_pct: 0.0020, slippage_pct: 0.0010}
 
-# Umbrales de decision (seccion 5), con los nombres de decision.Thresholds. Son
-# los de partida: el paso 11c los confirma o los cambia una vez.
+# Umbrales de decision (seccion 5), con los nombres de decision.Thresholds.
+# Confirmados por Santi el 2026-10-08 con la calibracion del paso 11c: cambio
+# uno solo, la fraccion de meseta (era 0.5). No se vuelven a tocar.
 umbrales:
-  # Criterio 2 (meseta): las vecinas exigidas conservan al menos la mitad del
+  # Criterio 2 (meseta): las vecinas exigidas conservan al menos un cuarto del
   # Calmar del centro.
-  plateau_fraction: 0.5
+  plateau_fraction: 0.25
   # Criterio 4 (muestra), en descubrimiento: 30 trades en tendencia (H1, H2) y
   # 60 en momentum y reversion (H3, H4, H5), sobre los trades de la variante.
   min_trades: {H1: 30, H2: 30, H3: 60, H4: 60, H5: 60}

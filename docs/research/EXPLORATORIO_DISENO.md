@@ -14,7 +14,7 @@ esta escrita de antemano: los umbrales se confirman o se cambian **una vez**, en
 el paso 11c, sobre series sinteticas y antes de cualquier dato real.
 
 **[SANTI]**: lo decide o lo hace Santi. En la seccion 9 no queda ninguna
-decision abierta; la unica que falta es la del paso 11c, que es posterior.
+decision abierta; la del paso 11c se cerro el 2026-10-08 (secciones 5 y 9).
 **(Sn)**: decision ya cerrada. **[VERIFICAR]**: no se pudo confirmar (seccion
 10). Se planifico leyendo codigo y documentos, y con consultas de solo lectura a
 `data/` de **solo metadatos** (conteos y fechas por serie, de velas y de
@@ -441,10 +441,18 @@ descubrimiento** (paso 12), para que se vea que gate enfrenta cada ventana.
 
 ## 5. Umbrales de decision
 
-Los de abajo son los umbrales **de partida** (S2 b, con B1 a B3). **El unico
-cambio permitido es el del paso 11c** (A13): con el reporte de la calibracion
+Los de abajo eran los umbrales **de partida** (S2 b, con B1 a B3). **El unico
+cambio permitido era el del paso 11c** (A13): con el reporte de la calibracion
 sintetica Santi los confirma o los cambia una vez, el cambio se commitea antes
 del paso 12, y despues no se toca nada. Todo con 15 bps por lado.
+
+**Confirmados por Santi el 2026-10-08, con un solo cambio:** la fraccion de
+meseta del criterio 2 pasa de la mitad a **un cuarto**, y el candidato de "eje
+casi inerte" desde 90% **se descarta**. Todo lo demas queda como estaba. La
+evidencia es `docs/research/exploratorio/CALIBRACION.md` (los umbrales de
+partida) y `CALIBRACION_ALTERNATIVAS.md` (los mismos caminos con otra fraccion
+y sin cada criterio); el motivo esta en la seccion 9. **Desde aca no se toca
+ningun umbral.**
 
 **El motor no corta ninguna estrategia a mitad de camino.** Cada corrida recorre
 su ventana entera a 1x y guarda la curva completa; los umbrales se aplican
@@ -467,7 +475,7 @@ Calmar de la celda y sus vecinas inmediatas (un paso de grilla en un parametro).
 | 5. Ventana del criterio 7 | El criterio 7 se elimino (A7) |
 | 6. Validacion cruzada | Lista cerrada y minimo por serie: 1.5 |
 | 7. Empate | Hay empate si los valores coinciden a cuatro decimales. Gana la celda mas cercana al medio de la grilla (suma, por parametro, de la distancia en pasos al punto medio); si sigue, la primera en el orden de la tabla de 1.2 |
-| Eje inerte | Si a lo largo de un parametro todas las celdas vecinas dan la misma lista de trades (`trades_hash`) en un instrumento, sus vecinas no cuentan para el criterio 2 **ni entran en la mediana de la vecindad** (la que elige el centro y la de los criterios 1 y 3) en ese instrumento, y el resultado lo dice (esperado: el stop de H2 en PAXG). Si entraran, dos clones del centro arrastrarian la mediana al valor del centro, que es lo que la mediana venia a evitar. **Eje casi inerte:** por eje e instrumento se reporta que fraccion de trades comparten las vecinas (`shared_trades_fraction`). Tratar como inerte a un eje desde 90% de trades compartidos es un **candidato que Santi confirma o descarta en el paso 11c**; mientras tanto no esta fijado y solo cuenta el caso exactamente igual |
+| Eje inerte | Si a lo largo de un parametro todas las celdas vecinas dan la misma lista de trades (`trades_hash`) en un instrumento, sus vecinas no cuentan para el criterio 2 **ni entran en la mediana de la vecindad** (la que elige el centro y la de los criterios 1 y 3) en ese instrumento, y el resultado lo dice (esperado: el stop de H2 en PAXG). Si entraran, dos clones del centro arrastrarian la mediana al valor del centro, que es lo que la mediana venia a evitar. **Eje casi inerte:** por eje e instrumento se reporta que fraccion de trades comparten las vecinas (`shared_trades_fraction`). Tratar como inerte a un eje desde 90% de trades compartidos era un candidato del paso 11c: **Santi lo descarto el 2026-10-08** (en la calibracion no se activo nunca, asi que su efecto no se pudo medir). Solo cuenta el caso exactamente igual; la fraccion compartida se sigue reportando |
 | Equity en cero | Si un trade deja el equity en cero o menos, la corrida termina ahi, su exceso de timing cuenta como negativo, y se informa. Caso esperable: en las series de FRED (O=H=L=C) el stop de liquidacion del corto siempre llena con gap, y Henry Hub tuvo un dia de mas de +100% en 2021 |
 | "Pasaria sin funding" | Si "solo largo" no pasa con funding pero cumple los mismos criterios recalculados sin funding (1.5), el resultado la nombra asi. No es un pase: es el caso que le importa a S4, y "solo largo" en perpetuo paga un funding que en spot no existe |
 
@@ -476,7 +484,7 @@ Una variante **pasa en las grandes** si cumple, por instrumento:
 | # | Criterio | Umbral |
 |---|---|---|
 | 1 | Descubrimiento | La mediana de la vecindad supera al benchmark gate de su ventana en Sharpe y en Calmar, con Calmar positivo **y exceso de timing positivo** (los tres, medianas de la vecindad) |
-| 2 | Meseta | Las vecinas exigidas (tabla de arriba) conservan un Calmar de al menos la mitad del centro |
+| 2 | Meseta | Las vecinas exigidas (tabla de arriba) conservan un Calmar de al menos **un cuarto** del centro (era la mitad hasta el 2026-10-08, paso 11c) |
 | 3 | Verificacion interna | Con los mismos parametros, **exceso de timing positivo en el centro y en la mediana de su vecindad** (se corren el centro y sus vecinas, una sola vez por variante y para toda variante con centro; cuentan en N). La expectativa y el cociente de Calmar contra descubrimiento se reportan, no deciden |
 | 4 | Muestra | En descubrimiento, al menos **30 trades** en tendencia (H1, H2) y **60** en momentum y reversion (H3, H4, H5), **contados sobre los trades de la variante**: en "largo y corto" sumando los dos lados; en "solo largo" hay un solo lado y el minimo es el mismo (es el de la v0.1, que era solo largo: no se baja a la mitad). En verificacion, un tercio (10 y 20). Por debajo el instrumento es **no medible**: no cuenta ni a favor ni en contra. En "largo y corto", un lado con menos de 10 trades se marca "lado no medible" (informativo) |
 | 5 | Mas de un instrumento | 1 a 3 se cumplen con **la misma variante y** los mismos parametros en al menos dos instrumentos medibles, y el resultado dice que par lo sostuvo (BTC mas ETH es una sola apuesta). Para H1: en el oro, mas dos cuentas sobre el signo del exceso de timing en la validacion cruzada. Primera cuenta: 60% o mas de las series que cuentan, con al menos 8. Segunda: las monedas que cuentan son un voto, positivo solo si mas de la mitad es positiva; 60% o mas de los votos, con al menos 5. Se cumple solo si se cumplen las dos |
@@ -624,7 +632,7 @@ construye.
 | Centros commiteados antes de verificar | Si | Pasos 14a y 14b |
 | La regla trivial arranca afuera | Si | Benchmarks de la seccion 4 y paso 12 |
 | Benchmark "solo el filtro" para H3 y H4 | Si, informativo; en "largo y corto" se le sumo el espejo | Benchmarks de la seccion 4 y paso 14b |
-| Eje casi inerte | La fraccion de trades compartidos, si. **El umbral de 90%, no se fija aca** | Es un candidato que Santi confirma o descarta en el 11c (seccion 5) |
+| Eje casi inerte | La fraccion de trades compartidos, si. **El umbral de 90%, no se fija aca** | Era un candidato del 11c: Santi lo descarto el 2026-10-08 (seccion 5) |
 | Tope de apalancamiento fuera de muestra; texto de "Como leerla"; Calmar apalancado fuera de la tabla final; punto f | **Sin efecto** | El apalancamiento salio del exploratorio (A10) |
 | Etiqueta "pasaria sin funding" | Si | Seccion 5 y tablero de la seccion 7 |
 | [VERIFICAR] 2, 3 y 4 despues del sello | Si | Paso 1c |
@@ -655,10 +663,20 @@ construye.
 | S13 | Series de benchmark | (a) `role: control`, sin tocar codigo |
 | S14 | Fecha del corte | (a) `2023-10-01T00:00:00Z`, fija |
 
-**Abierta, una sola, y posterior** [SANTI]: en el paso 11c, con el reporte de la
-calibracion sintetica, confirmar o cambiar los umbrales de la seccion 5 (y el
-candidato de "eje casi inerte" desde 90% de trades compartidos). Una vez, antes
-del paso 12.
+**La del paso 11c, cerrada el 2026-10-08** [SANTI]: con el reporte de la
+calibracion sintetica, los umbrales de la seccion 5 quedan confirmados con un
+cambio. No queda ninguna abierta.
+
+| Punto | Como quedo | Por que |
+|---|---|---|
+| Fraccion de meseta (criterio 2) | **Un cuarto** (era la mitad) | Con la mitad, el GO sintetico (H2 o H3) daba 1% y 2% en los dos mundos sin edge y 14% y 33% en los dos con edge; con un cuarto, 2% y 4%, y 16% y 46% (`CALIBRACION_ALTERNATIVAS.md`, seccion 1). El criterio 2 era el que mas tumbaba en los cuatro mundos. Santi objeto que cambiar un parametro cambia el contexto de la señal y que las vecinas no tienen por que ir de la mano; el PM le dio la razon en una parte: los pasos de estas grillas son grandes (cada paso de la media de H2 la duplica), una vecina es otra estrategia y no un retoque, y pedirle la mitad del Calmar del centro era pedir de mas. No se saco el criterio: sin el, el mundo de alza y baja da 9%. Un octavo da casi lo mismo que pedir solo que la vecina no pierda (2% y 6%, y 20% y 51%): se eligio un cuarto, que todavia exige algo |
+| Los demas umbrales | **Como estaban** | Sin el criterio 3 el GO del mundo de alza y baja sube a 20%; el 6 no cambia nada; con un solo instrumento el edge moderado pasa 73% pero los mundos sin edge 8% y 19% (`CALIBRACION_ALTERNATIVAS.md`, seccion 2). Los criterios 1 y 3 no tienen numero: cambiarlos seria rediseñar la regla |
+| Eje casi inerte desde 90% | **Descartado** | No se activo en ningun camino con la version de toda la grilla; el stop de H2 comparte entre 60% y 85% de los trades con el centro. Solo cuenta el eje exactamente inerte |
+
+Lo que la calibracion deja dicho para leer el resultado: aun sin el criterio 2,
+el GO sintetico con edge moderado es 54%. La vara encuentra un edge moderado
+alrededor de una de cada dos veces y uno debil casi nunca; un NO-GO sigue
+siendo "este test no lo encontro" (seccion 5).
 
 ## 10. Choques, riesgos y pendientes
 
