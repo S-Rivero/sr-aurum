@@ -20,6 +20,27 @@ ser compuesto (la terna del MACD de H3 es un solo valor). `Cell` es la tupla de
 valores en el orden de los parametros. Un paso de grilla es moverse a la
 posicion contigua en la tupla de un parametro.
 
+FUNCIONES
+---------
+- `neighbors`: las celdas a un paso de grilla en un solo parametro.
+- `counting_neighbors`: las vecinas que cuentan, es decir las de `neighbors`
+  sin las que estan a lo largo de un eje inerte. Es la lista del criterio 2 y
+  la de la mediana de la vecindad.
+- `is_corner` y `required_neighbors`: celdas de borde (seccion 5, punto 2).
+- `inert_axes`: los ejes inertes de un instrumento. Pide la grilla completa.
+- `neighborhood_median`: mediana de la celda y sus vecinas que cuentan. Acepta
+  valores parciales (ver abajo).
+- `choose_center`: el centro de la meseta. Pide la grilla completa.
+
+VALORES PARCIALES
+-----------------
+`neighborhood_median` solo lee la celda y sus `counting_neighbors`, y alcanza
+con que `values` traiga esas (la verificacion corre el centro y sus vecinas, no
+la grilla). Una clave que no es celda de la grilla es error, y una celda de las
+que se leen que falta, tambien. Lo que haya en las demas celdas no cambia el
+resultado. `inert_axes` y `choose_center` recorren toda la grilla y la siguen
+pidiendo entera.
+
 CONVENCIONES QUE NO DICTA EL PLAN
 ---------------------------------
 - Esquina: la celda esta en un extremo de TODOS los ejes. Con tres o mas valores
@@ -30,6 +51,9 @@ CONVENCIONES QUE NO DICTA EL PLAN
   el primer parametro varia mas lento (el orden de `itertools.product`).
 - "Coinciden a cuatro decimales": `round(valor, 4)` igual.
 - Un `NaN` en las metricas es error: no tiene orden y romperia la mediana.
+  `choose_center` lo rechaza en cualquier celda de la grilla, porque las lee
+  todas. `neighborhood_median` lo rechaza en las celdas que lee; un `NaN` en una
+  celda que no lee no importa, igual que cualquier otro valor ahi.
 """
 
 from __future__ import annotations
@@ -44,6 +68,7 @@ __all__ = [
     "Cell",
     "Grid",
     "choose_center",
+    "counting_neighbors",
     "inert_axes",
     "is_corner",
     "neighborhood_median",
@@ -102,6 +127,16 @@ def _check_cells(grid: Grid, mapping: Mapping[Cell, object], what: str) -> None:
         raise ValueError(f"{what}: las celdas no son las de la grilla (faltan {missing}, sobran {extra})")
 
 
+def _check_partial(grid: Grid, mapping: Mapping[Cell, object], needed: Sequence[Cell], what: str) -> None:
+    """`mapping` puede no traer toda la grilla: sus claves son celdas de la grilla y estan las de `needed`."""
+    extra = sorted(map(repr, set(mapping) - set(_cells(grid))))
+    if extra:
+        raise ValueError(f"{what}: claves que no son celdas de la grilla: {extra}")
+    missing = [repr(c) for c in needed if c not in mapping]
+    if missing:
+        raise ValueError(f"{what}: faltan celdas que se leen: {missing}")
+
+
 def _check_inert(grid: Grid, inert: set[str] | frozenset[str]) -> None:
     unknown = set(inert) - set(grid)
     if unknown:
@@ -124,6 +159,17 @@ def _axis_neighbors(grid: Grid, cell: Cell) -> list[tuple[str, Cell]]:
 def neighbors(grid: Grid, cell: Cell) -> list[Cell]:
     """Las celdas a un paso de grilla en un solo parametro, en orden de parametro y de paso."""
     return [n for _, n in _axis_neighbors(grid, cell)]
+
+
+def counting_neighbors(grid: Grid, cell: Cell, *, inert: set[str] = frozenset()) -> list[Cell]:
+    """
+    Las vecinas de `cell` que cuentan: las de `neighbors(grid, cell)`, en ese
+    mismo orden, sin las que estan a lo largo de un eje de `inert`. Es la lista
+    del criterio 2 y la de la mediana de la vecindad (seccion 5, "Eje inerte").
+    """
+    pairs = _axis_neighbors(grid, cell)
+    _check_inert(grid, inert)
+    return [n for axis, n in pairs if axis not in inert]
 
 
 def is_corner(grid: Grid, cell: Cell) -> bool:
@@ -171,12 +217,18 @@ def neighborhood_median(
     Mediana del valor de `cell` y de sus vecinas, sin las vecinas a lo largo de
     un eje inerte (si entraran, dos clones del centro arrastrarian la mediana a
     su valor). Con un numero par de valores, el promedio de los dos del medio.
+
+    `values` puede ser parcial: alcanza con `cell` y sus `counting_neighbors`.
+    Una clave que no es celda de la grilla es error, y una de esas celdas que
+    falta, tambien. Las demas celdas no se leen: lo que traigan (un `NaN`
+    incluido) no cambia el resultado. Un `NaN` en una celda que se lee es error.
     """
-    _check_cells(grid, values, "values")
-    _check_values(values, "values")
-    _check_inert(grid, inert)
     cell = tuple(cell)
-    sample = [values[cell]] + [values[n] for axis, n in _axis_neighbors(grid, cell) if axis not in inert]
+    needed = [cell, *counting_neighbors(grid, cell, inert=inert)]
+    _check_partial(grid, values, needed, f"values, vecindad de {cell!r}")
+    read = {c: values[c] for c in needed}
+    _check_values(read, "values")
+    sample = list(read.values())
     median = float(statistics.median(sample))
     if math.isnan(median):
         raise ValueError(f"la mediana de la vecindad de {cell!r} no esta definida: {sample!r}")

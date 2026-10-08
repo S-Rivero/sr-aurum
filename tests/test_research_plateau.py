@@ -1,7 +1,8 @@
 """
 Meseta de una variante (`research/plateau.py`, seccion 5 del diseño del
-exploratorio): vecinas, esquinas, tabla de vecinas exigidas, ejes inertes,
-mediana de la vecindad y eleccion del centro.
+exploratorio): vecinas, vecinas que cuentan, esquinas, tabla de vecinas
+exigidas, ejes inertes, mediana de la vecindad (con la grilla completa y con
+valores parciales) y eleccion del centro.
 
 Casos armados a mano. Las superficies de los tests de `choose_center` no usan
 `neighbors` del modulo para armarse: las mesetas se pintan con desplazamientos
@@ -12,11 +13,13 @@ from __future__ import annotations
 
 import itertools
 import math
+import re
 
 import pytest
 
 from sr_aurum.research.plateau import (
     choose_center,
+    counting_neighbors,
     inert_axes,
     is_corner,
     neighborhood_median,
@@ -105,6 +108,71 @@ def test_cell_outside_the_grid_is_an_error(cell):
         neighbors(H1, cell)
     with pytest.raises(ValueError):
         is_corner(H1, cell)
+
+
+# --- counting_neighbors ----------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("grid", [H1, H2, H3, G7])
+def test_counting_neighbors_without_inert_axes_are_the_neighbors(grid):
+    for c in _cells(grid):
+        assert counting_neighbors(grid, c) == neighbors(grid, c)
+        assert counting_neighbors(grid, c, inert=set()) == neighbors(grid, c)
+
+
+def test_counting_neighbors_drops_the_inert_axis_and_keeps_the_order():
+    center = (60, 25, 0.08)
+    # Cada eje inerte saca sus dos vecinas y deja las otras cuatro en el orden de `neighbors`.
+    assert counting_neighbors(H2, center, inert={"S"}) == [
+        (30, 25, 0.08),
+        (120, 25, 0.08),
+        (60, 20, 0.08),
+        (60, 30, 0.08),
+    ]
+    assert counting_neighbors(H2, center, inert={"T"}) == [
+        (30, 25, 0.08),
+        (120, 25, 0.08),
+        (60, 25, 0.05),
+        (60, 25, 0.12),
+    ]
+    assert counting_neighbors(H2, center, inert={"N"}) == [
+        (60, 20, 0.08),
+        (60, 30, 0.08),
+        (60, 25, 0.05),
+        (60, 25, 0.12),
+    ]
+    # Dos ejes inertes: queda el tercero. Los tres: no cuenta ninguna.
+    assert counting_neighbors(H2, center, inert={"N", "S"}) == [(60, 20, 0.08), (60, 30, 0.08)]
+    assert counting_neighbors(H2, center, inert={"N", "T", "S"}) == []
+
+
+def test_counting_neighbors_on_an_edge_drops_the_single_neighbor_of_the_inert_axis():
+    # (30, 25, 0.08) esta en el borde de N: a lo largo de N tiene una sola vecina.
+    face = (30, 25, 0.08)
+    assert counting_neighbors(H2, face, inert={"N"}) == [
+        (30, 20, 0.08),
+        (30, 30, 0.08),
+        (30, 25, 0.05),
+        (30, 25, 0.12),
+    ]
+    # Un eje inerte en el que la celda no esta en el borde saca las dos.
+    assert counting_neighbors(H2, face, inert={"T"}) == [(60, 25, 0.08), (30, 25, 0.05), (30, 25, 0.12)]
+    # Dos parametros, borde de F: la vecina de F es una; las de S, dos.
+    assert counting_neighbors(H1, (1, 100), inert={"F"}) == [(1, 50), (1, 150)]
+    assert counting_neighbors(H1, (1, 100), inert={"S"}) == [(10, 100)]
+
+
+def test_counting_neighbors_unknown_inert_axis_is_an_error():
+    with pytest.raises(ValueError):
+        counting_neighbors(H1, (10, 100), inert={"stop"})
+    with pytest.raises(ValueError):
+        counting_neighbors(H1, (10, 100), inert={"F", "stop"})
+
+
+@pytest.mark.parametrize("cell", [(5, 100), (10,), (10, 100, 1), (10, 125)])
+def test_counting_neighbors_cell_outside_the_grid_is_an_error(cell):
+    with pytest.raises(ValueError):
+        counting_neighbors(H1, cell, inert={"S"})
 
 
 # --- is_corner -------------------------------------------------------------------------------
@@ -225,6 +293,116 @@ def test_nan_is_an_error():
     values[(1, 100)] = math.nan
     with pytest.raises(ValueError):
         neighborhood_median(H1, values, (10, 100))
+
+
+# --- neighborhood_median con valores parciales -----------------------------------------------
+
+# Vecindades escritas a mano (no salen de `counting_neighbors`): la celda y sus vecinas.
+H1_INTERIOR = {(10, 100): 4.0, (1, 100): 1.0, (20, 100): 3.0, (10, 50): 7.0, (10, 150): 2.0}
+H1_EDGE = {(1, 100): 1.0, (10, 100): 4.0, (1, 50): 6.0, (1, 150): 2.0}
+H2_CENTER = (60, 25, 0.08)
+H2_LIVE = {
+    H2_CENTER: 10.0,
+    (30, 25, 0.08): 1.0,
+    (120, 25, 0.08): 2.0,
+    (60, 20, 0.08): 3.0,
+    (60, 30, 0.08): 4.0,
+}
+H2_STOP = {(60, 25, 0.05): 10.0, (60, 25, 0.12): 10.0}
+
+
+def _full(grid, partial, filler):
+    return {c: partial.get(c, filler) for c in _cells(grid)}
+
+
+@pytest.mark.parametrize(
+    ("grid", "partial", "cell", "inert", "expected"),
+    [
+        (H1, H1_INTERIOR, (10, 100), set(), 3.0),  # del medio: [1, 2, 3, 4, 7]
+        (H1, H1_EDGE, (1, 100), set(), 3.0),  # de borde, par: [1, 2, 4, 6] -> (2 + 4) / 2
+        (H2, H2_LIVE, H2_CENTER, {"S"}, 3.0),  # eje inerte, sin sus vecinas: [1, 2, 3, 4, 10]
+        (H2, H2_LIVE | H2_STOP, H2_CENTER, set(), 4.0),  # las seis: [1, 2, 3, 4, 10, 10, 10]
+    ],
+)
+def test_partial_median_equals_the_full_grid_median(grid, partial, cell, inert, expected):
+    assert neighborhood_median(grid, partial, cell, inert=inert) == expected
+    # Con la grilla completa da lo mismo, sea cual sea el relleno de las demas celdas.
+    for filler in (-50.0, 0.0, 50.0):
+        assert neighborhood_median(grid, _full(grid, partial, filler), cell, inert=inert) == expected
+
+
+def test_cells_outside_the_neighborhood_do_not_change_the_median():
+    values = _full(H1, H1_INTERIOR, 0.0)
+    # Diagonales del centro y celdas lejanas: no son de la vecindad.
+    for other in [(1, 50), (20, 50), (1, 150), (20, 150), (1, 200), (10, 200), (20, 200)]:
+        for v in (-1e9, 1e9):
+            assert neighborhood_median(H1, {**values, other: v}, (10, 100)) == 3.0
+            # Tambien si la celda viene en un dict parcial, ademas de la vecindad.
+            assert neighborhood_median(H1, {**H1_INTERIOR, other: v}, (10, 100)) == 3.0
+    # Cambiar una celda de la vecindad si la cambia.
+    assert neighborhood_median(H1, {**values, (20, 100): 9.0}, (10, 100)) == 4.0
+
+
+def test_inert_neighbors_do_not_change_the_median():
+    # Las vecinas del eje inerte pueden venir en el dict (la verificacion las corre): no se leen.
+    for v in (-1e9, 10.0, 1e9):
+        stop = dict.fromkeys(H2_STOP, v)
+        assert neighborhood_median(H2, H2_LIVE | stop, H2_CENTER, inert={"S"}) == 3.0
+        assert neighborhood_median(H2, _full(H2, H2_LIVE | stop, 0.0), H2_CENTER, inert={"S"}) == 3.0
+
+
+@pytest.mark.parametrize("missing", list(H1_INTERIOR))
+def test_partial_median_missing_cell_of_the_neighborhood_is_an_error(missing):
+    # Falta el centro o una vecina que cuenta: el mensaje dice cual.
+    partial = {c: v for c, v in H1_INTERIOR.items() if c != missing}
+    with pytest.raises(ValueError, match="faltan.*" + re.escape(repr(missing))):
+        neighborhood_median(H1, partial, (10, 100))
+    # Aunque haya otras celdas de la grilla en el dict.
+    with pytest.raises(ValueError, match="faltan.*" + re.escape(repr(missing))):
+        neighborhood_median(H1, {**partial, (1, 50): 0.0, (20, 200): 0.0}, (10, 100))
+
+
+def test_partial_median_missing_neighbor_depends_on_the_inert_axes():
+    # Faltan las dos vecinas del stop: no es error si S es inerte, y si lo es si no.
+    assert neighborhood_median(H2, H2_LIVE, H2_CENTER, inert={"S"}) == 3.0
+    with pytest.raises(ValueError):
+        neighborhood_median(H2, H2_LIVE, H2_CENTER)
+    with pytest.raises(ValueError):
+        neighborhood_median(H2, H2_LIVE, H2_CENTER, inert={"T"})
+    # Falta una vecina de un eje vivo, con S inerte: error.
+    partial = {c: v for c, v in H2_LIVE.items() if c != (60, 30, 0.08)}
+    with pytest.raises(ValueError, match="faltan.*" + re.escape(repr((60, 30, 0.08)))):
+        neighborhood_median(H2, partial, H2_CENTER, inert={"S"})
+
+
+@pytest.mark.parametrize("key", [(5, 100), (10, 125), (10,), (10, 100, 1), "10-100"])
+def test_partial_median_key_outside_the_grid_is_an_error(key):
+    with pytest.raises(ValueError, match="claves.*" + re.escape(repr(key))):
+        neighborhood_median(H1, {**H1_INTERIOR, key: 0.0}, (10, 100))
+    # Tambien con la grilla completa y una clave de mas.
+    with pytest.raises(ValueError, match="claves.*" + re.escape(repr(key))):
+        neighborhood_median(H1, {**_full(H1, H1_INTERIOR, 0.0), key: 0.0}, (10, 100))
+
+
+def test_partial_median_empty_values_is_an_error():
+    with pytest.raises(ValueError):
+        neighborhood_median(H1, {}, (10, 100))
+
+
+def test_nan_only_matters_in_the_cells_that_are_read():
+    # En el centro o en una vecina que cuenta: error, con dict parcial o completo.
+    for cell in H1_INTERIOR:
+        with pytest.raises(ValueError, match="NaN"):
+            neighborhood_median(H1, {**H1_INTERIOR, cell: math.nan}, (10, 100))
+        with pytest.raises(ValueError, match="NaN"):
+            neighborhood_median(H1, {**_full(H1, H1_INTERIOR, 0.0), cell: math.nan}, (10, 100))
+    # En una celda que no se lee (fuera de la vecindad, o vecina de un eje inerte): no importa.
+    assert neighborhood_median(H1, {**H1_INTERIOR, (20, 200): math.nan}, (10, 100)) == 3.0
+    assert neighborhood_median(H1, {**_full(H1, H1_INTERIOR, 0.0), (1, 50): math.nan}, (10, 100)) == 3.0
+    stop = dict.fromkeys(H2_STOP, math.nan)
+    assert neighborhood_median(H2, H2_LIVE | stop, H2_CENTER, inert={"S"}) == 3.0
+    with pytest.raises(ValueError, match="NaN"):
+        neighborhood_median(H2, H2_LIVE | stop, H2_CENTER)
 
 
 # --- choose_center ---------------------------------------------------------------------------
@@ -385,3 +563,20 @@ def test_every_cell_must_be_present():
     del calmar[(6, 6)]
     with pytest.raises(ValueError):
         _choose({"oro": calmar})
+
+
+def test_choose_center_still_needs_the_full_grid_and_rejects_nan_anywhere():
+    # La mediana acepta valores parciales; `choose_center` no: recorre toda la grilla.
+    calmar = _surface(G7, 0.0, {(3, 3): 1.0})
+    only = {"oro": _trades(G7, eligible={(3, 3)})}
+    assert _choose({"oro": calmar}, trades=only) == (3, 3)
+    # La vecindad de la unica celda elegible, sola, no alcanza.
+    hood = {c: calmar[c] for c in [(3, 3), (2, 3), (4, 3), (3, 2), (3, 4)]}
+    assert neighborhood_median(G7, hood, (3, 3)) == 1.0
+    with pytest.raises(ValueError):
+        _choose({"oro": hood}, trades=only)
+    # Un NaN lejos de la unica celda elegible sigue siendo error, aunque esa mediana no lo lea.
+    with_nan = {**calmar, (6, 6): math.nan}
+    assert neighborhood_median(G7, with_nan, (3, 3)) == 1.0
+    with pytest.raises(ValueError, match="NaN"):
+        _choose({"oro": with_nan}, trades=only)
