@@ -162,7 +162,7 @@ class RunOutcome:
 
 
 class Anomalia(RuntimeError):
-    """`conflicts > 0` (M7): imposible por construccion en las cinco familias. Frena todo."""
+    """`conflicts > 0` (M7): imposible por construccion en las familias del pre-registro. Frena todo."""
 
     def __init__(self, message: str, result: BacktestResult) -> None:
         super().__init__(message)
@@ -345,7 +345,7 @@ def run_one(run: Run, dfs: dict[str, pd.DataFrame], funding: pd.Series, cost: Co
     if result.conflicts > 0:
         raise Anomalia(
             f"{run.spec.strategy_id}: conflicts={result.conflicts} (entradas de los dos lados en la misma "
-            f"vela). Imposible por construccion en las cinco familias: el runner frena (M7)",
+            f"vela). Imposible por construccion en las familias del pre-registro: el runner frena (M7)",
             result,
         )
     if len(result.equity) == 0:
@@ -705,7 +705,7 @@ def load_centros(path: Path, prereg: Preregistro) -> dict[tuple[str, str], tuple
     for key, cell in data.items():
         familia, sep, variante = str(key).partition("/")
         if not sep or familia not in prereg.families or variante not in ("long", "both"):
-            raise ValueError(f"{path}: clave {key!r}; se espera '<familia>/<variante>' (H1..H5, long o both)")
+            raise ValueError(f"{path}: clave {key!r}; se espera '<familia>/<variante>' (H1..H6, long o both)")
         if cell is not None and not isinstance(cell, list):
             raise ValueError(f"{path}: {key}: una celda es una lista de valores o null, no {cell!r}")
         out[(familia, variante)] = (
@@ -773,7 +773,9 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("etapa", choices=ETAPAS_CLI)
     p.add_argument("--centros", type=Path, help="centros.json: {'H2/long': [..] o null}")
     p.add_argument("--solo-filtro", action="store_true", help="benchmark: 'solo el filtro' de H3 y H4 (14b)")
-    p.add_argument("--familia", action="append", choices=("H1", "H2", "H3", "H4", "H5"), help="repetible")
+    p.add_argument(
+        "--familia", action="append", choices=("H1", "H2", "H3", "H4", "H5", "H6"), help="repetible"
+    )
     p.add_argument("--market-db", type=Path, default=DEFAULT_MARKET_DB)
     p.add_argument("--external-db", type=Path, default=DEFAULT_EXTERNAL_DB)
     p.add_argument("--preregistro", type=Path, default=DEFAULT_PREREGISTRO)

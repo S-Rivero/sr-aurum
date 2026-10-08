@@ -383,7 +383,7 @@ class Preregistro:
 
     thresholds        : `decision.Thresholds` con los numeros del YAML.
     cost              : costo por lado (15 bps); cost_sensitivity: 30 bps.
-    families          : ("H1", ..., "H5").
+    families          : ("H1", ..., "H6").
     no_funding        : instrumentos que aceptan una serie de funding vacia.
     crossval_family   : la familia de la validacion cruzada ("H1").
     crossval_series   : las 13 series de validacion cruzada de H1, en orden.

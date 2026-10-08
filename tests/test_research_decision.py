@@ -46,13 +46,14 @@ from sr_aurum.research.decision import (
     would_pass_without_funding,
 )
 
-FAMILIES = ("H1", "H2", "H3", "H4", "H5")
+FAMILIES = ("H1", "H2", "H3", "H4", "H5", "H6")
 
-# Seccion 5, umbrales de partida, como los traeria el YAML del pre-registro.
+# Seccion 5, umbrales de partida, como los traeria el YAML del pre-registro. H6 es de tendencia
+# (enmienda de la seccion 0.1): los minimos de H1 y H2.
 PLAN = {
     "plateau_fraction": 0.5,
-    "min_trades": {"H1": 30, "H2": 30, "H3": 60, "H4": 60, "H5": 60},
-    "min_trades_verification": {"H1": 10, "H2": 10, "H3": 20, "H4": 20, "H5": 20},
+    "min_trades": {"H1": 30, "H2": 30, "H3": 60, "H4": 60, "H5": 60, "H6": 30},
+    "min_trades_verification": {"H1": 10, "H2": 10, "H3": 20, "H4": 20, "H5": 20, "H6": 10},
     "min_side_trades": 10,
     "min_instruments": 2,
     "min_breakeven_cost": 0.003,
@@ -60,7 +61,7 @@ PLAN = {
     "crossval_min_series": 8,
     "crossval_votes_fraction": 0.6,
     "crossval_min_votes": 5,
-    "min_trades_small": {"H1": 20, "H2": 20, "H3": 30, "H4": 30, "H5": 30},
+    "min_trades_small": {"H1": 20, "H2": 20, "H3": 30, "H4": 30, "H5": 30, "H6": 20},
 }
 TH = Thresholds(**copy.deepcopy(PLAN))
 
@@ -302,6 +303,9 @@ def test_equity_at_zero_counts_as_negative_timing():
         ("H3", 60, 20, (PASA, PASA)),  # momentum y reversion: 60 y 20
         ("H3", 59, 20, (NO_MEDIBLE, PASA)),
         ("H5", 60, 19, (PASA, NO_MEDIBLE)),
+        ("H6", 30, 10, (PASA, PASA)),  # tendencia con dos medias (0.1): como H1 y H2
+        ("H6", 29, 10, (NO_MEDIBLE, PASA)),
+        ("H6", 30, 9, (PASA, NO_MEDIBLE)),
     ],
 )
 def test_criterion4_sample_minimum_per_family(familia, n, n_ver, estados):
@@ -514,6 +518,26 @@ def test_crossval_belongs_to_h1_only():
         evaluate_variant(_inputs("H1", crossval=None, XAUUSD=_inst(), PAXG=_inst()), TH)
 
 
+@pytest.mark.parametrize("familia", ["H6"])
+def test_amendment_families_are_evaluated_like_the_other_crypto_ones(familia):
+    """
+    Enmienda de 0.1: el criterio 5 pide dos instrumentos medibles (BTC y ETH),
+    como en H3, H4 y H5, y no hay validacion cruzada (es solo de H1).
+    """
+    results = evaluate_variant(_inputs(familia, BTC=_inst(), ETH=_inst()), TH)
+    (c5,) = _rows(results, 5)
+    assert (c5.estado, c5.instrumento, c5.valor, c5.umbral) == (PASA, "BTC+ETH", 2.0, 2.0)
+    assert variant_passes(results)
+
+    results = evaluate_variant(_inputs(familia, BTC=_inst(), ETH=_inst(n_trades=29)), TH)
+    (c5,) = _rows(results, 5)
+    assert (c5.estado, c5.instrumento, c5.valor, c5.umbral) == (NO_MEDIBLE, "BTC", 1.0, 2.0)
+    assert not variant_passes(results)
+
+    with pytest.raises(ValueError, match="claves"):
+        evaluate_variant(_inputs(familia, crossval=None, BTC=_inst(), ETH=_inst()), TH)
+
+
 # --- Pase y conclusion --------------------------------------------------------------------------
 
 
@@ -535,13 +559,17 @@ def test_variant_passes_rejects_something_that_is_not_a_board():
         ({"H4": ["both"]}, GO_COMPLETO),
         ({"H2": ["long"], "H1": ["long"]}, GO_COMPLETO),
         ({"H5": ["long", "both"]}, GO_COMPLETO),
+        # Enmienda de 0.1: el GO completo es "alguna variante de H2 a H6".
+        ({"H6": ["long"]}, GO_COMPLETO),
+        ({"H6": ["both"], "H1": ["long", "both"]}, GO_COMPLETO),
+        ({"H1": ["long"], "H6": []}, GO_REDUCIDO),
     ],
 )
 def test_conclusion(passed, expected):
     assert conclusion(passed) == expected
 
 
-@pytest.mark.parametrize("passed", [{"H6": ["long"]}, {"h2": ["long"]}, {"H2": ["short"]}, {"H2": "long"}])
+@pytest.mark.parametrize("passed", [{"H9": ["long"]}, {"h2": ["long"]}, {"H2": ["short"]}, {"H2": "long"}])
 def test_conclusion_rejects_unknown_families_and_variants(passed):
     with pytest.raises(ValueError):
         conclusion(passed)
@@ -562,8 +590,9 @@ def test_small_minimum_per_family_at_the_border(familia):
 
 
 def test_small_minimum_is_the_one_of_the_plan():
-    """Tendencia 20, el resto 30: 25 trades es medible en H2 y no en H3."""
+    """Tendencia 20, el resto 30: 25 trades es medible en H2 y en H6, y no en H3."""
     assert evaluate_small({"SOL": (0.5, 25)}, "H2", TH).estado == PASA
+    assert evaluate_small({"SOL": (0.5, 25)}, "H6", TH).estado == PASA
     assert evaluate_small({"SOL": (0.5, 25)}, "H3", TH).estado == NO_MEDIBLE
 
 
@@ -590,7 +619,7 @@ def test_small_sum_of_the_measurable_ones(results, expected):
     ("results", "familia"),
     [
         ({}, "H2"),
-        ({"SOL": (0.25, 40)}, "H6"),
+        ({"SOL": (0.25, 40)}, "H9"),
         ({"SOL": (math.nan, 40)}, "H2"),
         ({"SOL": (0.25, 40.0)}, "H2"),
         ({"SOL": (0.25, -1)}, "H2"),
@@ -810,8 +839,10 @@ def test_thresholds_are_frozen_and_copy_their_mappings():
         {"min_breakeven_cost": 0.0},
         {"min_breakeven_cost": math.nan},
         {"min_trades": {"H1": 30, "H2": 30, "H3": 60, "H4": 60}},
-        {"min_trades_verification": {"H1": 10, "H2": 10, "H3": 20, "H4": 20, "H5": 0}},
-        {"min_trades_small": {"H1": 20, "H2": 20, "H3": 30, "H4": 30, "H5": True}},
+        # Falta solo la familia nueva: las cinco de antes ya no alcanzan.
+        {"min_trades": {"H1": 30, "H2": 30, "H3": 60, "H4": 60, "H5": 60}},
+        {"min_trades_verification": {"H1": 10, "H2": 10, "H3": 20, "H4": 20, "H5": 20, "H6": 0}},
+        {"min_trades_small": {"H1": 20, "H2": 20, "H3": 30, "H4": 30, "H5": 30, "H6": True}},
     ],
 )
 def test_thresholds_reject_values_out_of_range(override):
@@ -836,6 +867,6 @@ def test_malformed_inputs_are_rejected(bad):
 
 def test_unknown_family_or_variant_is_rejected():
     with pytest.raises(ValueError, match="familia"):
-        evaluate_variant(_inputs("H6", BTC=_inst(), ETH=_inst()), TH)
+        evaluate_variant(_inputs("H9", BTC=_inst(), ETH=_inst()), TH)
     with pytest.raises(ValueError, match="variante"):
         evaluate_variant(_inputs(variante="short", BTC=_inst(), ETH=_inst()), TH)

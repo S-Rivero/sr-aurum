@@ -48,7 +48,7 @@ def discovery(prereg) -> list[Run]:
 
 
 # ---------------------------------------------------------------------------
-# Seccion 1.2: familias, arboles y grillas, como literales
+# Seccion 1.2 (y 0.1, la enmienda: H6): familias, arboles y grillas, como literales
 # ---------------------------------------------------------------------------
 
 GRIDS = {
@@ -57,6 +57,7 @@ GRIDS = {
     "H3": {"fsg": ((8, 17, 9), (12, 26, 9), (24, 52, 18)), "P": (20, 50, 100)},
     "H4": {"R": (7, 10, 14), "O": (25, 30, 35), "S": (0.03, 0.05, 0.08)},
     "H5": {"B": (20, 40, 80), "K": (2.0, 2.5, 3.0), "S": (0.03, 0.05, 0.08)},
+    "H6": {"R": (200, 300, 450), "L": (700, 1000, 1500)},
 }
 SEARCH = {
     "H1": ("XAUUSD",),
@@ -64,6 +65,7 @@ SEARCH = {
     "H3": ("BTCUSDT", "ETHUSDT"),
     "H4": ("BTCUSDT", "ETHUSDT"),
     "H5": ("BTCUSDT", "ETHUSDT"),
+    "H6": ("BTCUSDT", "ETHUSDT"),
 }
 
 
@@ -76,7 +78,7 @@ def _and(*children: dict) -> dict:
 
 
 def _expected(familia: str, p: dict) -> tuple[dict, dict]:
-    """(arboles por lado, riesgo) de la tabla de 1.2, para los parametros `p`."""
+    """(arboles por lado, riesgo) de la tabla de 1.2 (H6: la de 0.1), para los parametros `p`."""
     if familia == "H1":
         up = _leaf("ema_cross_up", timeframe="1d", ema_fast=p["F"], ema_slow=p["S"])
         down = _leaf("ema_cross_down", timeframe="1d", ema_fast=p["F"], ema_slow=p["S"])
@@ -116,6 +118,24 @@ def _expected(familia: str, p: dict) -> tuple[dict, dict]:
             ),
             "short_exit": _leaf("rsi_oversold", timeframe="1h", rsi_period=r, rsi_os=40),
         }, {"sl_pct": p["S"]}
+    if familia == "H6":
+        # La entrada pide las dos SMA y ademas la EMA de R, que es la de la salida (0.1).
+        ema_up = _leaf("ema_trend", timeframe="1h", ema_period=p["R"])
+        ema_down = _leaf("ema_trend_down", timeframe="1h", ema_period=p["R"])
+        return {
+            "buy": _and(
+                _leaf("sma_above", timeframe="1h", sma_period=p["R"]),
+                _leaf("sma_above", timeframe="1h", sma_period=p["L"]),
+                ema_up,
+            ),
+            "sell": ema_down,
+            "short_entry": _and(
+                _leaf("sma_below", timeframe="1h", sma_period=p["R"]),
+                _leaf("sma_below", timeframe="1h", sma_period=p["L"]),
+                ema_down,
+            ),
+            "short_exit": ema_up,
+        }, {}
     assert familia == "H5"
     bb = {"timeframe": "1h", "bb_period": p["B"], "bb_std": p["K"]}
     return {
@@ -127,7 +147,7 @@ def _expected(familia: str, p: dict) -> tuple[dict, dict]:
 
 
 def test_versioned_yaml_loads(prereg):
-    assert prereg.families == ("H1", "H2", "H3", "H4", "H5")
+    assert prereg.families == ("H1", "H2", "H3", "H4", "H5", "H6")
     for familia, grid in GRIDS.items():
         assert prereg.grid(familia) == grid
         assert list(prereg.grid(familia)) == list(grid)  # el orden de los ejes es el de 1.2
@@ -136,15 +156,15 @@ def test_versioned_yaml_loads(prereg):
 
 def test_cell_counts_and_discovery_runs_match_section_1_2(prereg, discovery):
     cells = {f: len(prereg.cells(f)) for f in prereg.families}
-    assert cells == {"H1": 12, "H2": 27, "H3": 9, "H4": 27, "H5": 27}
-    assert sum(cells.values()) == 102  # por variante; el N cuenta las dos: 204
+    assert cells == {"H1": 12, "H2": 27, "H3": 9, "H4": 27, "H5": 27, "H6": 9}
+    assert sum(cells.values()) == 111  # por variante; el N cuenta las dos: 222 (102 y 204 sin H6)
     per_variant = {v: sum(r.variante == v for r in discovery) for v in ("long", "both")}
-    assert per_variant == {"long": 219, "both": 219}
-    assert len(discovery) == 438
+    assert per_variant == {"long": 237, "both": 237}
+    assert len(discovery) == 474
     per_family = {f: sum(r.familia == f for r in discovery) for f in prereg.families}
-    assert per_family == {"H1": 24, "H2": 162, "H3": 36, "H4": 108, "H5": 108}
+    assert per_family == {"H1": 24, "H2": 162, "H3": 36, "H4": 108, "H5": 108, "H6": 36}
     unique_cells = {(r.familia, r.variante, r.cell) for r in discovery}
-    assert len(unique_cells) == 204
+    assert len(unique_cells) == 222
 
 
 def test_every_cell_resolves_its_trees_in_both_variants(discovery):
@@ -168,8 +188,9 @@ def test_every_cell_resolves_its_trees_in_both_variants(discovery):
                 assert getattr(run.spec, side) is None, (key, side)
         assert run.spec.risk.model_dump(exclude_none=True) == risk, key
         assert run.spec.direction == run.variante
-        assert run.base_tf == {"H1": "1d", "H2": "4h", "H3": "4h", "H4": "1h", "H5": "1h"}[run.familia]
-    assert len(seen) == 204
+        base_tf = {"H1": "1d", "H2": "4h", "H3": "4h", "H4": "1h", "H5": "1h", "H6": "1h"}
+        assert run.base_tf == base_tf[run.familia]
+    assert len(seen) == 222
 
 
 def test_runs_carry_params_and_cell_in_grid_order(prereg, discovery):
@@ -191,6 +212,7 @@ def test_strategy_id_is_deterministic_and_readable(prereg, discovery):
     assert by_key[("H2", "both", (60, 25, 0.08), "BTCUSDT")] == "H2_both_N60_T25_S0.08_BTCUSDT"
     assert by_key[("H3", "long", ((12, 26, 9), 50), "ETHUSDT")] == "H3_long_fsg12-26-9_P50_ETHUSDT"
     assert by_key[("H1", "both", (1, 200), "XAUUSD")] == "H1_both_F1_S200_XAUUSD"
+    assert by_key[("H6", "long", (300, 1000), "ETHUSDT")] == "H6_long_R300_L1000_ETHUSDT"
 
 
 # ---------------------------------------------------------------------------
@@ -253,8 +275,8 @@ def test_thresholds_match_section_5(prereg):
     }
     assert as_dict == {
         "plateau_fraction": 0.25,
-        "min_trades": {"H1": 30, "H2": 30, "H3": 60, "H4": 60, "H5": 60},
-        "min_trades_verification": {"H1": 10, "H2": 10, "H3": 20, "H4": 20, "H5": 20},
+        "min_trades": {"H1": 30, "H2": 30, "H3": 60, "H4": 60, "H5": 60, "H6": 30},
+        "min_trades_verification": {"H1": 10, "H2": 10, "H3": 20, "H4": 20, "H5": 20, "H6": 10},
         "min_side_trades": 10,
         "min_instruments": 2,
         "min_breakeven_cost": 0.003,
@@ -262,12 +284,12 @@ def test_thresholds_match_section_5(prereg):
         "crossval_min_series": 8,
         "crossval_votes_fraction": 0.6,
         "crossval_min_votes": 5,
-        "min_trades_small": {"H1": 20, "H2": 20, "H3": 30, "H4": 30, "H5": 30},
+        "min_trades_small": {"H1": 20, "H2": 20, "H3": 30, "H4": 30, "H5": 30, "H6": 20},
     }
 
 
 # ---------------------------------------------------------------------------
-# Seccion 1.3: ventanas y corte interno comun
+# Seccion 1.3 (H6: la tabla de ventanas de 0.1): ventanas y corte interno comun
 # ---------------------------------------------------------------------------
 
 # (carga = primera vela, desde = inicio evaluable) y el corte interno de la familia.
@@ -282,6 +304,8 @@ WINDOWS = {
     ("H4", "ETHUSDT"): ("2020-09-01", "2020-10-22"),
     ("H5", "BTCUSDT"): ("2020-01-01", "2020-01-04 09:00"),
     ("H5", "ETHUSDT"): ("2020-09-01", "2020-09-04 09:00"),
+    ("H6", "BTCUSDT"): ("2020-01-01", "2020-05-30"),
+    ("H6", "ETHUSDT"): ("2020-09-01", "2021-01-29"),
 }
 INNER_CUTS = {
     "H1": "2007-12-04",
@@ -289,6 +313,7 @@ INNER_CUTS = {
     "H3": "2022-08-05 16:00",
     "H4": "2022-07-18 16:00",
     "H5": "2022-07-02 19:00",
+    "H6": "2022-08-20 16:00",
 }
 # Tabla 1.3 en velas de la base (los perpetuos y PAXG, cuyos huecos no borran ninguna vela de 4h):
 # pre-corte, warmup de la peor celda, evaluables, descubrimiento, verificacion.
@@ -302,8 +327,11 @@ TABLE_1_3 = {
     ("H4", "ETHUSDT"): (27000, 1224, 25776, 15232, 10544),
     ("H5", "BTCUSDT"): (32856, 81, 32775, 21850, 10925),
     ("H5", "ETHUSDT"): (27000, 81, 26919, 15994, 10925),
+    # 0.1: la peor celda de H6 pide 8 x 450, la EMA de la salida (la SMA de 1.500 pide 1.501).
+    ("H6", "BTCUSDT"): (32856, 3600, 29256, 19504, 9752),
+    ("H6", "ETHUSDT"): (27000, 3600, 23400, 13648, 9752),
 }
-BASE_HOURS = {"H2": 4, "H3": 4, "H4": 1, "H5": 1}
+BASE_HOURS = {"H2": 4, "H3": 4, "H4": 1, "H5": 1, "H6": 1}
 
 
 def test_windows_match_table_1_3(prereg, discovery):
@@ -361,8 +389,9 @@ def test_verification_windows(prereg):
     center = (60, 25, 0.08)
     grid = prereg.grid("H2")
     chosen = [center, *neighbors(grid, center)]
-    runs = prereg.runs("verificacion", {("H2", "both"): chosen, ("H1", "long"): [(10, 100)]})
-    assert len(runs) == len(chosen) * 3 + 1
+    cells = {("H2", "both"): chosen, ("H1", "long"): [(10, 100)], ("H6", "long"): [(300, 1000)]}
+    runs = prereg.runs("verificacion", cells)
+    assert len(runs) == len(chosen) * 3 + 1 + 2
     # Orden de las familias y variantes del pre-registro, no el del dict.
     assert runs[0].familia == "H1"
     for run in runs:
@@ -370,7 +399,11 @@ def test_verification_windows(prereg):
         assert run.etapa == "verificacion"
         assert run.ventana == (_ts(carga), CUTOFF)
         assert run.trade_start == prereg.inner_cut(run.familia)
-    assert [r.cell for r in runs[1:] if r.instrumento == "BTCUSDT"] == chosen
+    assert [r.cell for r in runs if r.familia == "H2" and r.instrumento == "BTCUSDT"] == chosen
+    assert [(r.familia, r.instrumento, r.cell) for r in runs[-2:]] == [
+        ("H6", "BTCUSDT", (300, 1000)),
+        ("H6", "ETHUSDT", (300, 1000)),
+    ]
 
 
 # ---------------------------------------------------------------------------
@@ -509,7 +542,7 @@ def _write(tmp_path: Path, data: dict) -> Path:
 
 def test_a_copy_of_the_versioned_yaml_loads(tmp_path, raw):
     copied = load_preregistro(_write(tmp_path, copy.deepcopy(raw)))
-    assert len(copied.runs("descubrimiento")) == 438
+    assert len(copied.runs("descubrimiento")) == 474
 
 
 def _set(path: tuple, value):
@@ -612,19 +645,31 @@ def test_small_caps_windows_once_filled(tmp_path, raw):
         "XRPUSDT": pd.Timestamp("2020-09-01T00:00:00Z").to_pydatetime(),
     }
     prereg = load_preregistro(_write(tmp_path, data))
-    runs = prereg.runs("chicas", {("H5", "long"): [(40, 2.5, 0.05)], ("H4", "both"): [(10, 30, 0.05)]})
+    centers = {
+        ("H5", "long"): [(40, 2.5, 0.05)],
+        ("H4", "both"): [(10, 30, 0.05)],
+        ("H6", "both"): [(300, 1000)],
+    }
+    runs = prereg.runs("chicas", centers)
     assert [(r.familia, r.instrumento) for r in runs] == [
         ("H4", "SOLUSDT"),
         ("H4", "XRPUSDT"),
         ("H5", "SOLUSDT"),
         ("H5", "XRPUSDT"),
+        ("H6", "SOLUSDT"),
+        ("H6", "XRPUSDT"),
     ]
     for run in runs:
         start = _ts({"SOLUSDT": "2021-03-01", "XRPUSDT": "2020-09-01"}[run.instrumento])
         assert run.ventana == (start, CUTOFF)
         # Inicio mas el warmup del centro (no de la peor celda): H5 con B=40 pide 41 velas de 1h;
-        # H4 pide 51 dias del filtro diario.
-        warmup = {"H5": pd.Timedelta(hours=41), "H4": pd.Timedelta(days=51)}[run.familia]
+        # H4 pide 51 dias del filtro diario; H6 con R=300, 8 x 300 velas de 1h (la SMA de 1.000
+        # pide 1.001).
+        warmup = {
+            "H5": pd.Timedelta(hours=41),
+            "H4": pd.Timedelta(days=51),
+            "H6": pd.Timedelta(hours=2400),
+        }[run.familia]
         assert run.trade_start == start + warmup
         assert run.serie_funding == f"usdm_perp:{run.instrumento}"
         assert run.spec.market == "usdm_perp"

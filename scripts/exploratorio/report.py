@@ -824,7 +824,7 @@ def section_conclusion(states: list[VariantState], prereg: Preregistro) -> list[
                 "GO reducido: solo pasa H1; ver el cierre (seccion 8) para el recorte segun que variante "
                 "paso."
                 if result == decision.GO_REDUCIDO
-                else "GO completo: pasa alguna variante de H2 a H5."
+                else "GO completo: pasa alguna variante de H2 a H6."
             )
         )
     out.append(f"- Que significa: {meaning}")
