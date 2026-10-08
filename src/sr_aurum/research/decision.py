@@ -128,6 +128,7 @@ __all__ = [
     "conclusion",
     "evaluate_small",
     "evaluate_variant",
+    "family_priority",
     "h1_crossval_votes",
     "priority",
     "side_measurable",
@@ -147,7 +148,11 @@ PRIORIDAD_ALTA: Final = "alta"
 PRIORIDAD_BAJA: Final = "baja"
 PRIORIDAD_MEDIA: Final = "media"
 SE_CAE: Final = "se cae"
+# En el orden de las filas de la tabla de `priority`, NO en orden de rango: el
+# rango es `_PRIORITY_RANK`.
 PRIORIDADES: Final = (PRIORIDAD_ALTA, PRIORIDAD_BAJA, PRIORIDAD_MEDIA, SE_CAE)
+# Rango explicito, de la mejor a la peor (seccion 5, fila "Variantes").
+_PRIORITY_RANK: Final = (PRIORIDAD_ALTA, PRIORIDAD_MEDIA, PRIORIDAD_BAJA, SE_CAE)
 
 GO_COMPLETO: Final = "GO completo"
 GO_REDUCIDO: Final = "GO reducido"
@@ -647,6 +652,30 @@ def priority(pasa_grandes: bool, chicas: SmallResult | None) -> str:
     if chicas is None:
         raise ValueError("una variante que paso en las grandes corre las chicas: falta su resultado")
     return {PASA: PRIORIDAD_ALTA, NO_PASA: PRIORIDAD_BAJA, NO_MEDIBLE: PRIORIDAD_MEDIA}[chicas.estado]
+
+
+def family_priority(por_variante: Mapping[str, str]) -> str:
+    """
+    La prioridad de una familia: la de la mejor de sus variantes (seccion 5,
+    fila "Variantes"), con el rango explicito alta > media > baja > se cae.
+
+    por_variante : variante ("long" o "both") -> su prioridad (`priority`).
+                   Puede traer una sola variante.
+
+    El orden de `PRIORIDADES` es el de las filas de la tabla, no un rango: aca
+    no se usa. `ValueError` con un mapping vacio, una variante fuera de
+    `VARIANTES` o una prioridad fuera de `PRIORIDADES`.
+    """
+    if not isinstance(por_variante, Mapping) or not por_variante:
+        raise ValueError(
+            f"por_variante tiene que ser un dict variante -> prioridad, no vacio: {por_variante!r}"
+        )
+    for variante, prioridad in por_variante.items():
+        if not isinstance(variante, str) or variante not in VARIANTES:
+            raise ValueError(f"variante {variante!r} no es una de {VARIANTES}")
+        if not isinstance(prioridad, str) or prioridad not in _PRIORITY_RANK:
+            raise ValueError(f"prioridad {prioridad!r} de {variante!r} no es una de {_PRIORITY_RANK}")
+    return min(por_variante.values(), key=_PRIORITY_RANK.index)
 
 
 def _board_shape(results: list[CriterionResult]) -> tuple[list[tuple[int, str | None]], int]:

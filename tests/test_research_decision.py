@@ -38,6 +38,7 @@ from sr_aurum.research.decision import (
     conclusion,
     evaluate_small,
     evaluate_variant,
+    family_priority,
     h1_crossval_votes,
     priority,
     side_measurable,
@@ -656,6 +657,57 @@ def test_priority_strings_are_the_plan_ones():
 def test_priority_rejects_impossible_combinations(pasa_grandes, chicas):
     with pytest.raises(ValueError):
         priority(pasa_grandes, chicas)
+
+
+# --- Prioridad de la familia (P2 del paso 9f) ---------------------------------------------------
+
+_RANKED = (PRIORIDAD_ALTA, PRIORIDAD_MEDIA, PRIORIDAD_BAJA, SE_CAE)  # de la mejor a la peor
+
+
+@pytest.mark.parametrize(
+    ("long", "both", "expected"),
+    [
+        (PRIORIDAD_MEDIA, PRIORIDAD_BAJA, PRIORIDAD_MEDIA),  # gana media: PRIORIDADES no es un rango
+        (PRIORIDAD_BAJA, PRIORIDAD_MEDIA, PRIORIDAD_MEDIA),
+        (SE_CAE, PRIORIDAD_BAJA, PRIORIDAD_BAJA),  # "se cae" con algo mejor
+        (PRIORIDAD_ALTA, SE_CAE, PRIORIDAD_ALTA),
+        (PRIORIDAD_MEDIA, PRIORIDAD_ALTA, PRIORIDAD_ALTA),
+        (SE_CAE, SE_CAE, SE_CAE),  # las dos iguales
+        (PRIORIDAD_BAJA, PRIORIDAD_BAJA, PRIORIDAD_BAJA),
+    ],
+)
+def test_family_priority_is_the_one_of_the_best_variant(long, both, expected):
+    assert family_priority({"long": long, "both": both}) == expected
+
+
+@pytest.mark.parametrize("variante", ["long", "both"])
+@pytest.mark.parametrize("prioridad", _RANKED)
+def test_family_priority_with_a_single_variant(variante, prioridad):
+    assert family_priority({variante: prioridad}) == prioridad
+
+
+def test_family_priority_follows_the_explicit_rank_for_every_pair():
+    for i, mejor in enumerate(_RANKED):
+        for peor in _RANKED[i:]:
+            assert family_priority({"long": mejor, "both": peor}) == mejor
+            assert family_priority({"long": peor, "both": mejor}) == mejor
+
+
+@pytest.mark.parametrize(
+    ("por_variante", "match"),
+    [
+        ({}, "no vacio"),
+        ([("long", PRIORIDAD_ALTA)], "no vacio"),  # no es un mapping
+        ({"short": PRIORIDAD_ALTA}, "variante 'short' no es una de"),  # fuera de VARIANTES
+        ({"long": PRIORIDAD_ALTA, "corto": PRIORIDAD_BAJA}, "variante 'corto' no es una de"),
+        ({"long": "altisima"}, "prioridad 'altisima' de 'long' no es una de"),  # desconocida
+        ({"long": PRIORIDAD_BAJA, "both": "Media"}, "prioridad 'Media' de 'both' no es una de"),
+        ({"long": None}, "prioridad None de 'long' no es una de"),
+    ],
+)
+def test_family_priority_rejects_unknown_inputs(por_variante, match):
+    with pytest.raises(ValueError, match=match):
+        family_priority(por_variante)
 
 
 # --- "Pasaria sin funding" ----------------------------------------------------------------------
