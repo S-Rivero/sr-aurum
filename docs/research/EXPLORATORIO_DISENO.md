@@ -366,6 +366,13 @@ RunOutcome(result: BacktestResult, metricas: dict, eventos_funding: int)
 #   Las de equity (cagr a adverse_dd y cagr_ddXX) solo en "total" y "long_sin_funding" (el equity es uno);
 #   en "long" y "short" van null. "short" es null en la variante "long". JSON sin NaN: null.
 #   timing_excess -inf se escribe como el string "-inf".
+# Lineas de benchmark: etapa "benchmark", params = {"benchmark": nombre, "tramo": "descubrimiento",
+#   "verificacion" o "completa", "gate": bool}; nombre en {"50_50", "bh_oro", "bh_btc", "cripto_eq",
+#   "sp500", "letras", "trivial", "solo_filtro"}. "gate" lo pone el runner con la regla de S6: el 50_50
+#   en las familias cripto y bh_oro en H1. metricas = {"total": M} con las de equity; el resto, null.
+# Trades de cada corrida (H1 escribe, H2 lee): docs/research/exploratorio/trades/<run_id>.jsonl, una
+#   linea por trade con side, entry_time, exit_time (ISO UTC), entry_price, exit_price y reason: los
+#   campos de trades_hash. Con eso el reporte calcula shared_trades_fraction sin volver a correr.
 
 # scripts/exploratorio/report.py (H2). Lee el registro; la decision sale de decision.py y plateau.py
 choose_centers(lines: list[dict], prereg: Preregistro) -> dict[tuple[str, str], Cell | None]
