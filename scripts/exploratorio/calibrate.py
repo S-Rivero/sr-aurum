@@ -48,10 +48,14 @@ USO
     python scripts/exploratorio/calibrate.py correr --crudo RUTA.json [--salida MD]
         [--caminos 100] [--procesos 4] [--sin-cagr-dd]
     python scripts/exploratorio/calibrate.py reporte --crudo RUTA.json [--salida MD]
+    python scripts/exploratorio/calibrate.py alternativas --crudo RUTA.json [--salida MD]
 
 `correr` calibra la intensidad del edge, corre los cuatro mundos, guarda los
 resultados crudos en `--crudo` (JSON, fuera del repo) y escribe el reporte.
 `reporte` vuelve a escribir el reporte desde un crudo, sin correr nada.
+`alternativas` escribe, tambien desde un crudo y sin correr nada, cuantas veces
+habria pasado cada variante con otra fraccion de meseta, sin alguno de los
+criterios o con un solo instrumento (`CALIBRACION_ALTERNATIVAS.md`).
 `--sin-cagr-dd` saltea el CAGR al DD objetivo (seccion 4), que la regla de
 decision no lee: vacia `run.TARGET_DD` en el proceso, sin cambiar `run_one`.
 """
@@ -59,6 +63,7 @@ decision no lee: vacia `run.TARGET_DD` en el proceso, sin cambiar `run_one`.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import multiprocessing as mp
@@ -81,12 +86,13 @@ import run as runner
 from sr_aurum.backtest.metrics import shared_trades_fraction, trades_hash
 from sr_aurum.config.loader import resolve
 from sr_aurum.research import decision, plateau
-from sr_aurum.research.decision import NO_MEDIBLE, NO_PASA
+from sr_aurum.research.decision import NO_MEDIBLE, NO_PASA, PASA
 from sr_aurum.research.preregistro import Preregistro, load_preregistro
 
 ROOT: Final = Path(__file__).resolve().parents[2]
 PREREGISTRO: Final = ROOT / "config" / "research" / "exploratorio.yaml"
 DEFAULT_SALIDA: Final = ROOT / "docs" / "research" / "exploratorio" / "CALIBRACION.md"
+DEFAULT_ALTERNATIVAS: Final = DEFAULT_SALIDA.with_name("CALIBRACION_ALTERNATIVAS.md")
 
 # --- Semillas (escritas aca: el resultado es reproducible) ---------------------------------------
 # Caminos de los cuatro mundos: el ruido del camino p sale de SeedSequence([SEED, p]); los
@@ -131,6 +137,11 @@ CAMINOS_CALIBRACION: Final = 40
 
 # Candidato de "eje casi inerte" (seccion 5): se reporta, no se aplica.
 CASI_INERTE: Final = 0.9
+
+# Alternativas (`alternativas`): fracciones de meseta que se comparan, y la fraccion con la que se
+# corrio un crudo que no la guarda (los anteriores al 2026-10-08: los umbrales de partida).
+FRACCIONES: Final = (0.5, 0.4, 0.33, 0.25, 0.125)
+FRACCION_DE_PARTIDA: Final = 0.5
 
 VARIANTES_CAL: Final = tuple(f"{f}/{v}" for f in FAMILIAS for v in decision.VARIANTES)
 COMPARACIONES: Final = (
@@ -624,6 +635,7 @@ def correr(args: argparse.Namespace) -> dict:
         "caminos_por_mundo": args.caminos,
         "procesos": args.procesos,
         "sin_cagr_dd": args.sin_cagr_dd,
+        "plateau_fraction": load_preregistro(PREREGISTRO).thresholds.plateau_fraction,
         "reanudado": bool(hechos),
         "segundos_reloj": time.perf_counter() - t0,
         "segundos_caminos": sum(c["segundos"] for c in caminos),
@@ -1068,6 +1080,122 @@ def render(crudo: dict) -> str:
 
 
 # ---------------------------------------------------------------------------
+# Alternativas: el mismo crudo con otro umbral
+# ---------------------------------------------------------------------------
+
+
+def _pasa_con(
+    entry: dict,
+    base: float,
+    *,
+    fraccion: float | None = None,
+    sin: int | None = None,
+    minimo: int | None = None,
+) -> bool:
+    """
+    `variant_passes` sobre el tablero guardado de un camino, con un cambio: otra
+    fraccion de meseta (el umbral guardado del criterio 2 es `base` x Calmar del
+    centro, y el centro no depende de la fraccion), sin el criterio `sin`, o con
+    `minimo` instrumentos en lugar de los del criterio 5. Un instrumento no
+    medible (criterio 4) sigue sin contar.
+    """
+    if entry["centro"] is None:
+        return False
+    ok: dict[str, bool] = {}
+    needed = None
+    for c, inst, _label, v, u, _m, estado in entry["tablero"]:
+        if c == 5:
+            needed = _num(u)
+            continue
+        if estado == NO_MEDIBLE:
+            good = False
+        elif c == sin:
+            good = True
+        elif c == 2 and fraccion is not None:
+            good = _num(v) >= _num(u) * (fraccion / base)
+        else:
+            good = estado == PASA
+        ok[inst] = ok.get(inst, True) and good
+    return sum(ok.values()) >= (needed if minimo is None else minimo)
+
+
+def render_alternativas(crudo: dict, sha256: str) -> str:
+    cal = crudo["calibracion"]
+    base = crudo.get("plateau_fraction", FRACCION_DE_PARTIDA)
+    mundos = [m for m in MUNDOS if any(c["mundo"] == m for c in crudo["caminos"])]
+    by = {m: [c for c in crudo["caminos"] if c["mundo"] == m] for m in mundos}
+    for c in crudo["caminos"]:
+        for name in VARIANTES_CAL:
+            if _pasa_con(c["variantes"][name], base) != c["variantes"][name]["pasa"]:
+                raise RuntimeError(f"{c['mundo']} {c['camino']} {name}: el tablero no reproduce su pase")
+
+    def cuenta(m: str, **cambio) -> Counter:
+        out = Counter()
+        for c in by[m]:
+            p = {name: _pasa_con(c["variantes"][name], base, **cambio) for name in VARIANTES_CAL}
+            out.update(name for name in VARIANTES_CAL if p[name])
+            for f in FAMILIAS:
+                out[f] += any(p[f"{f}/{v}"] for v in decision.VARIANTES)
+            out["GO"] += any(p.values())
+        return out
+
+    def fila(label: str, m: str, **cambio) -> list[str]:
+        n = cuenta(m, **cambio)
+        total = len(by[m])
+        return [label, *(_pct(n[k] / total) for k in (*VARIANTES_CAL, *FAMILIAS)), _ci(n["GO"], total)]
+
+    out: list[str] = []
+    w = out.append
+    w("# Calibracion sintetica: alternativas de umbral (paso 11c)")
+    w("")
+    w(
+        "Salida de `scripts/exploratorio/calibrate.py alternativas` (no se edita a mano). **No corre "
+        "nada**: toma el crudo de la calibracion (los mismos caminos de `CALIBRACION.md`, sha256 "
+        f"`{sha256}`) y vuelve a aplicar el pase de cada variante sobre el tablero guardado de cada "
+        f"camino, con un cambio por vez. El crudo se corrio con fraccion de meseta {_coma(base)}. El centro "
+        "de cada variante es el mismo en todos los casos: su eleccion no usa la fraccion. Todo sintetico, "
+        "con las mismas salvedades de `CALIBRACION.md`: ordenes de magnitud, no porcentajes."
+    )
+    w("")
+    w(
+        f"Caminos por mundo: {', '.join(f'{m} {len(by[m])}' for m in mundos)}. Los casos comparten "
+        "caminos: la diferencia entre dos filas es el numero de caminos que cambian de lado, no dos "
+        "muestras independientes. Entre corchetes, el intervalo de Wilson al 95% del GO."
+    )
+    w("")
+
+    w("## 1. Otra fraccion de meseta (criterio 2)")
+    w("")
+    w(
+        "Criterio 2: el Calmar de la vecina exigida es al menos la fraccion por el Calmar del centro. Por "
+        "mundo y fraccion: caminos en que pasa cada variante, cada familia y el GO (H2 o H3)."
+    )
+    w("")
+    head = ["Fraccion", *VARIANTES_CAL, *(f"{f} (familia)" for f in FAMILIAS), "GO (H2 o H3)"]
+    for m in mundos:
+        w(f"### {_mundo_titulo(m, cal)}")
+        w("")
+        rows = [fila(_coma(f), m, fraccion=f) for f in FRACCIONES]
+        rows.append(fila("sin criterio 2", m, sin=2))
+        out += _tabla(head, rows)
+
+    w("## 2. Sin un criterio, o con un solo instrumento")
+    w("")
+    w(
+        f"GO por mundo con la fraccion del crudo ({_coma(base)}) y un cambio por vez: sin el criterio "
+        "(sus filas se dan por cumplidas en los instrumentos medibles) o alcanzando con un instrumento "
+        "que cumpla 1, 2, 3, 4 y 6 en lugar de los dos. El criterio 4 no figura: no se saca."
+    )
+    w("")
+    casos: list[tuple[str, dict]] = [("Como se corrio", {})]
+    casos += [(f"Sin el criterio {c}", {"sin": c}) for c in (1, 2, 3, 6)]
+    casos.append(("Con un solo instrumento", {"minimo": 1}))
+    rows = [[label, *(_ci(cuenta(m, **cambio)["GO"], len(by[m])) for m in mundos)] for label, cambio in casos]
+    out += _tabla(["Caso", *(_mundo_titulo(m, cal) for m in mundos)], rows)
+    return "\n".join(out)
+
+
+# ---------------------------------------------------------------------------
 # CLI
 # ---------------------------------------------------------------------------
 
@@ -1095,11 +1223,20 @@ def main(argv: list[str] | None = None) -> int:
     r = sub.add_parser("reporte")
     r.add_argument("--crudo", type=Path, required=True)
     r.add_argument("--salida", type=Path, default=DEFAULT_SALIDA)
+    a = sub.add_parser("alternativas")
+    a.add_argument("--crudo", type=Path, required=True)
+    a.add_argument("--salida", type=Path, default=DEFAULT_ALTERNATIVAS)
     args = p.parse_args(argv)
 
     if _inside(args.crudo, ROOT):
         print(f"calibrate.py: el crudo va fuera del repo, no en {args.crudo}", file=sys.stderr)
         return 2
+    if args.cmd == "alternativas":
+        raw = args.crudo.read_bytes()
+        text = render_alternativas(json.loads(raw), hashlib.sha256(raw).hexdigest())
+        args.salida.write_text(text, encoding="utf-8", newline="\n")
+        print(f"reporte escrito en {args.salida}")
+        return 0
     if args.cmd == "correr":
         if not 1 <= args.procesos <= 4:
             print("calibrate.py: --procesos entre 1 y 4", file=sys.stderr)
