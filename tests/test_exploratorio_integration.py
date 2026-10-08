@@ -45,7 +45,7 @@ REPO = Path(__file__).resolve().parents[1]
 YAML_PATH = REPO / "config" / "research" / "exploratorio.yaml"
 
 # Velas evaluables despues del warmup de la peor celda, por familia (en velas de la base).
-EVALUABLE = {"H1": 1500, "H2": 700, "H3": 700, "H4": 3000, "H5": 1500, "H6": 3000}
+EVALUABLE = {"H1": 1500, "H2": 700, "H3": 700, "H4": 3000, "H5": 1500, "H6": 3000, "H7": 1500}
 FREQ = {"1h": "1h", "4h": "4h", "1d": "1D"}
 VOL = {"1h": 0.006, "4h": 0.012, "1d": 0.02}
 
@@ -143,8 +143,8 @@ def _one_per_cell(prereg: Preregistro) -> list[Run]:
 @pytest.mark.slow
 def test_every_cell_runs_in_the_engine_in_both_variants(prereg):
     runs = _one_per_cell(prereg)
-    # 222 celdas (las 204 de H1 a H5 y las 18 de H6), mas las 54 de H2 sin funding (PAXG spot).
-    assert len(runs) == 222 + 54
+    # 240 celdas (las 204 de H1 a H5 y las 18 de H6 y de H7), mas las 54 de H2 sin funding (PAXG spot).
+    assert len(runs) == 240 + 54
     markets = {f: _Market(prereg, f, seed=10 + i) for i, f in enumerate(prereg.families)}
     summary: dict[tuple[str, str, bool], dict] = {}
     for i, run in enumerate(runs):
@@ -203,7 +203,7 @@ def _keys(trades: list[dict]) -> list[tuple]:
     return [tuple(t[k] for k in keys) for t in trades if t["reason"] != "end"]
 
 
-CASES = [(f, v) for f in ("H1", "H2", "H3", "H4", "H5", "H6") for v in ("long", "both")]
+CASES = [(f, v) for f in ("H1", "H2", "H3", "H4", "H5", "H6", "H7") for v in ("long", "both")]
 
 
 @pytest.mark.slow

@@ -46,14 +46,14 @@ from sr_aurum.research.decision import (
     would_pass_without_funding,
 )
 
-FAMILIES = ("H1", "H2", "H3", "H4", "H5", "H6")
+FAMILIES = ("H1", "H2", "H3", "H4", "H5", "H6", "H7")
 
-# Seccion 5, umbrales de partida, como los traeria el YAML del pre-registro. H6 es de tendencia
-# (enmienda de la seccion 0.1): los minimos de H1 y H2.
+# Seccion 5, umbrales de partida, como los traeria el YAML del pre-registro. H6 y H7 son de
+# tendencia (enmienda de la seccion 0.1): los minimos de H1 y H2.
 PLAN = {
     "plateau_fraction": 0.5,
-    "min_trades": {"H1": 30, "H2": 30, "H3": 60, "H4": 60, "H5": 60, "H6": 30},
-    "min_trades_verification": {"H1": 10, "H2": 10, "H3": 20, "H4": 20, "H5": 20, "H6": 10},
+    "min_trades": {"H1": 30, "H2": 30, "H3": 60, "H4": 60, "H5": 60, "H6": 30, "H7": 30},
+    "min_trades_verification": {"H1": 10, "H2": 10, "H3": 20, "H4": 20, "H5": 20, "H6": 10, "H7": 10},
     "min_side_trades": 10,
     "min_instruments": 2,
     "min_breakeven_cost": 0.003,
@@ -61,7 +61,7 @@ PLAN = {
     "crossval_min_series": 8,
     "crossval_votes_fraction": 0.6,
     "crossval_min_votes": 5,
-    "min_trades_small": {"H1": 20, "H2": 20, "H3": 30, "H4": 30, "H5": 30, "H6": 20},
+    "min_trades_small": {"H1": 20, "H2": 20, "H3": 30, "H4": 30, "H5": 30, "H6": 20, "H7": 20},
 }
 TH = Thresholds(**copy.deepcopy(PLAN))
 
@@ -306,6 +306,9 @@ def test_equity_at_zero_counts_as_negative_timing():
         ("H6", 30, 10, (PASA, PASA)),  # tendencia con dos medias (0.1): como H1 y H2
         ("H6", 29, 10, (NO_MEDIBLE, PASA)),
         ("H6", 30, 9, (PASA, NO_MEDIBLE)),
+        ("H7", 30, 10, (PASA, PASA)),  # cruce de medias en cripto (0.1): como H1 y H2
+        ("H7", 29, 10, (NO_MEDIBLE, PASA)),
+        ("H7", 30, 9, (PASA, NO_MEDIBLE)),
     ],
 )
 def test_criterion4_sample_minimum_per_family(familia, n, n_ver, estados):
@@ -518,7 +521,7 @@ def test_crossval_belongs_to_h1_only():
         evaluate_variant(_inputs("H1", crossval=None, XAUUSD=_inst(), PAXG=_inst()), TH)
 
 
-@pytest.mark.parametrize("familia", ["H6"])
+@pytest.mark.parametrize("familia", ["H6", "H7"])
 def test_amendment_families_are_evaluated_like_the_other_crypto_ones(familia):
     """
     Enmienda de 0.1: el criterio 5 pide dos instrumentos medibles (BTC y ETH),
@@ -559,10 +562,13 @@ def test_variant_passes_rejects_something_that_is_not_a_board():
         ({"H4": ["both"]}, GO_COMPLETO),
         ({"H2": ["long"], "H1": ["long"]}, GO_COMPLETO),
         ({"H5": ["long", "both"]}, GO_COMPLETO),
-        # Enmienda de 0.1: el GO completo es "alguna variante de H2 a H6".
+        # Enmienda de 0.1: el GO completo es "alguna variante de H2 a H7".
         ({"H6": ["long"]}, GO_COMPLETO),
         ({"H6": ["both"], "H1": ["long", "both"]}, GO_COMPLETO),
         ({"H1": ["long"], "H6": []}, GO_REDUCIDO),
+        ({"H7": ["both"]}, GO_COMPLETO),
+        ({"H7": ["long"], "H1": ["long"]}, GO_COMPLETO),
+        ({"H1": ["both"], "H6": [], "H7": []}, GO_REDUCIDO),
     ],
 )
 def test_conclusion(passed, expected):
@@ -590,9 +596,10 @@ def test_small_minimum_per_family_at_the_border(familia):
 
 
 def test_small_minimum_is_the_one_of_the_plan():
-    """Tendencia 20, el resto 30: 25 trades es medible en H2 y en H6, y no en H3."""
+    """Tendencia 20, el resto 30: 25 trades es medible en H2, H6 y H7, y no en H3."""
     assert evaluate_small({"SOL": (0.5, 25)}, "H2", TH).estado == PASA
     assert evaluate_small({"SOL": (0.5, 25)}, "H6", TH).estado == PASA
+    assert evaluate_small({"SOL": (0.5, 25)}, "H7", TH).estado == PASA
     assert evaluate_small({"SOL": (0.5, 25)}, "H3", TH).estado == NO_MEDIBLE
 
 
@@ -839,10 +846,10 @@ def test_thresholds_are_frozen_and_copy_their_mappings():
         {"min_breakeven_cost": 0.0},
         {"min_breakeven_cost": math.nan},
         {"min_trades": {"H1": 30, "H2": 30, "H3": 60, "H4": 60}},
-        # Falta solo la familia nueva: las cinco de antes ya no alcanzan.
-        {"min_trades": {"H1": 30, "H2": 30, "H3": 60, "H4": 60, "H5": 60}},
-        {"min_trades_verification": {"H1": 10, "H2": 10, "H3": 20, "H4": 20, "H5": 20, "H6": 0}},
-        {"min_trades_small": {"H1": 20, "H2": 20, "H3": 30, "H4": 30, "H5": 30, "H6": True}},
+        # Falta solo la ultima familia nueva: las seis de antes ya no alcanzan.
+        {"min_trades": {"H1": 30, "H2": 30, "H3": 60, "H4": 60, "H5": 60, "H6": 30}},
+        {"min_trades_verification": {"H1": 10, "H2": 10, "H3": 20, "H4": 20, "H5": 20, "H6": 10, "H7": 0}},
+        {"min_trades_small": {"H1": 20, "H2": 20, "H3": 30, "H4": 30, "H5": 30, "H6": 20, "H7": True}},
     ],
 )
 def test_thresholds_reject_values_out_of_range(override):

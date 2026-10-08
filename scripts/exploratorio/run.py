@@ -705,7 +705,7 @@ def load_centros(path: Path, prereg: Preregistro) -> dict[tuple[str, str], tuple
     for key, cell in data.items():
         familia, sep, variante = str(key).partition("/")
         if not sep or familia not in prereg.families or variante not in ("long", "both"):
-            raise ValueError(f"{path}: clave {key!r}; se espera '<familia>/<variante>' (H1..H6, long o both)")
+            raise ValueError(f"{path}: clave {key!r}; se espera '<familia>/<variante>' (H1..H7, long o both)")
         if cell is not None and not isinstance(cell, list):
             raise ValueError(f"{path}: {key}: una celda es una lista de valores o null, no {cell!r}")
         out[(familia, variante)] = (
@@ -774,7 +774,7 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--centros", type=Path, help="centros.json: {'H2/long': [..] o null}")
     p.add_argument("--solo-filtro", action="store_true", help="benchmark: 'solo el filtro' de H3 y H4 (14b)")
     p.add_argument(
-        "--familia", action="append", choices=("H1", "H2", "H3", "H4", "H5", "H6"), help="repetible"
+        "--familia", action="append", choices=("H1", "H2", "H3", "H4", "H5", "H6", "H7"), help="repetible"
     )
     p.add_argument("--market-db", type=Path, default=DEFAULT_MARKET_DB)
     p.add_argument("--external-db", type=Path, default=DEFAULT_EXTERNAL_DB)

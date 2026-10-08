@@ -62,9 +62,9 @@ todos: el 5 deja que uno de tres no cumpla 1 a 3, y el 6 sigue esa misma regla.
 
 CONVENCIONES QUE NO DICTA EL PLAN
 ---------------------------------
-- Familias `H1` a `H6` (`H6`: enmienda de la seccion 0.1) y variantes `long` y
-  `both` (las del registro, seccion 4). `H1` es la familia del oro: un solo
-  instrumento de busqueda y validacion cruzada en el criterio 5.
+- Familias `H1` a `H7` (`H6` y `H7`: enmienda de la seccion 0.1) y variantes
+  `long` y `both` (las del registro, seccion 4). `H1` es la familia del oro: un
+  solo instrumento de busqueda y validacion cruzada en el criterio 5.
 - Un `NaN` en cualquier entrada es error.
 - `h1_crossval_votes` devuelve las dos cuentas (conteos); los umbrales de 60%,
   8 y 5 los aplica `evaluate_variant` con `Thresholds`, porque la firma de 2.1
@@ -158,10 +158,10 @@ GO_COMPLETO: Final = "GO completo"
 GO_REDUCIDO: Final = "GO reducido"
 NO_GO: Final = "NO-GO"
 
-FAMILIAS: Final = ("H1", "H2", "H3", "H4", "H5", "H6")
+FAMILIAS: Final = ("H1", "H2", "H3", "H4", "H5", "H6", "H7")
 VARIANTES: Final = ("long", "both")
 # La familia del oro: un solo instrumento de busqueda y validacion cruzada en el criterio 5.
-# Si es la unica que pasa, el GO es reducido; cualquier otra (H2 a H6) da el GO completo.
+# Si es la unica que pasa, el GO es reducido; cualquier otra (H2 a H7) da el GO completo.
 _GOLD_FAMILY: Final = "H1"
 
 CROSSVAL_SERIES: Final = "validacion cruzada: series"
@@ -207,7 +207,7 @@ class Thresholds:
     """
     Los numeros de la seccion 5, sin valores por defecto (los da `exploratorio.yaml`).
 
-    Los minimos de trades van por familia (`H1` a `H6`, todas las de `FAMILIAS`).
+    Los minimos de trades van por familia (`H1` a `H7`, todas las de `FAMILIAS`).
     """
 
     plateau_fraction: float  # criterio 2: fraccion del Calmar del centro que sostienen las vecinas
@@ -440,7 +440,7 @@ def evaluate_variant(inputs: dict, thresholds: Thresholds) -> list[CriterionResu
     `inputs`:
 
         {
-            "familia": "H1" a "H6",
+            "familia": "H1" a "H7",
             "variante": "long" o "both",
             "instrumentos": {          # los de busqueda, en el orden del reporte
                 nombre: {
@@ -537,7 +537,7 @@ def conclusion(passed: dict[str, list[str]]) -> str:
     GO completo, GO reducido o NO-GO.
 
     `passed`: {familia: variantes que pasaron en las grandes}. GO completo si
-    pasa alguna variante de H2 a H6; GO reducido si solo pasa H1 (en cualquiera
+    pasa alguna variante de H2 a H7; GO reducido si solo pasa H1 (en cualquiera
     de sus variantes); NO-GO si no pasa ninguna. Una variante "no medible en las
     grandes" no va en `passed` (para el GO no paso; el reporte la nombra aparte).
     """

@@ -35,11 +35,11 @@ umbrales:
   plateau_fraction: 0.25
   # Criterio 4 (muestra), en descubrimiento: 30 trades en tendencia (H1, H2) y
   # 60 en momentum y reversion (H3, H4, H5), sobre los trades de la variante.
-  # H6 (enmienda de 0.1) es de tendencia: entrada nueva con el valor de H1 y
-  # H2; no cambia ningun umbral.
-  min_trades: {H1: 30, H2: 30, H3: 60, H4: 60, H5: 60, H6: 30}
+  # H6 y H7 (enmienda de 0.1) son de tendencia: entradas nuevas con el valor de
+  # H1 y H2; no cambia ningun umbral.
+  min_trades: {H1: 30, H2: 30, H3: 60, H4: 60, H5: 60, H6: 30, H7: 30}
   # Criterio 4, en verificacion: un tercio (10 y 20).
-  min_trades_verification: {H1: 10, H2: 10, H3: 20, H4: 20, H5: 20, H6: 10}
+  min_trades_verification: {H1: 10, H2: 10, H3: 20, H4: 20, H5: 20, H6: 10, H7: 10}
   # Criterio 4, "lado no medible" en "largo y corto" (informativo): 10 trades.
   min_side_trades: 10
   # Criterio 5: 1 a 3 en al menos dos instrumentos medibles (en H1, el oro y
@@ -56,9 +56,9 @@ umbrales:
   # votos, con al menos 5.
   crossval_votes_fraction: 0.6
   crossval_min_votes: 5
-  # Chicas (seccion 5): una chica es medible con 20 trades (tendencia: H1, H2
-  # y H6) o 30 (resto).
-  min_trades_small: {H1: 20, H2: 20, H3: 30, H4: 30, H5: 30, H6: 20}
+  # Chicas (seccion 5): una chica es medible con 20 trades (tendencia: H1, H2,
+  # H6 y H7) o 30 (resto).
+  min_trades_small: {H1: 20, H2: 20, H3: 30, H4: 30, H5: 30, H6: 20, H7: 20}
 
 # Instrumentos. serie_precio: "<venue>:<SYMBOL>" de market.db (spot,
 # usdm_perp) o "<source>:<symbol>" de external.db (stooq, fred). serie_funding:
@@ -97,9 +97,9 @@ instrumentos:
 # Tiene que coincidir con los instrumentos de serie_funding null.
 no_funding: [XAUUSD, PAXGUSDT, DCOILBRENTEU, DHHNGSP, DEXUSEU, DEXJPUS, DEXUSUK, DTWEXBGS, DEXCAUS, DEXSZUS, NIKKEI225, NASDAQCOM, ^DAX, ^FTM, XAGUSD]
 
-# Familias (1.2; H6 es de la enmienda v0.6, seccion 0.1), cada una en dos
-# variantes (A9): "long" (solo largo: los arboles de `largo`) y "both" (largo y
-# corto: `largo` y `corto`, el espejo).
+# Familias (1.2; H6 y H7 son de la enmienda v0.6, seccion 0.1), cada una en
+# dos variantes (A9): "long" (solo largo: los arboles de `largo`) y "both"
+# (largo y corto: `largo` y `corto`, el espejo).
 #
 # grilla: los ejes en el orden de la tabla de 1.2; los valores, en el orden de
 #   la grilla. Una celda es la tupla de valores en ese orden (plateau.Grid). Un
@@ -268,6 +268,28 @@ familias:
           - {rule: sma_below, params: {timeframe: 1h, sma_period: $L}}
           - {rule: ema_trend_down, params: {timeframe: 1h, ema_period: $R}}
       cierra: {rule: ema_trend, params: {timeframe: 1h, ema_period: $R}}
+
+  H7:
+    # Cruce de medias en cripto, 4h, siempre en el mercado (enmienda v0.6,
+    # seccion 0.1). 9 celdas. Sin stop. Es H1 en velas de 4h: F=1 es el cierre.
+    # "Siempre en el mercado" solo en "largo y corto", y desde el primer cruce.
+    # Ventanas: la tabla de 0.1; el warmup de la peor celda son 1.200 velas de
+    # 4h (8 x 150).
+    grilla:
+      - {nombre: F, valores: [1, 10, 20]}
+      - {nombre: S, valores: [50, 100, 150]}
+    busqueda: [BTCUSDT, ETHUSDT]
+    corte_interno: 2022-09-06T08:00:00Z
+    ventanas:
+      BTCUSDT: {carga: 2020-01-01T00:00:00Z, desde: 2020-07-19T00:00:00Z}
+      ETHUSDT: {carga: 2020-09-01T00:00:00Z, desde: 2021-03-20T00:00:00Z}
+    riesgo: {}
+    largo:
+      abre: {rule: ema_cross_up, params: {timeframe: 4h, ema_fast: $F, ema_slow: $S}}
+      cierra: {rule: ema_cross_down, params: {timeframe: 4h, ema_fast: $F, ema_slow: $S}}
+    corto:
+      abre: {rule: ema_cross_down, params: {timeframe: 4h, ema_fast: $F, ema_slow: $S}}
+      cierra: {rule: ema_cross_up, params: {timeframe: 4h, ema_fast: $F, ema_slow: $S}}
 
 # Chicas (1.3, A3): SOL y XRP perp, cada variante que paso en las grandes con su
 # centro. Una sola ventana, sin particion: [inicio, fin), con trades desde
