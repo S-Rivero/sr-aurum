@@ -233,6 +233,8 @@ funding_by_candle(events: pd.Series, labels: pd.DatetimeIndex, end: pd.Timestamp
                                                   # paso 9e (B2): suma de tasas por vela; cada evento con
                                                   # labels[0] <= t < end cae en la ultima vela con etiqueta <= t.
                                                   # Unica regla: la usan funding_path y timing_excess (y el runner)
+funding_events_in(events, start, end) -> pd.Series     # paso 9f (P1): los eventos con start <= t < end; el
+                                                  # runner cuenta los aplicados (len) y mide el hueco de 8 h 5 min con esta
 ExitReason(name, fills_at_open: bool, last_row_extreme: frozenset[str]);  REASONS = {motivo: ExitReason}
 exit_fill_time(trade: dict, candle: pd.Timedelta) -> pd.Timestamp   # paso 9e (B1): hora del fill de salida; KeyError si el motivo no existe
 trade_marks(trade, prices, equity, cost, exposure, *, with_funding=True) -> np.ndarray
@@ -308,6 +310,7 @@ variant_passes(results: list[CriterionResult]) -> bool;  conclusion(passed: dict
 SmallResult(estado, suma: float | None, medibles: tuple[str, ...])    # paso 9e (B3): las chicas de una variante
 evaluate_small(results: dict[str, tuple[float, int]], familia, th) -> SmallResult;  priority(pasa_grandes, chicas) -> str
 would_pass_without_funding(variante, board_con, board_sin) -> bool;  side_measurable(n_trades_side, th) -> bool
+family_priority(por_variante: dict[str, str]) -> str    # paso 9f (P2): la de la mejor variante, alta > media > baja > se cae
 # research/benchmarks.py (9c). Reciben series como argumento; no cargan datos
 align_daily(series: dict[str, pd.Series]) -> pd.DataFrame             # union de fechas, arrastre hacia adelante
 rebalanced_portfolio(closes: pd.DataFrame, weights: dict[str, float] | None, cost: CostSpec) -> pd.Series
@@ -354,7 +357,7 @@ Run(familia, variante, params, instrumento, spec: StrategySpec, ventana, trade_s
 run_one(run: Run, dfs: dict[str, pd.DataFrame], funding: pd.Series, cost: CostSpec) -> RunOutcome
     # sobre marcos ya cargados (la usa calibrate.py del paso 11c, con marcos sinteticos)
 RunOutcome(result: BacktestResult, metricas: dict, eventos_funding: int)
-    # eventos_funding: eventos de la ventana [trade_start, fin), con la misma regla de ventana que funding_by_candle
+    # eventos_funding: len(funding_events_in(eventos, trade_start, fin)): los de la ventana
 
 # Registro (H1 escribe, H2 lee): cada linea de corridas.jsonl con los campos de la seccion 4.
 # `metricas` = {"total": M, "long": M, "short": M, "long_sin_funding": M}
