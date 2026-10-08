@@ -359,7 +359,7 @@ def test_shipped_control_series_of_the_exploratorio():
     assert got == {
         "SP500": ("price", "control", None, 10, 1),
         "DTB3": ("yield", "control", None, 10, 1),
-        "CPIAUCSL": ("level", "control", None, 35, 45),
+        "CPIAUCSL": ("level", "control", None, 62, 45),
     }
 
 
@@ -367,7 +367,8 @@ def test_shipped_monthly_cpi_passes_the_frequency_check():
     """
     CPIAUCSL es mensual y va fechada el dia 1: el salto mas largo es de 31
     dias (enero a febrero, julio a agosto, diciembre a enero), dentro de su
-    `max_gap_days`. Un mes faltante (59 a 62 dias) no pasa.
+    `max_gap_days`. Un mes faltante (59 a 62 dias) pasa: FRED no publico el
+    de octubre de 2025. Dos seguidos (89 a 92 dias) no.
     """
     (cpi,) = [e for e in load_external(_CONFIG / "external.yaml") if e.symbol == "CPIAUCSL"]
     months = [date(y, m, 1) for y in range(1947, 2027) for m in range(1, 13)]
@@ -376,6 +377,14 @@ def test_shipped_monthly_cpi_passes_the_frequency_check():
         bars, series="fred:CPIAUCSL", daily_since=cpi.daily_since, max_gap_days=cpi.max_gap_days
     )
     assert (len(sel.bars), sel.rows_discarded) == (len(months), 0)
-    missing = [b for b in bars if b.date_ms != day_ms(date(2000, 6, 1))]
-    with pytest.raises(ExternalFrequencyError, match="61 dias entre 2000-05-01 y 2000-07-01"):
-        select_daily(missing, series="fred:CPIAUCSL", daily_since=None, max_gap_days=cpi.max_gap_days)
+    one = [b for b in bars if b.date_ms != day_ms(date(2025, 10, 1))]
+    sel = select_daily(one, series="fred:CPIAUCSL", daily_since=None, max_gap_days=cpi.max_gap_days)
+    assert (len(sel.bars), sel.rows_discarded) == (len(months) - 1, 0)
+    # El hueco mas largo de un solo mes es de 62 dias (julio y agosto): tambien pasa.
+    july = [b for b in bars if b.date_ms != day_ms(date(2000, 8, 1))]
+    assert len(select_daily(july, series="s", daily_since=None, max_gap_days=cpi.max_gap_days).bars) == len(
+        july
+    )
+    two = [b for b in bars if b.date_ms not in (day_ms(date(2000, 6, 1)), day_ms(date(2000, 7, 1)))]
+    with pytest.raises(ExternalFrequencyError, match="92 dias entre 2000-05-01 y 2000-08-01"):
+        select_daily(two, series="fred:CPIAUCSL", daily_since=None, max_gap_days=cpi.max_gap_days)
