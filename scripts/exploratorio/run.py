@@ -15,6 +15,13 @@ SEPARA CARGAR DE CORRER
   de inicio, corre, escribe los trades y la linea de fin (`registro.py`).
   Ninguna corrida sobre datos reales sin registro.
 
+TRADE_START
+-----------
+Toda etapa trae `run.trade_start` como fecha, salvo crossval (paso 10b): trae
+`trade_start=None` y `warmup_bars`, y `resolve_trade_start` lo resuelve como la
+vela numero `warmup_bars` (contando desde 0) de la base cargada. El motor, el
+funding, las metricas, los huecos y el registro usan el resuelto.
+
 FUNDING (1.3, M8)
 -----------------
 Una sola variable de eventos por corrida, la misma para `run_backtest` y para
@@ -183,12 +190,32 @@ def funding_coverage(events: pd.Series, start: pd.Timestamp, end: pd.Timestamp) 
     return len(inside), (marks[1:] - marks[:-1]).max()
 
 
-def _check_funding(run: Run, funding: object) -> pd.Series:
+def resolve_trade_start(run: Run, dfs: Mapping[str, pd.DataFrame]) -> pd.Timestamp:
+    """
+    La primera vela que puede abrir. `run.trade_start` si es fecha; si es None
+    (crossval, paso 10b), la vela numero `run.warmup_bars` (contando desde 0)
+    de la base cargada. `ValueError` si falta la base o si tiene `warmup_bars`
+    velas o menos (no queda ninguna para operar).
+    """
+    if run.trade_start is not None:
+        return run.trade_start
+    if run.base_tf not in dfs:
+        raise ValueError(f"{run.spec.strategy_id}: falta la base {run.base_tf} en los marcos")
+    index = dfs[run.base_tf].index
+    if len(index) <= run.warmup_bars:
+        raise ValueError(
+            f"{run.spec.strategy_id}: la serie tiene {len(index)} velas de {run.base_tf} y el warmup pide "
+            f"{run.warmup_bars}: no queda ninguna para operar"
+        )
+    return pd.Timestamp(index[run.warmup_bars])
+
+
+def _check_funding(run: Run, funding: object, trade_start: pd.Timestamp) -> pd.Series:
     """
     La serie de eventos de la corrida, validada (1.3). Vacia solo si el
     instrumento no tiene `serie_funding` (el pre-registro lo exige para los de
     `no_funding` y solo para ellos); si la tiene, sin tramos de mas de 8 h 5 min
-    sin evento entre `trade_start` y el fin de la ventana.
+    sin evento entre `trade_start` (el resuelto) y el fin de la ventana.
     """
     events = _as_events(funding)
     _, fin = run.ventana
@@ -203,14 +230,14 @@ def _check_funding(run: Run, funding: object) -> pd.Series:
             f"{run.instrumento} ({run.serie_funding}): serie de funding vacia. Solo se acepta para los "
             f"instrumentos de no_funding (1.3)"
         )
-    _, worst = funding_coverage(events, run.trade_start, fin)
+    _, worst = funding_coverage(events, trade_start, fin)
     if worst > FUNDING_MAX_GAP:
-        inside = funding_events_in(events, run.trade_start, fin)
-        marks = pd.DatetimeIndex([run.trade_start]).append(inside.index).append(pd.DatetimeIndex([fin]))
+        inside = funding_events_in(events, trade_start, fin)
+        marks = pd.DatetimeIndex([trade_start]).append(inside.index).append(pd.DatetimeIndex([fin]))
         k = int(np.argmax((marks[1:] - marks[:-1]).to_numpy()))
         raise ValueError(
             f"{run.instrumento} ({run.serie_funding}): {worst} sin eventos de funding entre {marks[k]} y "
-            f"{marks[k + 1]}, dentro de la ventana [{run.trade_start}, {fin}); el maximo es "
+            f"{marks[k + 1]}, dentro de la ventana [{trade_start}, {fin}); el maximo es "
             f"{FUNDING_MAX_GAP} (regla de 1.3)"
         )
     return events
@@ -299,8 +326,10 @@ def run_one(run: Run, dfs: dict[str, pd.DataFrame], funding: pd.Series, cost: Co
               corrida: la usan el motor y el exceso de timing.
     cost    : costo por lado.
 
-    `ValueError` si el funding no cumple 1.3 o faltan timeframes; `Anomalia`
-    si el motor cuenta `conflicts > 0`.
+    Con `run.trade_start` None (crossval), el inicio sale de
+    `resolve_trade_start`. `ValueError` si el funding no cumple 1.3, faltan
+    timeframes o la base no alcanza el warmup; `Anomalia` si el motor cuenta
+    `conflicts > 0`.
     """
     strategy = resolve(run.spec)
     if strategy.base_tf != run.base_tf:
@@ -308,12 +337,11 @@ def run_one(run: Run, dfs: dict[str, pd.DataFrame], funding: pd.Series, cost: Co
     missing = sorted(set(strategy.warmup_reqs) - set(dfs))
     if missing:
         raise ValueError(f"{run.spec.strategy_id}: faltan los timeframes {missing} en los marcos")
-    events = _check_funding(run, funding)
+    trade_start = resolve_trade_start(run, dfs)
+    events = _check_funding(run, funding, trade_start)
     _, fin = run.ventana
     frames = {tf: df.copy(deep=False) for tf, df in dfs.items()}
-    result = run_backtest(
-        strategy, frames, cost, exposure=EXPOSURE, trade_start=run.trade_start, funding=events
-    )
+    result = run_backtest(strategy, frames, cost, exposure=EXPOSURE, trade_start=trade_start, funding=events)
     if result.conflicts > 0:
         raise Anomalia(
             f"{run.spec.strategy_id}: conflicts={result.conflicts} (entradas de los dos lados en la misma "
@@ -321,9 +349,9 @@ def run_one(run: Run, dfs: dict[str, pd.DataFrame], funding: pd.Series, cost: Co
             result,
         )
     if len(result.equity) == 0:
-        raise ValueError(f"{run.spec.strategy_id}: ninguna vela desde trade_start {run.trade_start}")
+        raise ValueError(f"{run.spec.strategy_id}: ninguna vela desde trade_start {trade_start}")
     candle = pd.Timedelta(milliseconds=timeframe_ms(run.base_tf))
-    applied = len(funding_events_in(events, run.trade_start, fin))
+    applied = len(funding_events_in(events, trade_start, fin))
     metricas = build_metricas(run.variante, result, frames[run.base_tf], events, cost, candle)
     return RunOutcome(result=result, metricas=metricas, eventos_funding=applied)
 
@@ -525,7 +553,10 @@ def _join(*notes: str | None) -> str | None:
     return "; ".join(kept) if kept else None
 
 
-def start_fields(job: Job, prereg: Preregistro, user_nota: str | None) -> dict:
+def start_fields(
+    job: Job, prereg: Preregistro, user_nota: str | None, trade_start: pd.Timestamp | None
+) -> dict:
+    """Campos de la linea de inicio. `trade_start`: el resuelto (`resolve_trade_start`)."""
     run = job.run
     auto = None
     if run.instrumento in prereg.no_funding:
@@ -542,7 +573,7 @@ def start_fields(job: Job, prereg: Preregistro, user_nota: str | None) -> dict:
         "serie_funding": run.serie_funding,
         "tf": run.base_tf,
         "ventana": list(run.ventana),
-        "trade_start": run.trade_start,
+        "trade_start": trade_start,
         "on_gap": run.on_gap,
         "costo": _costo(job.cost),
         "exposure": EXPOSURE,
@@ -551,19 +582,19 @@ def start_fields(job: Job, prereg: Preregistro, user_nota: str | None) -> dict:
     }
 
 
-def gap_fields(run: Run, loaded: Loaded, trades: list[dict]) -> dict:
+def gap_fields(run: Run, loaded: Loaded, trades: list[dict], trade_start: pd.Timestamp) -> dict:
     """
-    velas_incompletas: velas base desde `trade_start` con `n_base` menor que el
-    de una vela completa. trades_junto_a_hueco: trades cuyo tramo, de la
-    apertura de la vela de entrada a la hora del fill de salida, queda a menos
-    de 3 velas base de un hueco de 1m. Null en las series externas (no pasan por
-    la deteccion de huecos de 1m).
+    velas_incompletas: velas base desde `trade_start` (el resuelto) con
+    `n_base` menor que el de una vela completa. trades_junto_a_hueco: trades
+    cuyo tramo, de la apertura de la vela de entrada a la hora del fill de
+    salida, queda a menos de 3 velas base de un hueco de 1m. Null en las series
+    externas (no pasan por la deteccion de huecos de 1m).
     """
     if loaded.gaps is None:
         return {"velas_incompletas": None, "trades_junto_a_hueco": None}
     base = loaded.frames[run.base_tf]
     full = timeframe_ms(run.base_tf) // BASE_STEP_MS
-    in_window = base.index >= run.trade_start
+    in_window = base.index >= trade_start
     incomplete = int(((base["n_base"].to_numpy() < full) & in_window).sum())
     candle = pd.Timedelta(milliseconds=timeframe_ms(run.base_tf))
     reach = GAP_NEIGHBORHOOD_CANDLES * candle
@@ -611,7 +642,11 @@ def execute(
         loaded = loader.load(group[0].run, timeframes)
         for job in group:
             run = job.run
-            fields = start_fields(job, prereg, user_nota)
+            try:
+                trade_start = resolve_trade_start(run, loaded.frames)
+            except ValueError:
+                trade_start = None  # run_one levanta el mismo error y queda en la linea de fin
+            fields = start_fields(job, prereg, user_nota, trade_start)
             run_id = reg.inicio(**fields)
             try:
                 outcome = run_one(run, loaded.frames, loaded.funding, job.cost)
@@ -633,7 +668,7 @@ def execute(
                 run_id,
                 trades=result.trades,
                 **fields,
-                **gap_fields(run, loaded, result.trades),
+                **gap_fields(run, loaded, result.trades, trade_start),
                 trades_hash=trades_hash(result.trades),
                 eventos_funding=outcome.eventos_funding,
                 conflicts=result.conflicts,

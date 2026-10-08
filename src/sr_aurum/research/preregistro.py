@@ -35,17 +35,23 @@ VENTANAS
 - chicas: `[inicio, fin)`, trades desde `inicio` mas el warmup del centro, en
   velas (el perpetuo no tiene huecos). Mientras falte `inicio` en el YAML
   (paso 10, segundo commit, en la PC), `runs("chicas", ...)` es `ValueError`.
-- crossval: pendiente (consulta del frente G): el warmup del centro en barras
-  de dias habiles no se traduce a una fecha sin la serie. `runs("crossval",
-  ...)` es `ValueError` mientras `validacion_cruzada.ventanas` sea null.
+- crossval: `[carga, fin)`, con `carga` (`validacion_cruzada.carga`) anterior a
+  toda serie: se carga la serie entera hasta el corte. El pre-registro fija la
+  regla, no la fecha (opcion A de Santi, paso 10b): en estas series diarias de
+  dias habiles el warmup en barras no se traduce a una fecha sin mirar la
+  serie, asi que el `Run` trae `trade_start=None` y `warmup_bars` = el warmup
+  del centro en velas de la base, y quien corre opera desde la vela numero
+  `warmup_bars` (contando desde 0) de lo cargado en la base. Es la unica etapa
+  asi; las demas traen `trade_start` fecha y `warmup_bars=None`.
 
 Al cargar se verifica, para cada (familia, instrumento de busqueda), que
 `carga + warmup de la peor celda <= desde < corte_interno < fin <= corte`, con
 el warmup de la peor celda de las dos variantes (en barras de calendario: en las
 series diarias de dias habiles es una condicion necesaria, no la cuenta exacta).
 
-Fuera de 2.1 (aditivo, lo necesita el reporte): `crossval_series`,
-`currencies` y `crossval_min_trades`.
+Fuera de 2.1 (aditivo, lo necesita el reporte): `crossval_family`,
+`crossval_series`, `currencies` (alias `crossval_currencies`) y
+`crossval_min_trades`; en `Run`, `warmup_bars`.
 """
 
 from __future__ import annotations
@@ -205,7 +211,12 @@ class _Crossval(_Strict):
     min_trades: StrictInt = Field(ge=1)
     series: tuple[str, ...] = Field(min_length=1)
     monedas: tuple[str, ...]
-    ventanas: None  # pendiente: ver el docstring del modulo
+    carga: datetime  # anterior a toda serie: la primera barra real la da la serie (docstring del modulo)
+
+    @field_validator("carga", mode="before")
+    @classmethod
+    def _fecha(cls, v: object) -> datetime:
+        return _utc(v).to_pydatetime()
 
 
 class _Yaml(_Strict):
@@ -296,9 +307,13 @@ class Run:
     Una corrida pre-registrada (seccion 2.1). `params`: {parametro: valor}.
     `ventana`: (inicio, fin), el rango [inicio, fin) que se carga, warmup
     incluido, en `pd.Timestamp` UTC; fin <= corte. `trade_start`: primera vela
-    que puede abrir (M6). `serie_precio`: "<venue>:<SYMBOL>" o
-    "<source>:<symbol>"; `serie_funding`: "usdm_perp:<SYMBOL>" o None
+    que puede abrir (M6), o None en crossval. `serie_precio`: "<venue>:<SYMBOL>"
+    o "<source>:<symbol>"; `serie_funding`: "usdm_perp:<SYMBOL>" o None
     (instrumento en `no_funding`). `on_gap`: "raise" o "allow" (1.5).
+    `warmup_bars`: solo en crossval (con `trade_start=None`): se opera desde la
+    vela numero `warmup_bars` (contando desde 0) de lo cargado en la base, que
+    resuelve quien corre (paso 10b). Uno y solo uno de `trade_start` y
+    `warmup_bars` es None; si no, `ValueError`.
     """
 
     familia: str
@@ -307,13 +322,29 @@ class Run:
     instrumento: str
     spec: StrategySpec
     ventana: tuple[pd.Timestamp, pd.Timestamp]
-    trade_start: pd.Timestamp
+    trade_start: pd.Timestamp | None
     etapa: str
     cell: Cell
     base_tf: str
     serie_precio: str
     serie_funding: str | None
     on_gap: str
+    warmup_bars: int | None = None
+
+    def __post_init__(self) -> None:
+        if (self.trade_start is None) == (self.warmup_bars is None):
+            raise ValueError(
+                f"{self.spec.strategy_id} ({self.etapa}): trade_start {self.trade_start} y warmup_bars "
+                f"{self.warmup_bars}: uno y solo uno tiene que ser None"
+            )
+        if self.warmup_bars is not None and (
+            isinstance(self.warmup_bars, bool)
+            or not isinstance(self.warmup_bars, int)
+            or self.warmup_bars < 1
+        ):
+            raise ValueError(
+                f"{self.spec.strategy_id}: warmup_bars {self.warmup_bars!r} no es un entero >= 1"
+            )
 
 
 @dataclass(frozen=True)
@@ -325,6 +356,7 @@ class _Template:
     riesgo: dict
     base_tf: str
     warmup: pd.Timedelta  # el mayor, entre timeframes, de velas de warmup por duracion
+    warmup_reqs: dict  # {timeframe: velas de warmup}, el de `resolve`
 
 
 def _fmt(value: Any) -> str:
@@ -353,8 +385,10 @@ class Preregistro:
     cost              : costo por lado (15 bps); cost_sensitivity: 30 bps.
     families          : ("H1", ..., "H5").
     no_funding        : instrumentos que aceptan una serie de funding vacia.
+    crossval_family   : la familia de la validacion cruzada ("H1").
     crossval_series   : las 13 series de validacion cruzada de H1, en orden.
-    currencies        : las que son monedas (un voto en la segunda cuenta).
+    currencies        : las que son monedas (un voto en la segunda cuenta);
+                        `crossval_currencies` es el mismo conjunto.
     crossval_min_trades : trades para que una serie de validacion cruzada cuente.
     """
 
@@ -369,8 +403,10 @@ class Preregistro:
         )
         self.families: tuple[str, ...] = tuple(raw.familias)
         self.no_funding: frozenset[str] = frozenset(raw.no_funding)
+        self.crossval_family: str = raw.validacion_cruzada.familia
         self.crossval_series: tuple[str, ...] = raw.validacion_cruzada.series
         self.currencies: frozenset[str] = frozenset(raw.validacion_cruzada.monedas)
+        self.crossval_currencies: frozenset[str] = self.currencies
         self.crossval_min_trades: int = raw.validacion_cruzada.min_trades
         self._axes = {f: tuple(_axis(f, e) for e in raw.familias[f].grilla) for f in self.families}
         self._templates: dict[tuple[str, str, Cell], _Template] = {}
@@ -442,13 +478,28 @@ class Preregistro:
         warmup = max(
             pd.Timedelta(milliseconds=n * timeframe_ms(tf)) for tf, n in resolved.warmup_reqs.items()
         )
-        template = _Template(params, trees, riesgo, resolved.base_tf, warmup)
+        template = _Template(params, trees, riesgo, resolved.base_tf, warmup, dict(resolved.warmup_reqs))
         self._templates[key] = template
         return template
 
     def worst_warmup(self, familia: str) -> pd.Timedelta:
         """El warmup de la peor celda de la grilla, en las dos variantes, como duracion."""
         return max(self._template(familia, v, c).warmup for v in VARIANTES for c in self.cells(familia))
+
+    def warmup_bars(self, familia: str, variante: str, cell: Cell) -> int:
+        """
+        El warmup de una celda en velas de la base. Solo si todo el warmup es de
+        la base (H1: todo 1d): en series de dias habiles un warmup de otro
+        timeframe no se cuenta en velas de la base sin mirar la serie.
+        """
+        t = self._template(familia, variante, cell)
+        others = sorted(tf for tf, n in t.warmup_reqs.items() if tf != t.base_tf and n > 0)
+        if others:
+            raise ValueError(
+                f"{familia} {variante} {cell!r}: warmup en {others}, fuera de la base {t.base_tf}; "
+                f"no se cuenta en velas de la base"
+            )
+        return int(t.warmup_reqs[t.base_tf])
 
     def _run(
         self,
@@ -458,7 +509,8 @@ class Preregistro:
         cell: Cell,
         instrumento: str,
         ventana: tuple[pd.Timestamp, pd.Timestamp],
-        trade_start: pd.Timestamp,
+        trade_start: pd.Timestamp | None,
+        warmup_bars: int | None = None,
     ) -> Run:
         t = self._template(familia, variante, cell)
         inst = self._raw.instrumentos[instrumento]
@@ -475,7 +527,19 @@ class Preregistro:
             **t.trees,
         )
         inicio, fin = ventana
-        if not (inicio <= trade_start < fin <= self._cutoff):
+        # Solo crossval resuelve el inicio al correr (paso 10b); las demas lo traen como fecha.
+        if (etapa == "crossval") != (trade_start is None) or (trade_start is None) == (warmup_bars is None):
+            raise ValueError(
+                f"{strategy_id} ({etapa}): trade_start {trade_start} y warmup_bars {warmup_bars} no son "
+                f"coherentes: solo crossval trae trade_start None, y entonces warmup_bars"
+            )
+        if trade_start is None:
+            if not (inicio < fin <= self._cutoff):
+                raise ValueError(
+                    f"{strategy_id} ({etapa}): ventana [{inicio}, {fin}) no cumple inicio < fin <= corte "
+                    f"({self._cutoff})"
+                )
+        elif not (inicio <= trade_start < fin <= self._cutoff):
             raise ValueError(
                 f"{strategy_id} ({etapa}): ventana [{inicio}, {fin}) con trade_start {trade_start} "
                 f"no cumple inicio <= trade_start < fin <= corte ({self._cutoff})"
@@ -494,6 +558,7 @@ class Preregistro:
             serie_precio=inst.serie_precio,
             serie_funding=inst.serie_funding,
             on_gap=inst.on_gap,
+            warmup_bars=warmup_bars,
         )
 
     # --- Corridas (2.1) -------------------------------------------------------------------------
@@ -557,11 +622,16 @@ class Preregistro:
                         ventana = (inicio, self._fin)
                         out.append(self._run(etapa, familia, variante, cell, inst, ventana, inicio + warmup))
             return out
-        # crossval
-        raise ValueError(
-            "faltan las ventanas de la validacion cruzada (validacion_cruzada.ventanas en "
-            "exploratorio.yaml): consulta pendiente del frente G"
-        )
+        # crossval: la serie entera hasta el corte; se opera desde la vela `warmup_bars` (paso 10b).
+        cv = self._raw.validacion_cruzada
+        ventana = (pd.Timestamp(cv.carga), self._fin)
+        out = []
+        for (familia, variante), chosen in selected:
+            for cell in chosen:
+                bars = self.warmup_bars(familia, variante, cell)
+                for inst in cv.series:
+                    out.append(self._run(etapa, familia, variante, cell, inst, ventana, None, bars))
+        return out
 
     def _selected(self, etapa: str, cells: object) -> list[tuple[tuple[str, str], list[Cell]]]:
         if cells is None:
@@ -675,6 +745,8 @@ def _check(raw: _Yaml, cutoff: pd.Timestamp) -> None:
         )
     if len(set(cv.monedas)) != len(cv.monedas) or not set(cv.monedas) <= set(cv.series):
         raise ValueError("validacion_cruzada.monedas: sin repetidas y todas entre las series")
+    if not pd.Timestamp(cv.carga) < fin:
+        raise ValueError(f"validacion_cruzada.carga: {cv.carga} no es anterior a fin ({fin})")
 
 
 def load_preregistro(path: str | Path) -> Preregistro:

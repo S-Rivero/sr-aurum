@@ -254,13 +254,18 @@ chicas:
 # "Monedas" de external.yaml, que en la segunda cuenta son un solo voto (con el
 # resto, 8 votos como maximo).
 #
-# PENDIENTE (consulta del frente G): `ventanas`. 1.1 pide una sola ventana desde
-# la primera barra de cada serie mas el warmup del centro; en estas series
-# diarias de dias habiles el warmup en barras no se traduce a una fecha sin la
-# serie. Mientras sea null, runs("crossval") falla.
+# carga: una sola fecha, anterior a toda serie, para las 13. 1.1 pide una sola
+# ventana desde la primera barra de cada serie mas el warmup del centro; en
+# estas series diarias de dias habiles ese warmup en barras no se traduce a una
+# fecha sin mirar la serie, y depende del centro (paso 14a). Por eso aca se fija
+# la regla, no la fecha (opcion A de Santi, paso 10b): cada corrida carga
+# [carga, fin), la serie entera hasta el corte (la primera barra real la da la
+# serie), y opera desde la barra numero warmup_bars (contando desde 0) de lo
+# cargado en la vela base, con warmup_bars = el warmup del centro en velas de
+# la base (en H1, todo 1d). Lo resuelve el codigo que corre, una sola vez.
 validacion_cruzada:
   familia: H1
   min_trades: 20
   series: [DCOILBRENTEU, DHHNGSP, DEXUSEU, DEXJPUS, DEXUSUK, DTWEXBGS, DEXCAUS, DEXSZUS, NIKKEI225, NASDAQCOM, ^DAX, ^FTM, XAGUSD]
   monedas: [DEXUSEU, DEXJPUS, DEXUSUK, DTWEXBGS, DEXCAUS, DEXSZUS]
-  ventanas: null
+  carga: 1900-01-01T00:00:00Z

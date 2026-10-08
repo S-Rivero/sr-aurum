@@ -421,11 +421,69 @@ def test_small_caps_fail_while_their_windows_are_missing(prereg):
         prereg.runs("chicas", {("H5", "long"): [(40, 2.5, 0.05)]})
 
 
-def test_crossval_fails_while_its_windows_are_missing(prereg):
-    with pytest.raises(ValueError, match="validacion cruzada"):
-        prereg.runs("crossval", {("H1", "long"): [(10, 100)]})
+def test_crossval_is_only_for_its_family(prereg):
+    assert prereg.crossval_family == "H1"
+    assert prereg.crossval_currencies == CURRENCIES
     with pytest.raises(ValueError, match="familia"):
         prereg.runs("crossval", {("H2", "long"): [(60, 25, 0.08)]})
+
+
+# Validacion cruzada (paso 10b, opcion A): la regla, no la fecha. Se carga la serie entera hasta el
+# corte y se opera desde la vela `warmup_bars` de lo cargado; H1 pide 8 x S velas de 1d.
+CROSSVAL_LOAD = _ts("1900-01-01")
+
+
+def test_crossval_runs_load_the_whole_series_and_carry_the_center_warmup_in_bars(prereg):
+    centers = {("H1", "long"): [(10, 50)], ("H1", "both"): [(20, 200)]}
+    runs = prereg.runs("crossval", centers)
+    assert len(runs) == 2 * len(CROSSVAL)
+    assert [(r.variante, r.instrumento) for r in runs] == [
+        *(("long", s) for s in CROSSVAL),
+        *(("both", s) for s in CROSSVAL),
+    ]
+    for run in runs:
+        assert run.etapa == "crossval"
+        assert run.familia == "H1"
+        assert run.cell == centers[("H1", run.variante)][0]
+        assert run.ventana == (CROSSVAL_LOAD, CUTOFF)
+        assert run.trade_start is None
+        assert run.warmup_bars == {50: 400, 200: 1600}[run.params["S"]]
+        assert run.warmup_bars == resolve(run.spec).warmup_reqs["1d"]
+        assert run.base_tf == "1d"
+        assert run.serie_funding is None
+        assert run.serie_precio.split(":")[0] in ("fred", "stooq")
+        assert run.spec.market == {"long": "spot", "both": "usdm_perp"}[run.variante]
+        assert run.on_gap == "allow"
+    with pytest.raises(ValueError, match="solo el centro"):
+        prereg.runs("crossval", {("H1", "long"): [(10, 50), (10, 100)]})
+
+
+def test_only_crossval_resolves_trade_start_at_run_time(prereg, discovery):
+    others = [
+        *discovery,
+        *prereg.runs("verificacion", {("H1", "long"): [(10, 100)], ("H2", "both"): [(60, 25, 0.08)]}),
+    ]
+    for run in others:
+        assert run.warmup_bars is None
+        assert isinstance(run.trade_start, pd.Timestamp)
+
+
+def test_an_incoherent_run_is_rejected(prereg, discovery):
+    run = prereg.runs("crossval", {("H1", "long"): [(10, 50)]})[0]
+    with pytest.raises(ValueError, match="warmup_bars"):
+        dataclasses.replace(run, warmup_bars=None)  # sin fecha ni barras
+    with pytest.raises(ValueError, match="warmup_bars"):
+        dataclasses.replace(discovery[0], warmup_bars=400)  # fecha y barras
+    with pytest.raises(ValueError, match="warmup_bars"):
+        dataclasses.replace(run, warmup_bars=0)
+    # Desde el pre-registro: crossval sin barras, u otra etapa sin fecha.
+    args = ("H1", "long", (10, 50), "XAUUSD", (CROSSVAL_LOAD, CUTOFF))
+    with pytest.raises(ValueError, match="coherentes"):
+        prereg._run("crossval", *args, None, None)
+    with pytest.raises(ValueError, match="coherentes"):
+        prereg._run("verificacion", *args, None, 400)
+    with pytest.raises(ValueError, match="coherentes"):
+        prereg._run("crossval", *args, _ts("1990-01-01"), None)
 
 
 def test_run_is_frozen(discovery):
@@ -512,6 +570,11 @@ MALFORMED = {
     "largo y corto en spot": _set(("instrumentos", "PAXGUSDT", "market", "both"), "spot"),
     "serie de una fuente desconocida": _set(("instrumentos", "XAUUSD", "serie_precio"), "csv:XAUUSD"),
     "moneda que no es serie": _set(("validacion_cruzada", "monedas"), ["DEXUSEU", "EURUSDT"]),
+    "falta la carga de la validacion cruzada": _drop(("validacion_cruzada", "carga")),
+    "carga de la validacion cruzada sin zona": _set(("validacion_cruzada", "carga"), "1900-01-01T00:00:00"),
+    "carga de la validacion cruzada pasado el fin": _set(
+        ("validacion_cruzada", "carga"), pd.Timestamp("2023-10-01T00:00:00Z").to_pydatetime()
+    ),
     "falta una chica": _drop(("chicas", "inicio", "XRPUSDT")),
     "chica pasada el fin": _set(
         ("chicas", "inicio", "SOLUSDT"), pd.Timestamp("2023-10-01T00:00:00Z").to_pydatetime()
