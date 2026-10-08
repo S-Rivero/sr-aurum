@@ -454,6 +454,61 @@ choose_centers(lines: list[dict], prereg: Preregistro) -> dict[tuple[str, str], 
 variant_inputs(lines, prereg, familia, variante, center: Cell) -> dict    # el `inputs` de evaluate_variant
 ```
 
+**Extension de 2.1 para D1 a D3** (PM, 2026-10-08, antes de lanzar los frentes).
+Santi aprobo la opcion (a) de las tres consultas de
+`docs/research/exploratorio/DECISIONES_TANDA2.md`. Son nombres y formas: no
+tocan familias, grillas, ventanas ni umbrales, y ningun resultado cambia.
+
+```
+# research/plateau.py (D3)
+counting_neighbors(grid, cell, *, inert: set[str] = frozenset()) -> list[Cell]
+    # las vecinas de `cell` que cuentan: las de neighbors(grid, cell), en ese orden, sin las que
+    # estan a lo largo de un eje de `inert`. Es la lista del criterio 2 y la de la mediana
+neighborhood_median(grid, values, cell, *, inert=frozenset()) -> float
+    # `values` puede ser parcial: alcanza con `cell` y sus counting_neighbors. Una clave que no es
+    # celda de la grilla es ValueError, y una celda necesaria que falta, tambien. Lo que haya en las
+    # demas celdas no cambia el resultado. choose_center sigue pidiendo la grilla completa
+
+# scripts/exploratorio/report.py y tests/test_exploratorio_integration.py (D3): usan
+# counting_neighbors y la mediana parcial; se va el relleno de `_partial_median`. `report._axis_of`
+# se queda: lo usa calibrate.py
+
+# scripts/exploratorio/report.py (D2): subcomando `aprobadas --etapa {crossval,chicas}`
+#   escribe docs/research/exploratorio/aprobadas_<etapa>.json con la forma de centros.json
+#   ({"H2/long": [30, 25, 0.08] o null}): una clave por (familia, variante) del pre-registro, con su
+#   centro si la variante sigue a esa etapa y null si no. run.py lo lee con --centros, sin cambios.
+#   crossval: las variantes de Preregistro.crossval_family con centro que cumplen los otros cinco
+#     criterios en el oro (las que el tablero marca "pendiente").
+#   chicas: las variantes con decision.variant_passes del tablero (en H1, con la validacion cruzada
+#     ya corrida).
+#   No decide nada propio: la regla es la de decision.py sobre el mismo tablero del reporte. Falla,
+#   como `reporte`, si los centros recalculados difieren de centros.json
+
+# D1, retorno real (seccion 4). M suma `cagr_real`: el CAGR del equity deflactado con
+#   research/benchmarks.deflate(equity, ipc). Es una metrica de equity: va donde va `cagr` ("total" y
+#   "long_sin_funding", y el "total" de las lineas de benchmark) y null donde las de equity van null.
+# scripts/exploratorio/run.py:
+#   run_one(run, dfs, funding, cost, cpi: pd.Series | None = None) -> RunOutcome
+#   con cpi=None, `cagr_real` es null (calibrate.py no cambia). El runner carga el IPC una vez
+#   (`fred:CPIAUCSL`, por research/holdout.py, indexado por disponibilidad como pide `deflate`) y lo
+#   pasa a toda corrida y a los benchmarks. Si el IPC no tiene valor publicado al empezar la ventana,
+#   `cagr_real` es null y la linea lo anota: no frena la corrida (es informativo)
+# scripts/exploratorio/report.py: donde muestra `cagr` suma la columna "CAGR real"; una linea sin
+#   la clave se muestra con "-"
+```
+
+| Paso | Contenido | Frente y archivos | Test que lo cubre |
+|---|---|---|---|
+| 9g | D3: `counting_neighbors` y la mediana con dict parcial | P: `research/plateau.py`, `tests/test_research_plateau.py` | `test_research_plateau.py` |
+| 11d | D1: `cagr_real` en el runner y en los benchmarks | R: `scripts/exploratorio/run.py`, `scripts/exploratorio/benchmarks.py` | a mano, con `--prueba` sobre una base sintetica; el estatico del sello |
+| 11e | D3 en el reporte y en el test de integracion | T: `scripts/exploratorio/report.py`, `tests/test_exploratorio_integration.py` | `test_exploratorio_integration.py`; a mano contra un registro sintetico |
+| 11f | D2: subcomando `aprobadas` | T: `scripts/exploratorio/report.py` | a mano contra un registro sintetico |
+| 11g | D1: columna "CAGR real" | T: `scripts/exploratorio/report.py` | a mano contra un registro sintetico |
+
+P no comparte archivos con nadie y puede ir junto con 10c y 10d. R y T van
+despues de 10d (tocan `run.py` y `report.py`, igual que las familias nuevas),
+en paralelo entre si; T necesita 9g integrado.
+
 ## 3. Sello del holdout
 
 **Es el paso 1 y lo primero que se integra (6.1), antes que codigo del motor.**
@@ -500,7 +555,7 @@ descubrimiento** (paso 12), para que se vea que gate enfrenta cada ventana.
 | Regla trivial, destacada | Solo largo, BTC spot: `buy: sma_above(1d, 200)`, `sell: sma_cross_down(1d, 200)`, mismo motor y costos, parametros fijos, no suma al N. **Se corre una sola vez sobre toda la historia pre-corte de BTC spot y su equity se recorta a cada ventana** (re-basado a 1 al empezar): con M1 una condicion ya prendida no entra, y corrida ventana por ventana quedaria casi plana en las que empiezan en plena suba | `spot BTCUSDT` 1d |
 | Solo el filtro (H3 y H4), informativo | Una corrida por centro e instrumento, en su misma ventana: `buy: sma_above(1d, P)`, `sell: sma_cross_down(1d, P)` (el `P` del centro en H3; 50 en H4), y en "largo y corto" tambien su espejo (`sma_below`, `sma_cross_up`). El exceso de timing no separa el filtro diario del gatillo: en una ventana con alza y baja el filtro solo ya da exceso positivo, y esta corrida muestra cuanto es de cada uno. Se corre en el paso 14b; no suma al N ni decide | la del centro |
 | Retorno real (columna) | CAGR deflactado con `CPIAUCSL` (llega revisado: se declara) | `external.db`, nueva |
-| Series nuevas (S13) | En `config/data/external.yaml`, con `role: control` y cero cambios en el codigo: `SP500` (`price`), `DTB3` (`yield`) y `CPIAUCSL` (`level`, mensual, `max_gap_days: 35`, `publication_lag_days: 45`) | FRED |
+| Series nuevas (S13) | En `config/data/external.yaml`, con `role: control` y cero cambios en el codigo: `SP500` (`price`), `DTB3` (`yield`) y `CPIAUCSL` (`level`, mensual, `max_gap_days: 62` desde el 2026-10-08: FRED no tiene octubre de 2025; era 35, `publication_lag_days: 45`) | FRED |
 
 ## 5. Umbrales de decision
 
@@ -743,6 +798,15 @@ pide tambien la EMA). **H7**, cruce de medias en cripto: "que siempre este en
 mercado acompañando la tendencia", en 4h. Aprobadas "asi" las dos, sabiendo
 que son parientes de H2 y que cada familia suma una chance de falsa alarma que
 la calibracion no midio. El PM sugirio que H7 sea la ultima que se suma.
+
+**Consultas de la tanda 2 y el IPC, 2026-10-08** [SANTI]: "todo con lo
+recomendado". D1 (a): el runner calcula el retorno real. D2 (a): el reporte
+escribe la lista de variantes aprobadas. D3 (a): la vecindad parcial y las
+vecinas que cuentan pasan a `plateau.py`. Contratos y pasos en la "Extension
+de 2.1 para D1 a D3". IPC: `max_gap_days` de `CPIAUCSL` pasa de 35 a 62 (FRED
+no tiene octubre de 2025; ese mes es posterior al corte). D4 (la validacion
+cruzada del oro contando velas) queda como esta hasta que el PM se la vuelva a
+explicar a Santi, antes del paso 15.
 
 Lo que la calibracion deja dicho para leer el resultado: aun sin el criterio 2,
 el GO sintetico con edge moderado es 54%. La vara encuentra un edge moderado
