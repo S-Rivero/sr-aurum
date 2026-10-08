@@ -91,7 +91,11 @@ fixtures. Ver "Qué no se puede hacer acá".
 3. `docs/research/EXPLORATORIO_DISENO.md` (v0.5, aprobado): sección 0, **2.1
    con su "Extensión de 2.1 para la tanda 2"** (los contratos del pre-registro,
    el runner, el registro y el reporte), 5 (umbrales), 6 y 6.1, 9 y 10.
-4. `docs/research/exploratorio/CALIBRACION.md`: lo que Santi tiene que decidir.
+4. **`docs/research/exploratorio/RESUMEN_2026-10-08.md`**: el machete de las
+   familias con nombres (H1 a H5 no le dicen nada a Santi sin él: **hablale con
+   los nombres**, por ejemplo "tendencia con ADX" y no "H2"), el resumen de la
+   calibración y lo que queda por decidir y hacer. El detalle está en
+   `docs/research/exploratorio/CALIBRACION.md`.
 5. `docs/research/exploratorio/DECISIONES_TANDA2.md`: consultas abiertas (D1 a
    D4) y lecturas del contrato que tomaron los frentes de la tanda 2.
 6. `.claude/skills/planificar-tramos/SKILL.md`: cómo se planifica un tramo con
