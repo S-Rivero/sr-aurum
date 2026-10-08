@@ -1,11 +1,13 @@
-# Research exploratorio: diseño y pre-registro (v0.5)
+# Research exploratorio: diseño y pre-registro (v0.6)
 
 Plan del research de `docs/research/PROPUESTA_EXPLORATORIO.md` (el mandato).
 El `strategy-validator` no aprobo la v0.1 (commit `8042532`) ni la v0.4; sus dos
 reportes estan en `docs/reportes_agentes/strategy-validator/`
 (`REPORTE_VALIDACION_EXPLORATORIO_PLAN_v0.1.md` y el mismo nombre con `v0.4`).
 Esta version incorpora los dos y las decisiones de Santi del 2026-10-06 (A1 a
-A14). **Estado: aprobado por Santi el 2026-10-07 (paso 0).** Sin tercera pasada
+A14). **Estado: aprobado por Santi el 2026-10-07 (paso 0); la v0.6 suma la
+enmienda de la seccion 0.1 (dos familias nuevas), aprobada por Santi el
+2026-10-08, antes de cualquier corrida con datos reales.** Sin tercera pasada
 del gate, por decision de Santi: el PM verifico que los arreglos del reporte
 v0.4 estan pegados en esta version. Lo escrito aca al momento de la
 primera corrida es el pre-registro: un cambio posterior a familias, grillas,
@@ -43,6 +45,66 @@ Contradicen la propuesta commiteada; ganan estos. Estan cerrados (seccion 9).
 | A13 | **Calibracion sintetica antes de la primera corrida** (REDISEÑO del validador sobre la v0.4, opcion A). La regla de decision completa se corre sobre series sinteticas, con y sin edge plantado, y con ese reporte Santi confirma o cambia los umbrales una vez. Despues no se toca nada | Seccion 5 de la v0.4 ("cerrados"). No abre la puerta del "conteo ciego" de la seccion 8: una serie sintetica no dice nada de la real | 5, paso 11c |
 | A14 | **Tablero completo: ver donde pierde cada una, no solo cuales pasaron.** "Vamos a poder evaluar donde pierde en vez de cuales pasaron". Los seis criterios se evaluan y se reportan para toda variante con centro elegible, con valor, umbral y margen, sin cortar en el primero que falla | v0.4, que solo decia pasa, no pasa o no medible | 5, 7 |
 
+## 0.1 Enmienda v0.6: dos familias nuevas (Santi, 2026-10-08)
+
+Pedidas por Santi despues de confirmar los umbrales (seccion 9) y **antes de la
+primera corrida con datos reales**: por eso entran al pre-registro y no a la
+Fase 6. Todo lo que este documento dice de "las cinco familias" vale para las
+siete, con las mismas reglas (dos variantes, centro, criterios 1 a 6, chicas,
+tablero); donde un numero cambia, esta seccion lo dice y manda sobre el resto.
+No toca ninguna de las cinco familias anteriores, ni sus grillas ni sus
+ventanas, ni ningun umbral.
+
+| # | Familia | TF | Perfil esperado | Busqueda | Celdas por variante | Celdas / corridas, las dos variantes |
+|---|---|---|---|---|---|---|
+| H6 | Tendencia con dos medias | 1h | Agresivo | BTC y ETH perp | 9 | 18 / 36 |
+| H7 | Cruce de medias en cripto, siempre en el mercado | 4h | Agresivo | BTC y ETH perp | 9 | 18 / 36 |
+
+| # | Largo: abre / cierra | Corto: abre / cierra | Riesgo y grilla | De donde sale |
+|---|---|---|---|---|
+| H6 | `and(sma_above(1h, R), sma_above(1h, L), ema_trend(1h, R))` / `ema_trend_down(1h, R)` | `and(sma_below(1h, R), sma_below(1h, L), ema_trend_down(1h, R))` / `ema_trend(1h, R)` | Sin SL. R en {200, 300, 450}; L en {700, 1000, 1500} | Una regla que Santi vio publicada (comprar con el precio sobre la SMA de 300 y la de 1000; vender bajo la EMA de 300), sin marco temporal declarado: se fija en 1h. El corto es el espejo |
+| H7 | `ema_cross_up(4h, F, S)` / `ema_cross_down(4h, F, S)` | `ema_cross_down(4h, F, S)` / `ema_cross_up(4h, F, S)` | Sin SL. F en {1, 10, 20}; S en {50, 100, 150} | Pedido de Santi: un indicador de tendencia, mantener la posicion a su favor y darla vuelta cuando cambia, siempre en el mercado. Es H1 llevada a cripto en velas de 4h (S de 8, 17 y 25 dias) |
+
+| Nota | Detalle |
+|---|---|
+| Reglas e indicadores | **Ninguno nuevo.** H6 usa `sma_above`, `sma_below`, `ema_trend` y `ema_trend_down`; H7, las de H1 |
+| H6, la entrada pide tambien la EMA | La regla publicada no la pide. Santi la sumo el 2026-10-08 (opcion B del PM) por como entra el motor: solo en el flanco (M1, A8). Con la regla literal, tras una salida bajo la EMA con el precio todavia sobre las dos SMA la condicion de entrada no se apaga, y no hay reentrada en el resto de la tendencia; y un flanco con el precio bajo la EMA abre y cierra en la vela siguiente. Con la EMA en la entrada, entrada y salida nunca valen a la vez: entra sobre las tres medias, sale bajo la EMA y vuelve a entrar cuando la recupera. La EMA usa el mismo R que la SMA corta: no hay parametro nuevo |
+| H7, "siempre en el mercado" | Solo en "largo y corto", y desde el primer cruce (M1: una condicion ya prendida no entra). Cada cruce da vuelta la posicion (dos costos, M7). "Solo largo" queda comprada con la rapida arriba y afuera con la rapida abajo. F=1: la EMA(1) es el cierre, como en H1 |
+| Sin stop | Ninguna de las dos tiene SL. El corto a 1x conserva la liquidacion implicita de +90% (M7) |
+| Parentesco | H6 y H7 son de tendencia sobre BTC y ETH, como H2: si una pasa es probable que las otras tambien. El resultado lo dice junto a la conclusion |
+| Lo que la calibracion no cubre | El paso 11c midio H2 y H3. Con siete familias en lugar de cinco hay mas chances de que alguna pase sin edge, y cuanto mas no esta medido. Se declara en el resultado |
+
+**Ventanas** (la regla de 1.1 y 1.3: inicio evaluable = primera vela mas el
+warmup de la peor celda; corte interno a 2/3 del tramo evaluable de BTC, comun
+a la familia). Warmup de la peor celda: H6, 3.600 velas (8 x 450, la EMA de la
+salida; la SMA de 1.500 pide 1.501); H7, 1.200 (8 x 150).
+
+| Familia | Instrumento | Pre-corte | Warmup | Evaluables | Desde | Descubrimiento | Corte interno | Verificacion |
+|---|---|---|---|---|---|---|---|---|
+| H6 | BTC perp | 32.856 | 3.600 | 29.256 | 2020-05-30 | 19.504 (2,22 años) | 2022-08-20 16:00 | 9.752 (1,11) |
+| H6 | ETH perp | 27.000 | 3.600 | 23.400 | 2021-01-29 | 13.648 (1,56) | 2022-08-20 16:00 | 9.752 (1,11) |
+| H7 | BTC perp | 8.214 | 1.200 | 7.014 | 2020-07-19 | 4.676 (2,13) | 2022-09-06 08:00 | 2.338 (1,07) |
+| H7 | ETH perp | 6.750 | 1.200 | 5.550 | 2021-03-20 | 3.212 (1,47) | 2022-09-06 08:00 | 2.338 (1,07) |
+
+| Punto | Como queda con las siete |
+|---|---|
+| N (1.2 y seccion 4) | Por variante, 120 celdas y 255 corridas de descubrimiento; **las dos variantes: 240 celdas y 510 corridas** (eran 204 y 438). Verificacion: a lo sumo 168 corridas (84 por variante; H6 y H7 suman 10 cada una) |
+| Trades esperables (1.4) | **Sin estimar.** El criterio 4 los cuenta; si no llegan, la variante es no medible |
+| Muestra (criterio 4 y chicas) | H6 y H7 son de tendencia: 30 trades en descubrimiento, 10 en verificacion y 20 en las chicas, como H1 y H2. En `exploratorio.yaml` son entradas nuevas de `min_trades`, `min_trades_verification` y `min_trades_small` con esos valores: no cambia ningun umbral |
+| Criterio 5 | Dos instrumentos medibles (BTC y ETH), como H3, H4 y H5 |
+| Chicas | SOL y XRP perp, con la regla de 1.3 |
+| Conclusion (seccion 5) | **GO completo si pasa alguna variante de H2 a H7.** El GO reducido sigue siendo "solo H1" |
+| Benchmarks | El gate es el 50/50 de su ventana, como en toda la cripto. Sin benchmark "solo el filtro" (es de H3 y H4) |
+| Sleeve | Por perfil medido, como las demas (S7) |
+
+**Pasos nuevos**, en serie y antes del paso 12 (tocan los mismos archivos: un
+solo frente, sin paralelo). Cada uno es un commit con la suite verde.
+
+| Paso | Contenido | Invariantes | Test que lo cubre |
+|---|---|---|---|
+| 10c | **H6 en el pre-registro.** `research/decision.py`: `FAMILIAS` suma `H6`, y la conclusion la cuenta para el GO completo. `config/research/exploratorio.yaml`: la familia (grilla, busqueda, ventanas, arboles de las dos variantes) y sus entradas de muestra. `research/preregistro.py`, `scripts/exploratorio/run.py` y `report.py`: donde nombren las familias | 1, 6, 7 | `test_research_decision.py` (umbrales y conclusion con la familia nueva), `test_research_preregistro.py` (carga, celdas, ventanas = carga + warmup de la peor celda, corte interno a 2/3) y `test_exploratorio_integration.py` (cada celda corre en el motor en las dos variantes; sus trades no cambian al truncar) |
+| 10d | **H7 en el pre-registro.** Lo mismo, para `H7` | 1, 6, 7 | los mismos |
+
 ## 1. Pre-registro
 
 ### 1.1 Corte y particion
@@ -64,7 +126,8 @@ Contradicen la propuesta commiteada; ganan estos. Estan cerrados (seccion 9).
 
 ### 1.2 Familias
 
-Cinco, a 1x, cada una en **dos variantes escritas antes de correr** (A9):
+Cinco (siete con H6 y H7, las de la enmienda de 0.1), a 1x, cada una en **dos
+variantes escritas antes de correr** (A9):
 **solo largo** (`direction: long`, la columna "Largo" de la segunda tabla) y
 **largo y corto** (`direction: both`, las dos columnas). Por variante son 102
 celdas y 219 corridas de descubrimiento; **el N cuenta las dos: 204 celdas y
@@ -177,7 +240,7 @@ que en la v0.4 y, en verificacion, los mismos que BTC (es el mismo tramo).
 | Funding (A1) | Historial real de la tabla `funding` (timestamps reales, nunca "tres por dia"): BTC 4.445 eventos antes del corte, desde 2019-09-10; ETH 3.375, desde 2020-09-01; SOL 1.260 y XRP 1.185, desde 2022-09-01 (lo anterior hay que bajarlo, paso 2). El largo paga cuando la tasa es positiva y el corto cobra; al reves si es negativa. **El largo en perpetuo paga un funding que en spot no pagaria:** es pesimista para ese lado, en las dos variantes, y los criterios se evaluan asi. **Cuanto costo se discrimina por corrida** (pedido de Santi, para comparar spot contra futuros): el lado comprado se reporta con funding y sin funding sobre **la misma lista de trades**, sin correr de nuevo (entradas y salidas no dependen del funding). En "solo largo", el set completo; en "largo y corto", las metricas por operacion y el exceso de timing del lado largo (en los dos casos, con `L_comprada` tambien sin funding). Si "solo largo" no pasa con funding y pasaria sin el, el resultado lo marca (seccion 5). **Es una aproximacion de "lo mismo en spot", no un backtest en spot:** el precio del perpetuo no es el del spot (las señales saldrian de otra serie), la comision real es otra y el spot tiene huecos. No decide ningun criterio |
 | Oro (A1) | XAUUSD diario y PAXG 4h: las dos variantes sobre el precio, **sin funding** (no existe antes del corte), con el costo de PAXG. "Solo largo" es lo que se operaria en PAXG spot. El premio de PAXG contra el oro no se modela (para una regla de tendencia probablemente no es de media cero: p5 a p95 de -1,09% a +0,92%). El corto de oro no era operable antes de 2025-03-27. Todo se declara |
 | Validacion cruzada (B2.6) | Solo H1, por cada variante que paso en el oro y con su centro, sin funding, sobre **13 series, lista cerrada:** `DCOILBRENTEU`, `DHHNGSP`, `DEXUSEU`, `DEXJPUS`, `DEXUSUK`, `DTWEXBGS`, `DEXCAUS`, `DEXSZUS`, `NIKKEI225`, `NASDAQCOM`, `^DAX`, `^FTM`, `XAGUSD`. WTI queda afuera por su precio negativo de 2020. Una serie cuenta con al menos 20 trades. Las de FRED solo tienen cierre: O=H=L=C y la "apertura siguiente" es el cierre del dia siguiente (un dia de demora, sin look-ahead). Solo signo del exceso de timing |
-| No entra | Plan B, DOGE, DCA, **la variante "solo corto"** (Santi no la pidio; `direction: short` sola sigue sin implementar, M7), **el apalancamiento, en cualquier forma** (A10: pasa a la Fase 6), fills parciales, minimos de nocional, ledger, `Decimal`, TP, PSAR, SRSI, cooldown, Binance Earn, y cualquier familia o celda fuera de 1.2 |
+| No entra | Plan B, DOGE, DCA, **la variante "solo corto"** (Santi no la pidio; `direction: short` sola sigue sin implementar, M7), **el apalancamiento, en cualquier forma** (A10: pasa a la Fase 6), fills parciales, minimos de nocional, ledger, `Decimal`, TP, PSAR, SRSI, cooldown, Binance Earn, y cualquier familia o celda fuera de 1.2 y de 0.1 |
 
 ## 2. Motor, schema e indicador
 
@@ -504,7 +567,7 @@ es cero o negativa, y es **no medible** si ninguna llega al minimo.
 
 | Conclusion | Regla |
 |---|---|
-| GO completo, GO reducido, NO-GO | GO completo si pasa alguna variante de alguna de H2 a H5, GO reducido si solo pasa H1 (en cualquiera de sus variantes), NO-GO si no pasa ninguna. **Se busca potencial, no una ganadora** (A9): alcanza con una variante de una familia. El exploratorio no ordena las que pasan ni elige entre variantes (eso es de la Fase 6), y los umbrales no se relajan por eso |
+| GO completo, GO reducido, NO-GO | GO completo si pasa alguna variante de alguna de H2 a H7 (H6 y H7: enmienda de 0.1), GO reducido si solo pasa H1 (en cualquiera de sus variantes), NO-GO si no pasa ninguna. **Se busca potencial, no una ganadora** (A9): alcanza con una variante de una familia. El exploratorio no ordena las que pasan ni elige entre variantes (eso es de la Fase 6), y los umbrales no se relajan por eso |
 | Que significa un NO-GO | **"Este test no lo encontro", no "no hay edge".** **Un NO-GO no descarta familias ni cambia por si solo el orden del roadmap** (S4): lo que informa es un GO y el tablero de criterios por variante. Con los umbrales de partida, la calibracion ilustrativa del validador (una familia sintetica, no las reales) dio que una familia con Sharpe neto cerca de 0,6 pasaba entre 3% y 12% de las veces, y una sin edge entre 0% y 4%: NO-GO era lo esperable hubiera o no edge. El paso 11c mide eso mismo con el motor y el runner reales antes de correr, y su reporte acompaña al resultado. El resultado dice que criterio tumbo a cada variante de cada familia, y por cuanto |
 | El GO reducido depende de que variante de H1 pase (S4) | Si pasa **"solo largo"** (sola o junto con la otra): vale el recorte "solo spot, sin perps ni funding"; en el oro esa variante ya es PAXG spot. Si pasa **solo "largo y corto"**: el recorte de las Fases 2 a 5 no puede sacar perpetuos ni funding, y reabre el oro en spot. El resultado por lado de "largo y corto" no rescata el recorte: para eso esta la otra variante |
 | Sleeve | Sale del perfil medido en descubrimiento (S7); esa etiqueta no mueve ningun gate, y el "CAGR al DD objetivo" se reporta siempre a 20% y a 33%. El perfil del trade tampoco mueve ningun gate |
@@ -536,7 +599,7 @@ parchea.
 | 11 | `scripts/exploratorio/`: runner con registro y benchmarks (11a) y reporte (11b). El runner separa cargar (solo por `research/holdout.py`) de correr sobre marcos ya cargados: el 11c usa lo segundo, con marcos sinteticos. Sin tests propios (relajado); se prueban a mano contra una base sintetica | 1, 6, 8 | el estatico del paso 1 |
 | 11c | **Calibracion sintetica.** Con el runner y el motor reales, sobre una base sintetica (ningun dato real), se corre la regla de decision completa de la seccion 5 en cuatro mundos: sin edge y sin deriva; sin edge con un tramo de alza y otro de baja en descubrimiento; y con un edge plantado de Sharpe neto cercano a 0,5 y a 1,0. Dos instrumentos con correlacion 0,85, familias de 4h (H2 y H3), al menos 100 caminos por mundo. Se reporta cuantas veces pasa cada variante y que criterio la tumba. No entra a `corridas.jsonl` ni al N. Con ese reporte Santi confirma o cambia los umbrales UNA vez, y el cambio se commitea antes del paso 12. Despues del paso 12 no se toca nada. **Donde vive:** `scripts/exploratorio/calibrate.py`, sin tests y con las semillas escritas en el script; arma su base sintetica en memoria y no abre `data/` (el test estatico del sello lo cubre). Su reporte queda en `docs/research/exploratorio/CALIBRACION.md`: el tablero por mundo y, aparte, la fraccion de trades compartidos por eje (el candidato de "eje casi inerte" de la seccion 5). **El PM frena aca** [SANTI]: el cambio, si lo hay, es un solo commit a `config/research/exploratorio.yaml` y a la seccion 5 de este documento | 7, 8 | el estatico del paso 1 |
 | 12 | **Benchmarks:** se corren sobre todas las ventanas y se commitean; la regla trivial, una vez sobre toda la historia pre-corte de BTC spot | 8 | no aplica |
-| 13 | **PRIMERA CORRIDA:** descubrimiento (438 corridas: 219 por variante). Commit de `corridas.jsonl` | 7, 8 | no aplica |
+| 13 | **PRIMERA CORRIDA:** descubrimiento (510 corridas: 255 por variante, con H6 y H7; 0.1). Commit de `corridas.jsonl` | 7, 8 | no aplica |
 | 14a | **Centros** de todas las familias y variantes, con la regla de la seccion 5. Se commitean antes de correr ninguna verificacion | 7, 8 | no aplica |
 | 14b | Sensibilidad de costo, benchmark "solo el filtro" (H3 y H4) y **verificacion interna** de toda variante con centro (centro y vecinas, una vez por variante) | 7, 8 | no aplica |
 | 15 | Solo variantes que pasaron: chicas y validacion cruzada de H1 | 8 | no aplica |
@@ -672,6 +735,14 @@ cambio. No queda ninguna abierta.
 | Fraccion de meseta (criterio 2) | **Un cuarto** (era la mitad) | Con la mitad, el GO sintetico (H2 o H3) daba 1% y 2% en los dos mundos sin edge y 14% y 33% en los dos con edge; con un cuarto, 2% y 4%, y 16% y 46% (`CALIBRACION_ALTERNATIVAS.md`, seccion 1). El criterio 2 era el que mas tumbaba en los cuatro mundos. Santi objeto que cambiar un parametro cambia el contexto de la señal y que las vecinas no tienen por que ir de la mano; el PM le dio la razon en una parte: los pasos de estas grillas son grandes (cada paso de la media de H2 la duplica), una vecina es otra estrategia y no un retoque, y pedirle la mitad del Calmar del centro era pedir de mas. No se saco el criterio: sin el, el mundo de alza y baja da 9%. Un octavo da casi lo mismo que pedir solo que la vecina no pierda (2% y 6%, y 20% y 51%): se eligio un cuarto, que todavia exige algo |
 | Los demas umbrales | **Como estaban** | Sin el criterio 3 el GO del mundo de alza y baja sube a 20%; el 6 no cambia nada; con un solo instrumento el edge moderado pasa 73% pero los mundos sin edge 8% y 19% (`CALIBRACION_ALTERNATIVAS.md`, seccion 2). Los criterios 1 y 3 no tienen numero: cambiarlos seria rediseñar la regla |
 | Eje casi inerte desde 90% | **Descartado** | No se activo en ningun camino con la version de toda la grilla; el stop de H2 comparte entre 60% y 85% de los trades con el centro. Solo cuenta el eje exactamente inerte |
+
+**Enmienda v0.6, 2026-10-08** [SANTI]: dos familias nuevas, antes de la primera
+corrida con datos reales (seccion 0.1). **H6**, tendencia con dos medias: la
+regla que Santi trajo, en 1h, con la grilla del PM y la opcion B (la entrada
+pide tambien la EMA). **H7**, cruce de medias en cripto: "que siempre este en
+mercado acompañando la tendencia", en 4h. Aprobadas "asi" las dos, sabiendo
+que son parientes de H2 y que cada familia suma una chance de falsa alarma que
+la calibracion no midio. El PM sugirio que H7 sea la ultima que se suma.
 
 Lo que la calibracion deja dicho para leer el resultado: aun sin el criterio 2,
 el GO sintetico con edge moderado es 54%. La vara encuentra un edge moderado
