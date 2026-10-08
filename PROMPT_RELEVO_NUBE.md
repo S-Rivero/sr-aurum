@@ -1,67 +1,65 @@
 Actuá como PM (orquestador) del proyecto `sr-aurum` siguiendo
-`docs/ORQUESTADOR_FASES.md`. Leelo completo (las secciones 8 y 9 son nuevas), y
-leé `CLAUDE.md` completo antes de hacer nada: es la ley del proyecto.
+`docs/ORQUESTADOR_FASES.md`. Leelo completo (las secciones 8 y 9 son cómo se
+trabaja en paralelo y cómo se releva), y leé `CLAUDE.md` completo antes de
+hacer nada: es la ley del proyecto.
 
 Seguís el **research exploratorio**, que va entre la Fase 1 (cerrada) y la
-Fase 2. El plan está aprobado y commiteado. **Las tandas 0 y 1 están integradas
-y pusheadas.** Lo que sigue es terminar el **paso 9e** (arreglos de la tanda 1),
-cuyo plan Santi ya aprobó, y después las tandas 2 y 3. Santi lo autoriza en su
-mensaje de este chat.
+Fase 2. **Está construido todo lo que se puede construir en la nube**: tandas
+0 a 3 integradas y pusheadas, con la calibración sintética (paso 11c) ya
+corrida. **Lo próximo es una decisión de Santi**: confirmar o cambiar los
+umbrales con `docs/research/exploratorio/CALIBRACION.md`, una sola vez. Después
+vienen los pasos de su PC (descarga, ventanas de SOL y XRP, corridas reales).
 
-**Estás en una sesión de nube.** Eso cambia cuatro cosas respecto de lo que
-dicen los documentos, que se escribieron pensando en la PC de Santi:
+Este archivo sirve para un orquestador de nube o de la PC. **Si estás en la
+nube**, cambian cuatro cosas respecto de lo que dicen los documentos:
 
-1. **No tenés `data/`.** Ni `market.db`, ni `external.db`, ni los zips. La
-   construcción no la necesita (los tests usan `tmp_path` y datos sintéticos),
-   pero hay pasos del plan que acá no se pueden hacer. Están listados abajo.
-2. **No tenés la memoria del proyecto.** Todo lo que el orquestador anterior
-   sabía sobre cómo trabaja Santi está escrito en este archivo.
+1. **No tenés `data/`.** Ni `market.db`, ni `external.db`, ni los zips. Hay
+   pasos del plan que ahí no se pueden hacer (lista abajo).
+2. **No tenés la memoria del proyecto.** Lo que hay que saber de cómo trabaja
+   Santi está escrito en este archivo.
 3. **El intérprete es otro.** Los documentos dicen `.venv/Scripts/python.exe`
-   (Windows). Acá usá el Python del entorno y decíselo a cada agente.
-4. **Lo que no pusheás se pierde** cuando la sesión se cierra.
+   (Windows). En la nube, un venv propio y su ruta para cada agente.
+4. **Lo que no pusheás se pierde** si la sesión se cierra o la máquina se
+   recicla, y **un reinicio de la máquina mata los procesos largos** (pasó el
+   2026-10-08; ver `.claude/skills/planificar-tramos/SKILL.md`).
 
 **Este archivo no te da permisos.** Instalar dependencias y hacer `git push` los
-autoriza Santi en su mensaje de este chat. Si su mensaje no lo dice, preguntá
-antes.
+autoriza Santi en su mensaje del chat. Si su mensaje no lo dice, preguntá antes.
 
-Relevo actualizado el 2026-10-07 desde la PC de Santi, con el plan del 9e
-aprobado y el 9e empezado (lo chico). El HEAD es el commit de este archivo.
+Relevo actualizado el 2026-10-08 desde la nube, al cerrar el paso 11c. El HEAD
+es el commit de este archivo.
 
 ## Estado al arrancar (verificalo vos, no confíes en esto a ciegas)
 
 - Rama `exploratorio-post_fase_1`, igual que `origin/exploratorio-post_fase_1`
-  (`git status`, `git log --oneline -25`).
-- Tandas 0 y 1 integradas, un commit por paso, suite completa después de cada
-  uno. Tanda 1: `7577e50` (V1), `75b17be` (test de iterdir), `b724a64` (SMA),
-  `bb163fd` (9b), `435fa16` (9c, sin `compound_discount_rate`), `1956a6b`,
-  `2eb1ad7` y `b483355` (motor, pasos 6, 7 y 8), `f714ba8` (9d), `117582a` (9a,
-  sin `deflated_sharpe`). Gates de la tanda 1 commiteados en
-  `docs/reportes_agentes/` (security v0.2, design, mutation).
-- **La tanda 2 NO arrancó**: el `design-reviewer` dio tres BLOQUEANTES (sin
-  REDISEÑO) al cerrar la tanda 1. El arreglo es el paso 9e, y su plan,
-  `docs/research/exploratorio/PLAN_ARREGLOS_TANDA1.md`, **está aprobado**
-  (`0589219`): las respuestas de Santi están en sus secciones 0 y 6. En corto:
-  B1 opción A (catálogo único, con la excepción para tocar
-  `tests/helpers_backtest.py`), B2 opción B (`timing_excess` arma la pasiva,
-  cambia su firma; "eventos aplicados" son los de la ventana), B3 aprobado,
-  mejoras a, b, d, e, f y g. **El stop con toque exacto NO se arregla** (Santi
-  cambió esa decisión: es despreciable, deuda para la Fase 4) y la mejora c
-  queda para la Fase 4.
-- **Hecho del 9e y de los pendientes de la PC** (2026-10-07, en la PC):
-  fixture de TA-Lib de la SMA (`0c4b71c`), `deflated_sharpe` (`bca422e`),
-  paso 1c (`004ac7b`, resultado en la sección 10 del plan),
-  `compound_discount_rate` (`4bbbfc4`) y las mejoras e, f y g (`ff9850e`).
-  Cada commit se integró con la suite completa y `ruff`.
-- **Falta del 9e**: B1, B2 y las mejoras a, b y d (frente A'), y B3 (frente
-  E'). Ver "Qué hacer, en orden".
-- Lecturas del contrato de lo integrado: `compound_discount_rate` da
-  `ValueError` con serie vacía, valores no finitos o índice no creciente, y con
-  una sola fila devuelve `[1.0]`; `deflated_sharpe` también da `ValueError` si
-  el denominador es NaN.
-- Suite: **1765 verdes, sin rojos.** `ruff` limpio. Si en la raíz hay una
-  carpeta `.claude/worktrees/`, `ruff check .` la recorre: usá
-  `--exclude .claude/worktrees` o borrá los worktrees viejos.
-- No hay worktrees ni agentes corriendo.
+  (`git status`, `git log --oneline -30`). Sin worktrees ni agentes corriendo.
+- **Suite: 1977 verdes, sin rojos.** `ruff` limpio (con worktrees en
+  `.claude/worktrees`: `ruff check . --exclude .claude/worktrees`).
+- Tandas 0 y 1: como en el relevo anterior (`git log` hasta `b3bfd4f`).
+- **Paso 9e** (arreglos de la tanda 1, plan `PLAN_ARREGLOS_TANDA1.md`):
+  `094a773` (B3), `06fdfd1` (B1), `3b55f43` (mejora a), `865e2a3` (B2 y d),
+  `2813aa2` (mejora b), `0114dac` (docs de 2.1). Gate `design-reviewer`:
+  **aprobado con pendientes** (`dd700aa`,
+  `docs/reportes_agentes/design-reviewer/REPORTE_DISENO_EXPLORATORIO_PASO9E_v0.1.md`).
+- **Paso 9f** (los dos pendientes de ese gate, aprobados por Santi):
+  `3be45476` (`funding_events_in`), `53d9f2b` (`family_priority`), `e2efc70` (docs).
+- **Tanda 2**: `fe5a9be` y `8dad6e1` (extensión de los contratos de 2.1 para
+  la tanda 2, escrita por el PM antes de lanzarla), `3c761fd` y `8b81e0b`
+  (paso 10, G: pre-registro sin las ventanas de SOL y XRP, y test de
+  integración), `0fa197a` y `7156e83` (paso 10b: la validación cruzada opera
+  desde la vela del warmup, opción A de Santi), `bfa0b65` (11a, runner),
+  `8c6ecb2` (11b, reporte), `6c5eb09` (`DECISIONES_TANDA2.md`).
+- **Tanda 3**: `70eb604` (11c, `scripts/exploratorio/calibrate.py` y
+  `docs/research/exploratorio/CALIBRACION.md`). La corrida se cortó en 348 de
+  400 caminos por un reinicio de la máquina y se completó con `--reanudar`. El
+  PM comprobó que es reproducible (un camino corrido dos veces de cero da lo
+  mismo que lo guardado).
+- `71bbec9`: skill nueva `.claude/skills/planificar-tramos/` (trabajo
+  supervisado y desatendido, con tiempos y despertares). Pedido de Santi.
+- Verificado por el PM en cada integración: suite completa y `ruff` después de
+  cada commit, diffs solo en los archivos del frente, y mutaciones a mano que
+  los tests nuevos atrapan. Además, que el reporte (H2) lee el registro y los
+  trades que escribe el runner (H1).
 
 ## Primero: armar el entorno y confirmar que la suite da verde
 
@@ -75,7 +73,7 @@ ruff check . && ruff format --check .
 pytest -p no:cacheprovider
 ```
 
-Tienen que dar **1765 verdes, sin rojos**, y `ruff` limpio **antes de tocar
+Tienen que dar **1977 verdes, sin rojos**, y `ruff` limpio **antes de tocar
 nada**. Si falla otra cosa, pará
 y reportá: no arregles el entorno improvisando versiones. El lock existe para
 que una suite verde signifique lo mismo en todos lados.
@@ -89,18 +87,15 @@ fixtures. Ver "Qué no se puede hacer acá".
 ## Qué leer antes de hacer nada
 
 1. `CLAUDE.md` entero. Pesan las invariantes 1, 2, 6, 7 y 8.
-2. `docs/ORQUESTADOR_FASES.md` entero. La sección 8 es cómo se trabaja en
-   paralelo; la 9, cómo se releva.
-3. `docs/research/EXPLORATORIO_DISENO.md` (v0.5, aprobado). Clave: sección 0
-   (cambios al mandato), **2.1 (contratos entre frentes)**, 5 (umbrales),
-   **6 y 6.1 (pasos, tandas y frentes, con los archivos de cada uno)** y 9
-   (decisiones cerradas).
-4. `docs/reportes_agentes/strategy-validator/REPORTE_VALIDACION_EXPLORATORIO_PLAN_v0.4.md`.
-   El plan ya lo incorpora; la sección 8 del plan dice qué se tomó.
-5. `.claude/skills/registrar-indicador/SKILL.md`: el procedimiento para el
-   indicador nuevo (frente D, tanda 1).
-6. `docs/research/PROPUESTA_EXPLORATORIO.md` solo como antecedente: la sección
-   0 del plan lista en qué la contradice, y gana el plan.
+2. `docs/ORQUESTADOR_FASES.md` entero.
+3. `docs/research/EXPLORATORIO_DISENO.md` (v0.5, aprobado): sección 0, **2.1
+   con su "Extensión de 2.1 para la tanda 2"** (los contratos del pre-registro,
+   el runner, el registro y el reporte), 5 (umbrales), 6 y 6.1, 9 y 10.
+4. `docs/research/exploratorio/CALIBRACION.md`: lo que Santi tiene que decidir.
+5. `docs/research/exploratorio/DECISIONES_TANDA2.md`: consultas abiertas (D1 a
+   D4) y lecturas del contrato que tomaron los frentes de la tanda 2.
+6. `.claude/skills/planificar-tramos/SKILL.md`: cómo se planifica un tramo con
+   partes desatendidas (de noche, con despertares programados).
 
 ## Decisiones ya tomadas por Santi (no las vuelvas a preguntar)
 
@@ -141,73 +136,67 @@ entran como paso chico del frente B en la tanda 1; el fixture de TA-Lib de la
 SMA y las ventanas de SOL y XRP se hacen en la PC; el PM elige modelo y
 exigencia por agente.
 
-## Pendientes para la PC de Santi (checklist; no dependen de su memoria)
+## Decisiones de Santi del 2026-10-07 y 2026-10-08, en la nube
 
-En orden. El orquestador de la PC los tiene que proponer apenas arranque.
+- **Paso 9e**: el plan `PLAN_ARREGLOS_TANDA1.md` aprobado; el stop con toque
+  exacto NO se arregla (deuda de la Fase 4).
+- **Paso 9f**: hacer los dos pendientes del gate (P1 y P2) antes de H1 y H2.
+- **Validación cruzada de H1, opción A**: el pre-registro fija la regla, no la
+  fecha; el runner opera desde la vela número N (el warmup del centro) de cada
+  serie. Santi pidió **volver a explicársela en profundidad y repensarla**
+  (D4 de `DECISIONES_TANDA2.md`): hacelo con un ejemplo, antes del paso 15.
+- La extensión de los contratos de 2.1 para la tanda 2 la escribió el PM
+  (nombres y formas, sin tocar familias, grillas, ventanas ni umbrales); está
+  en el diseño y Santi no la objetó.
+
+## Lo que tiene que decidir Santi (presentalo con opciones y frená)
+
+1. **Los umbrales** (paso 11c), con `CALIBRACION.md`: confirmarlos o cambiarlos
+   UNA vez; el cambio es un solo commit a `config/research/exploratorio.yaml` y
+   a la sección 5 del diseño, antes del paso 12. Y el candidato de "eje casi
+   inerte" desde 90%. Lo que muestra el reporte: falso pase de 0% a 2%; potencia
+   de 14% (H2) y 0% (H3) con el edge "0,5" y de 30% y 5% con el "1,0"; el
+   criterio 2 (meseta) es el que más tumba en los cuatro mundos. **Ojo al
+   presentarlo**: el Sharpe neto que dieron los mundos con edge sobre los
+   caminos evaluados es menor que su nombre (sección 4 del reporte: ~0,3 en el
+   "0,5" y ~0,6 a 0,8 en el "1,0"), porque `k` se calibró sobre 40 caminos.
+2. **D1 a D4** de `DECISIONES_TANDA2.md`: retorno real (antes del paso 12),
+   lista de variantes aprobadas para chicas y crossval (antes del 15),
+   vecindad parcial en `plateau.py` (antes del 14b), y repensar la opción A.
+
+## Pendientes para la PC de Santi (checklist)
 
 1. `git pull` de `exploratorio-post_fase_1`.
-2. ~~**Paso 1c**~~: **hecho el 2026-10-07 en la PC.** Resultado en la sección
-   10 del plan: el oro tiene apertura real desde 1975 (hasta 1974 hay días
-   planos, se declara), WTI es la única serie con precio no positivo, y una
-   carga de BTC perp tarda 22 s con un pico de 1,7 GB (el runner carga los
-   instrumentos de a uno).
-3. **CPIAUCSL, antes del paso 3**: decidir si `max_gap_days: 35` se sube (por
-   ejemplo a 62) por si FRED no trae el IPC de octubre de 2025, o si se ve en
-   el paso 3. Dato de memoria del frente B, sin verificar.
-4. **Paso 3**: Santi corre `python -m sr_aurum.data sync`, `funding`,
-   `external` y `gaps`, con el arreglo V1 ya integrado. Un hueco sin explicar
-   en lo nuevo de SOL y XRP se explica antes de seguir. Las revisiones anuales
-   del IPC van a dar `ExternalConflict` en una bajada futura: esperable (V2).
-5. ~~**Fixture de referencia de la SMA**~~ (paso 4): **hecho el 2026-10-07 en
-   la PC** (`0c4b71c`, TA-Lib 0.8.1; solo cambiaron `sma.csv` y la entrada
-   `sma` de `meta.json`). Ya no hay rojo aceptado en la suite.
-6. **Ventanas de SOL y XRP** (cierre del paso 10): calcularlas con la regla de
-   la sección 1.3 del plan sobre lo bajado en el paso 3, y commitearlas en
-   `config/research/exploratorio.yaml`.
-7. Las corridas, pasos 12 a 16, con Santi presente y después de que él
-   confirme los umbrales del paso 11c.
-
-## Para que sepa (lecturas del contrato que hereda la tanda 1)
-
-P: un trade `end` paga el costo de salida en el equity, y `validate_trade`
-exige exactamente los campos de 2.1 (el frente A tiene que sacar `pnl_pct` de
-los trades y calcular `stats` desde `trade_net`). C dejó `direction: short`
-como estaba (acepta árboles del corto sin exigirlos; el motor la rechaza igual)
-y `both` con `leverage > 1` pasa el schema (lo rechaza el motor).
-`known_exposure` tiene 8 entradas y no 4: el test (6) obliga a declarar también
-los recortes de resampleo de 2024-03. Las externas se sellan por fecha de
-disponibilidad (con `end = corte`, una serie con lag 14 pierde sus últimos 14
-días).
+2. **CPIAUCSL, antes del paso 3**: decidir si `max_gap_days: 35` se sube (por
+   ejemplo a 62) por si FRED no trae el IPC de octubre de 2025. Sin verificar.
+3. **Paso 3**: Santi corre `python -m sr_aurum.data sync`, `funding`,
+   `external` y `gaps`. Un hueco sin explicar en lo nuevo de SOL y XRP se
+   explica antes de seguir. Las revisiones del IPC van a dar `ExternalConflict`
+   en una bajada futura: esperable (V2).
+4. **Ventanas de SOL y XRP** (segundo commit del paso 10): `chicas.inicio` en
+   `config/research/exploratorio.yaml`, con la regla de 1.3 sobre lo bajado.
+5. **Reproducir la calibración, si Santi quiere**: `python
+   scripts/exploratorio/calibrate.py correr --crudo <ruta fuera del repo>.json
+   --salida <ruta>.md --procesos 4` (unas 3 h con 4 núcleos; guarda camino a
+   camino y se retoma con `--reanudar`). Con las semillas del script tiene que
+   dar el mismo `CALIBRACION.md`, salvo la línea de tiempos.
+6. Las corridas, pasos 12 a 16, con Santi presente y después de confirmar los
+   umbrales. El runner tiene sus reglas (`DECISIONES_TANDA2.md`, sección 2):
+   por ejemplo, el paso 12 es una sola invocación de `benchmark` sin
+   `--familia`, y conviene anotar el último hash del registro en su commit.
 
 ## Qué hacer, en orden
 
 1. Armar el entorno y confirmar la suite (arriba). En la PC: `git pull` y la
    suite con el `.venv`.
-2. El plan del 9e ya está aprobado: no vuelvas a preguntar sus seis
-   decisiones. Leé `docs/research/exploratorio/PLAN_ARREGLOS_TANDA1.md` entero.
-3. Terminar el paso 9e, en dos frentes sin archivos en común, un commit por
-   arreglo con la suite completa:
-   - **A'** (Opus, alta): B1 (catálogo `REASONS` y `exit_fill_time`), B2
-     opción B (`funding_by_candle` y la firma nueva de `timing_excess`), y las
-     mejoras a (`trade_marks`), b (`stats` delega en `metrics.py`) y d. Archivos
-     en la sección 5 del plan. `deflated_sharpe` ya está.
-   - **E'** (Opus, media): B3 (las cuatro funciones de `decision.py`, sección
-     1 del plan). `compound_discount_rate`, e, f y g ya están.
-   Después, `design-reviewer` acotado sobre el 9e.
-4. Sin BLOQUEANTE: tanda 2 (G sin las ventanas de SOL y XRP, H1, H2) y tanda 3
-   (calibración 11c, donde se frena siempre). Santi, 2026-10-07: "las tandas 2
-   y 3 quedaron bloqueadas por esto que vamos a arreglar", o sea que siguen de
-   corrido cuando el 9e cierre sin BLOQUEANTE ni REDISEÑO. Confirmalo con él
-   en su primer mensaje.
-5. Modelo por agente (decisión de Santi, plan 6.1 "Ajustes de construcción"):
-   Opus alta en lo que decide resultados, Sonnet en lo que el procedimiento ya
-   resuelve. Costo de la sesión de nube del 2026-10-07 según `/usage`: ~60 USD
-   (Opus ~58, Sonnet ~2,6); Santi confirmó que primero consume los créditos de
-   nube y después el límite normal.
-6. Los pendientes de la PC (checklist de arriba) siguen en pie y son
-   independientes del 9e.
+2. Presentarle a Santi la decisión de los umbrales (punto 1 de arriba), en
+   criollo y con lo que dice cada mundo. **Frenar** hasta que decida. Si los
+   cambia: un commit a `exploratorio.yaml` y a la sección 5, con la suite.
+3. Las D1 a D3 que Santi apruebe, como pasos chicos con su test, antes del
+   paso que las necesita. D4: explicarla.
+4. En la PC: el checklist de arriba, en orden.
 
-## Lo que aprendió la tanda 0 del protocolo en paralelo
+## Lo que se aprendió del protocolo en paralelo (tandas 0 a 3)
 
 - **Los agentes comparten el scratchpad.** Dos frentes usaron el mismo nombre
   de script de mutaciones y uno corrió el del otro, que rompió por un rato un
@@ -216,6 +205,20 @@ días).
   carpeta temporal por agente".
 - Los agentes reportan "consultas" que a veces son lecturas del contrato y no
   dudas que frenen. Separalas antes de elevarlas.
+- **Los worktrees que crea la herramienta de agentes arrancan parados en
+  `main`** (Santi, 2026-10-07): cada agente se pone primero en la punta de
+  `exploratorio-post_fase_1`, o el PM crea los worktrees con `git worktree add`
+  desde esa punta y le da la ruta (así se hizo el 2026-10-08, en `/home/user/wt/`).
+- **Con worktrees en `.claude/worktrees`, `ruff` se corre con
+  `--exclude .claude/worktrees`** (Santi, 2026-10-07).
+- **Un reinicio del proceso del PM pierde los reportes de agentes en vuelo**
+  (2026-10-08, frente G): se verifica el trabajo contra el worktree.
+- **Un agente que se queda sin uso muere, pero su proceso en segundo plano
+  sigue**; un reinicio de la máquina sí lo mata. Cómputo largo: guarda a
+  medida que avanza y se retoma (skill `planificar-tramos`).
+- Cuando un frente necesita un contrato que 2.1 no fija, el PM lo escribe en el
+  diseño ANTES de lanzar los frentes que lo comparten (así se hizo para la
+  tanda 2), y lo reporta a Santi.
 
 ## Qué no se puede hacer acá (queda para la PC de Santi)
 
@@ -224,21 +227,15 @@ pendiente en tu reporte.
 
 | Paso | Por qué no |
 |---|---|
-| 1c: tres comprobaciones del PM sobre la base | Necesita `data/` |
 | 3: Santi baja la historia nueva (`sync`, `funding`, `external`, `gaps`) | Lo corre él, en su PC. Escribe en `data/` |
 | Las ventanas reales de SOL y XRP en `exploratorio.yaml` (paso 10) | Salen del paso 3 |
 | Las corridas reales (pasos 12 a 16) | Necesitan `data/` y a Santi presente |
 | Cualquier [VERIFICAR] que pida mirar la base | Necesita `data/` |
 
-**El fixture de referencia de la SMA (frente D, tanda 1)** necesita TA-Lib en la
-versión que fija `tests/fixtures/reference/meta.json`, y su generador rearma un
-tramo real desde `data/raw/` o sale a la red a bajarlo. Acá: instalar TA-Lib
-es instalar un paquete (pide OK de Santi), y bajar el tramo es bajar un archivo
-(también). Si al generar cambia cualquier fixture que no sea el de la SMA, es
-que la versión no coincide: revertí y dejá ese frente para la PC.
-
 ## Dónde frenar
 
+- **Ahora: hasta que Santi decida los umbrales** (después del 11c se frena
+  siempre).
 - Al final de cada tanda. Un fallo o una consulta frena solo ese frente; los
   demás siguen.
 - Siempre: `git push` sin permiso, PR, merge, instalar algo fuera del lock,
@@ -322,18 +319,15 @@ desde lo que dejaste escrito.
 
 ## Lo que no sé o no verifiqué
 
-- **El entorno de nube del 2026-10-07** tenía Python 3.13 y red para `pip`
-  (el lock se instaló entero). No se probó si hay ruedas de TA-Lib: no hizo
-  falta en la tanda 0.
-- Los `since` nuevos de SOL (2021-03-01) y XRP (2020-09-01) salen de fechas de
-  listado puestas de memoria. Se confirman al descargar, en la PC.
-- Que FRED sirva `SP500`, `DTB3` y `CPIAUCSL`: no había red al planificar.
-- Los nombres y firmas de los contratos de la sección 2.1 los propuso el
-  planificador. El validador revisó signos y unidades, no la arquitectura: eso
-  le toca al `design-reviewer` al cerrar la tanda 1.
-- El protocolo de trabajo en paralelo (sección 8) se usó por primera vez en la
-  tanda 0; lo que no funcionó como estaba escrito está en "Lo que aprendió la
-  tanda 0". Todavía no se escribió en `docs/ORQUESTADOR_FASES.md`: es un
-  cambio de protocolo y lo decide Santi.
-- Los contratos de 2.1 solo se probaron por separado en cada frente. Recién el
-  test de integración del paso 10 (tanda 2) los prueba juntos.
+- **Nada de la tanda 2 corrió sobre datos reales**: el runner y el reporte se
+  probaron a mano contra bases y registros sintéticos. Memoria y tiempo con las
+  series reales de 1m, irregularidades reales de funding (el tramo de SOL con
+  otro intervalo), filas de Stooq con OHLC faltante, el retraso de FRED, y si
+  están `SP500`, `DTB3` y `CPIAUCSL`: se ven en la PC.
+- La calibración usa dos instrumentos en H2 (el pre-registro busca también en
+  PAXG): el pase real de H2 puede ser mayor (lo declara `CALIBRACION.md`).
+- Los `since` de SOL (2021-03-01) y XRP (2020-09-01) salen de fechas de
+  listado puestas de memoria; se confirman al descargar.
+- El protocolo en paralelo (sección 8 de `ORQUESTADOR_FASES.md`) todavía no
+  tiene escritas las lecciones de arriba: es un cambio de protocolo y lo
+  decide Santi.

@@ -74,6 +74,12 @@ Reglas:
 - **Un agente que se queda sin uso muere, pero su proceso en segundo plano
   sigue** (2026-10-08: K se corto por el limite y la calibracion siguio). El
   script tiene que escribir su propia salida final, sin depender del agente.
+- **Un reinicio de la maquina mata los procesos largos** (2026-10-08, 04:16 UTC:
+  la calibracion murio en 348 de 400 caminos; el disco sobrevivio). Todo computo
+  de horas guarda su resultado a medida que avanza (uno por camino, por corrida)
+  y tiene una opcion para retomar (`--reanudar`): asi se completo en 20 min en
+  vez de repetir 3 h. El despertar programado revisa primero si el proceso sigue
+  vivo y, si no, retoma desde lo guardado.
 - **Lo no pusheado se pierde si el contenedor se recicla.** Antes de dormir, push
   de todo lo verificado; si hay trabajo a medias valioso, pedir permiso para una
   rama de respaldo.
