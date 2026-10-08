@@ -33,6 +33,7 @@ from sr_aurum.backtest.position import (
     ExitReason,
     exit_fill_time,
     funding_by_candle,
+    funding_events_in,
     trade_marks,
 )
 
@@ -237,6 +238,68 @@ def test_funding_by_candle_rejects_what_it_cannot_place():
         funding_by_candle(funding_events({}), labels[::-1], end)
     with pytest.raises(ValueError, match="no tiene velas"):
         funding_by_candle(funding_events({}), labels[:0], end)
+
+
+def test_funding_events_in_is_half_open():
+    """P1 del paso 9f: `start <= t < end`, con `start` incluido y `end` excluido."""
+    start = pd.Timestamp("2024-01-01", tz="UTC")
+    end = start + pd.Timedelta("1D")
+    events = funding_events(
+        {
+            start - pd.Timedelta("1us"): 1.0,  # antes de `start`: no cuenta
+            start: 0.001,  # `start` incluido
+            start + pd.Timedelta("8h"): 0.002,
+            end - pd.Timedelta("1us"): 0.004,  # justo antes de `end`: cuenta
+            end: 1.0,  # `end` excluido
+        }
+    )
+    inside = funding_events_in(events, start, end)
+    assert list(inside.index) == [start, start + pd.Timedelta("8h"), end - pd.Timedelta("1us")]
+    np.testing.assert_array_equal(inside.to_numpy(), [0.001, 0.002, 0.004])
+    # Una ventana vacia (start == end) no tiene eventos, aunque haya uno en `start`.
+    assert len(funding_events_in(events, start, start)) == 0
+
+
+def test_funding_events_in_without_events_is_empty():
+    """Una serie sin funding (el oro) da una serie vacia con DatetimeIndex, no un error."""
+    start = pd.Timestamp("2024-01-01", tz="UTC")
+    inside = funding_events_in(funding_events({}), start, start + pd.Timedelta("1D"))
+    assert len(inside) == 0
+    assert isinstance(inside.index, pd.DatetimeIndex)
+
+
+def test_funding_events_in_counts_events_that_share_a_candle():
+    """
+    Con velas de 1d y funding cada 8 h, tres eventos caen en la misma vela:
+    `funding_by_candle` los suma en una, pero `len` cuenta los tres. Y una
+    tasa 0 es un evento: cuenta aunque no mueva la suma.
+    """
+    labels = pd.date_range("2024-01-01", periods=2, freq="1D", tz="UTC")
+    end = labels[-1] + pd.Timedelta("1D")
+    events = funding_events(
+        {
+            labels[0]: 0.001,
+            labels[0] + pd.Timedelta("8h"): 0.002,  # la misma vela que el anterior
+            labels[1] + pd.Timedelta("8h"): 0.0,  # tasa 0: un evento igual
+        }
+    )
+    by_candle = funding_by_candle(events, labels, end)
+    np.testing.assert_array_equal(by_candle, [0.001 + 0.002, 0.0])
+    assert np.count_nonzero(by_candle) == 1
+    inside = funding_events_in(events, labels[0], end)
+    assert len(inside) == 3
+    assert list(inside.index) == list(events.index)
+
+
+def test_funding_events_in_rejects_what_it_cannot_count():
+    start = pd.Timestamp("2024-01-01", tz="UTC")
+    end = start + pd.Timedelta("1D")
+    with pytest.raises(ValueError, match="DatetimeIndex"):
+        funding_events_in(pd.Series([0.001], index=[0]), start, end)
+    with pytest.raises(ValueError, match="no finitas"):
+        funding_events_in(funding_events({start: float("inf")}), start, end)
+    # Una tasa no finita fuera de la ventana no se mira.
+    assert len(funding_events_in(funding_events({end: float("nan")}), start, end)) == 0
 
 
 def _funding_path_per_event(events, labels, opens, entry_price, t_in, t_out) -> np.ndarray:
