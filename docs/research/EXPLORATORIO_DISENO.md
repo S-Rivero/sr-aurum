@@ -726,6 +726,54 @@ Despues del 2c Santi corre `sync --completar-mensuales` y el reporte de huecos n
 mostrar ninguno sin explicar anterior al corte. Solo lo usa el paso 15
 (chicas); los pasos 12 a 14b no dependen de SOL ni de XRP.
 
+**Ajuste del reporte, posterior a las corridas (Santi, 2026-10-09, opcion (a)).**
+Va despues de los pasos 12 a 15 y con el resultado a la vista: se declara como
+desvio en el resultado (seccion 7, fila 3). **No toca `exploratorio.yaml` ni
+`holdout.yaml`, ni ninguna familia, grilla, ventana o umbral, y no cambia la
+conclusion:** solo decide como figura una etapa que no se puede correr.
+
+Que paso: la unica variante que paso en las grandes es H1 "solo largo" con
+centro F=10, S=200. Su warmup son 1.600 velas diarias y la regla de 1.3 pone el
+inicio de cada chica en `inicio + warmup del centro`: en SOL y en XRP eso cae
+despues del corte. Es el "0 dias" que la tabla de 1.3 ya traia para S=200. El
+pre-registro se niega, bien, a armar esa corrida (`Preregistro.runs("chicas")`
+da `ValueError`), asi que no hay linea en el registro, y el reporte dejaba la
+variante "pendiente" en vez de "no medible": el contrato no decia como se
+escribe "no se puede correr". La seccion 5 ya lo resuelve (una chica sin el
+minimo de trades es no medible; si ninguna llega, la variante es no medible y
+la prioridad es media, "sin comprobar en chicas"): una chica sin ninguna vela
+operable tiene cero trades.
+
+```
+# research/preregistro.py (paso 15b)
+Preregistro.small_windows(familia, variante, cell) -> dict[str, bool]
+    # por chica, en el orden de chicas.instrumentos: True si inicio + warmup de la celda < fin (hay
+    # al menos una vela que puede abrir), False si no. ValueError si faltan las ventanas de las
+    # chicas o la celda no es de la grilla, como runs("chicas"). runs("chicas") no cambia: sigue
+    # negandose si una chica pedida no tiene ventana operable (el runner no decide nada)
+# research/decision.py (paso 15b)
+evaluate_small(results: dict[str, tuple[float, int] | None], familia, th) -> SmallResult
+    # None = la chica no tiene ventana operable segun el pre-registro (no se pudo correr): no es
+    # medible y no entra a la suma. {} sigue siendo error ("no se corrio" no es "no medible").
+    # Todas None: SmallResult("no medible", None, ())
+# scripts/exploratorio/report.py (paso 15b)
+#   evaluate_states: para una variante que paso, pide small_windows de su centro. Las chicas con
+#   ventana operable necesitan su linea en el registro ("no corrido" o "incompleto" si falta, como
+#   hoy); las que no, van a evaluate_small como None. La seccion 6 las muestra con su motivo.
+# scripts/exploratorio/report.py (paso 15c, cosmetico)
+#   la linea "No pasa:" de cada variante muestra el margen del criterio 6 en bps por lado, como
+#   la tabla (hoy lo muestra como fraccion: -0.00377 por -37,7 bps)
+```
+
+| Paso | Contenido | Archivos | Test que lo cubre |
+|---|---|---|---|
+| 15b | Una chica sin ventana operable es "no medible" | `src/sr_aurum/research/preregistro.py`, `src/sr_aurum/research/decision.py`, `scripts/exploratorio/report.py` y sus tests | `test_research_preregistro.py` (con el centro real de H1 las dos chicas dan False; con una celda de H5, True) y `test_research_decision.py` (None no es medible ni suma; todas None es no medible; `{}` sigue siendo error) |
+| 15c | Margen del criterio 6 en bps en la linea "No pasa:" | `scripts/exploratorio/report.py` | a mano contra el registro real: la linea y la tabla dicen lo mismo |
+
+No se cubre el caso mixto (una chica con ventana y otra sin, en la misma
+variante): el reporte lo evalua, pero `runs("chicas")` sigue negandose a armar
+la etapa. En este exploratorio no ocurre; queda anotado para la Fase 6.
+
 ## 7. Formato de `RESULTADO_EXPLORATORIO.md`
 
 | # | Seccion | Contenido |
