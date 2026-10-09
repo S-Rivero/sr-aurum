@@ -96,7 +96,13 @@ def _cmd_sync(args, parser, *, http: Fetcher, clock: Clock, out: TextIO) -> int:
             print(line, file=out, flush=True)
 
         result = sync_universe(
-            conn, universe, raw_dir=Path(args.raw), http=http, today=today, progress=progress
+            conn,
+            universe,
+            raw_dir=Path(args.raw),
+            http=http,
+            today=today,
+            progress=progress,
+            complete_months=args.completar_mensuales,
         )
         print(f"sync hasta {today} (UTC, exclusivo)", file=out)
         for r in result.reports:
@@ -104,10 +110,14 @@ def _cmd_sync(args, parser, *, http: Fetcher, clock: Clock, out: TextIO) -> int:
                 f"  {r.venue} {r.symbol}: {r.fetched} archivos nuevos, {r.skipped_cached} ya ingeridos, "
                 f"{r.inserted} velas insertadas, {r.skipped_identical} identicas, "
                 f"{len(r.missing_404)} faltantes, {len(r.unverified)} sin .CHECKSUM publicado, "
-                f"{len(r.quarantined)} velas en cuarentena; "
+                f"{len(r.quarantined)} velas en cuarentena"
+                # Solo con la reparacion y solo si completo algo: sin ella la linea no cambia.
+                f"{f', {len(r.completed_days)} dias completados con diarios' if r.completed_days else ''}; "
                 f"serie {fmt_ms(r.first_ts_ms)} a {fmt_ms(r.last_ts_ms)}",
                 file=out,
             )
+            for name in r.completed_days:
+                print(f"    completado con diario: {name}", file=out)
             for name in r.missing_404:
                 print(f"    faltante: {name}", file=out)
             for name in r.unverified:
@@ -263,6 +273,11 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--db", default=DEFAULT_MARKET_DB)
     s.add_argument("--raw", default=DEFAULT_RAW)
     s.add_argument("--out", default=None, help="escribir el reporte de huecos en este archivo")
+    s.add_argument(
+        "--completar-mensuales",
+        action="store_true",
+        help="ademas, pedir los diarios de los dias enteros que le faltan a un mensual ya ingerido",
+    )
     s.set_defaults(handler=_cmd_sync)
 
     f = sub.add_parser("funding", help="historico de funding de los perpetuos del universo")

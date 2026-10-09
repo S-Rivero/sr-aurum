@@ -17,10 +17,10 @@ bien planteado.
 | Existe | No existe todavia |
 |---|---|
 | Arbol de reglas con Singletons y alineacion MTF | Ledger |
-| 10 indicadores, 26 reglas como plugins | Conexion a exchange con claves u ordenes (Fase 2) |
+| 11 indicadores, 31 reglas como plugins (la SMA y `ema_trend_down`, del exploratorio) | Conexion a exchange con claves u ordenes (Fase 2) |
 | Config de estrategias en YAML con validacion | Puerto de venue y CostModel |
 | Pipeline de indicadores y calculo de warmup | Motor de backtest real (`TradingLoop`) |
-| Backtest semilla, sin ledger ni sizing | Research |
+| Backtest semilla, sin ledger ni sizing: apertura siguiente, entrada en el flanco, largo y corto, funding, equity por vela (exploratorio, tanda 1) | Research |
 | Engine de SQLite con migraciones atomicas | Cualquier cosa que mande una orden |
 | Store de velas 1m (`market.db`) desde los dumps de Binance Data Vision con checksum, precios como enteros exactos, cuarentena de velas imposibles | |
 | Resampleo verificado contra el 1h de Binance, `load_frames` y `FrameCache` | |
@@ -30,6 +30,8 @@ bien planteado.
 | Mediciones de PAXG: premio, spread, USDT/USDC, fin de semana (`docs/research/RESULTADO_PAXG.md`) | |
 | Indicadores verificados contra TA-Lib, warmups medidos con el store real y margen 1,5x (`docs/research/REFERENCIA_INDICADORES.md`) | |
 | CLI `python -m sr_aurum.data` (`sync`, `funding`, `gaps`, `external`, `paxg-aggtrades`, `paxg-report`) | |
+| Research exploratorio, tandas 0 a 3: sello del holdout (`research/holdout.py`, corte 2023-10-01), `backtest/position.py`, `backtest/metrics.py`, `research/plateau.py`, `research/decision.py`, `research/benchmarks.py`, el pre-registro (`config/research/exploratorio.yaml`, `research/preregistro.py`: siete familias en dos variantes) y los scripts de `scripts/exploratorio/` (runner, registro, benchmarks, reporte y calibracion sintetica) | El motor de la Fase M (diseño escrito, sin aprobar) |
+| Research exploratorio, corrido y cerrado (2026-10-09): el registro de las 892 corridas (`docs/research/exploratorio/corridas.jsonl`, `trades/`, `centros.json`), `docs/research/RESULTADO_EXPLORATORIO.md` y los reportes del `strategy-validator` sobre el resultado (v0.1, v0.2 y la pasada paralela v0.2b) | Una estrategia validada: el exploratorio no la dio |
 
 Varias invariantes de la seccion 1 hablan de modulos que todavia no se
 escribieron. **Estan ahi como contrato para cuando se escriban, no como
@@ -39,9 +41,33 @@ idempotentes de datos (`data/download.py`, `data/funding.py`,
 `data/external.py`); la capa de ordenes no los reusa (docstring de
 `download.py`).
 
-Lo que sigue: diseñar la Fase 2 (Venue) con `docs/PLANTILLA_DISENO_FASE.md`,
-incluidos los pendientes heredados de la Fase 1 que lista `docs/FASES.md`.
-Ver seccion 6.
+**El research exploratorio esta cerrado (2026-10-09).** Iba entre la Fase 1 y
+la Fase 2; plan y pre-registro en `docs/research/EXPLORATORIO_DISENO.md`
+(v0.6), resultado en `docs/research/RESULTADO_EXPLORATORIO.md`. Como leerlo:
+
+- **Conclusion formal: GO reducido.** Ninguna de las doce variantes cripto
+  paso. Paso una sola de catorce: el cruce de EMAs diario del oro, solo largo
+  (F=10, S=200).
+- **Ese GO no alcanza por si solo para recortar las Fases 2 a 5** a "solo spot,
+  sin perps ni funding" (REDISEÑO acotado del `strategy-validator`, reportes
+  `REPORTE_VALIDACION_EXPLORATORIO_RESULTADO_v0.1.md`, `v0.2` y `v0.2b`): en
+  verificacion la regla rinde menos que tener oro, un solo trade explica el 78%
+  del retorno de descubrimiento y el pase depende del umbral de meseta de un
+  cuarto. Un recorte es una decision de Santi escrita en `docs/ROADMAP.md`.
+- **No se re-corre ni se ajusta nada de ese exploratorio.** El pre-registro
+  (`config/research/exploratorio.yaml`, `holdout.yaml`) y el registro quedan
+  como estan. El holdout sigue sin tocar.
+- En `RESULTADO_EXPLORATORIO.md` hay bloques escritos a mano (secciones 1, 3 y
+  8) que `report.py reporte` pisa si se vuelve a correr sobre ese archivo.
+
+**En curso (2026-10-09): el diseño de la Fase M, el motor** (`docs/FASES.md`,
+"Fase M"; diseño escrito y sin aprobar en `docs/fases/FASE_M_DISENO.md`). Santi
+cambio el orden: primero el motor definitivo (la parte de las Fases 2 y 3 que
+no toca el exchange, mas la Fase 4 del lado de backtest), despues el research
+con ese motor (la propuesta del exploratorio 2,
+`docs/research/PROPUESTA_EXPLORATORIO_2.md`, pasa a ser insumo del research), y
+solo si algo gana plata, Binance, el ledger persistente, el vivo y el canario.
+Nada se construye hasta que Santi apruebe el diseño. Ver seccion 6.
 
 ---
 
@@ -81,6 +107,13 @@ No se negocian. Un cambio que las rompa no entra, aunque los tests pasen.
 
 ```
 config/strategies/*.yaml   Config de estrategias. FUENTE DE VERDAD, versionada.
+config/research/holdout.yaml  Corte del holdout y exposicion conocida. Versionado.
+config/research/exploratorio.yaml  Pre-registro del exploratorio: familias, grillas,
+                             ventanas, costos y umbrales. NO se edita despues de la
+                             primera corrida.
+scripts/exploratorio/      Runner, registro, benchmarks, reporte y calibracion del
+                             exploratorio. Sin tests propios; leen datos solo por
+                             research/holdout.py.
 config/data/               Config de datos, versionada:
   universe.yaml              Series de velas 1m (venue, symbol, since).
   external.yaml              Series externas: oro largo y validacion cruzada.
@@ -97,6 +130,14 @@ src/sr_aurum/
   config/                  Schema Pydantic + loader YAML.
   persistence/             Conexion SQLite + migraciones atomicas por user_version.
   backtest/simple.py       Semilla del SimulatedVenue. NO es el motor final.
+  backtest/position.py     Aritmetica pura de una posicion (costos, lados, funding,
+                             equity). Contrato del exploratorio; no es otro motor.
+  backtest/metrics.py      Metricas del exploratorio, puras (semilla de engine/metrics).
+  research/holdout.py      Sello del holdout: unica puerta de los scripts a data/.
+  research/plateau.py      Centro y vecindad de la meseta (invariante 7).
+  research/decision.py     Criterios de la seccion 5 del plan y el tablero.
+  research/benchmarks.py   Cartera 50/50, comprar y mantener, deflactor.
+  research/preregistro.py  Cargador de config/research/exploratorio.yaml (el pre-registro).
   data/                    Datos de mercado (Fase 1). No importa config ni rules.
     timeframes.py            Catalogo unico de timeframes (lo usa pipeline).
     schema.py                DDL y migraciones de market.db y external.db.
@@ -111,7 +152,7 @@ src/sr_aurum/
     cli.py, __main__.py      `python -m sr_aurum.data <subcomando>`.
 data/                      Estado local, FUERA de git (/data/ en .gitignore):
                              market.db, external.db, raw/ con los zips.
-tests/                     1237 al cerrar Fase 1. Ver seccion 4.
+tests/                     1237 al cerrar Fase 1; 2076 al cerrar el exploratorio. Ver seccion 4.
   fixtures/indicators/       Paridad: salida congelada de cada _calc_ (regresion).
   fixtures/reference/        Referencia externa: TA-Lib, con generate.py y meta.json.
   fixtures/binance/          Recortes reales de Binance: resampleo y peores
@@ -171,6 +212,12 @@ Si no, fallan `test_every_rule_param_is_covered` y
 | `test_pipeline.py` | Calculo y colocacion de columnas. |
 | `test_warmup.py` | Timeframe base y plan de carga. |
 | `test_persistence.py` | Pragmas de SQLite y migraciones. |
+| `test_holdout_seal.py` | **Holdout.** El sello y el test estatico de que nada lee `data/` por fuera. |
+| `test_backtest_position.py` | Costos, lados, funding y equity de una posicion. |
+| `test_backtest_metrics.py` | Metricas: exceso de timing, costo de ruptura, CAGR al DD objetivo. |
+| `test_research_plateau.py`, `test_research_decision.py`, `test_research_benchmarks.py` | Centro de la meseta, criterios del GO y benchmarks. |
+| `test_research_preregistro.py` | El pre-registro versionado: familias, grillas, ventanas y umbrales tal como estan escritos en el plan. |
+| `test_exploratorio_integration.py` | Cada celda del pre-registro corre en el motor en las dos variantes, sin look-ahead, y pasa por metricas, meseta y decision. |
 
 ```bash
 pytest                  # TODO, slow incluido. Obligatorio antes de commitear; es lo que corre el CI.
@@ -214,8 +261,9 @@ Evidencia: `tests/test_indicator_reference.py` (con `XFAIL` vacia) y
 
 - **El rol `vwap`** es un VWAP rolling sobre `period` velas, no el anclado a la
   sesion que muestra TradingView. Los nombres de las reglas sugieren otra cosa.
-- **El drawdown del backtest** es sobre trades cerrados, no mark-to-market.
-  Subestima el real. El DD que decide el gate se calcula por vela (F4.12).
+- ~~**El drawdown del backtest** es sobre trades cerrados~~: resuelta en el
+  exploratorio (paso 7). El motor semilla mide el equity y el drawdown por vela,
+  mark-to-market, con `equity_curve` de `backtest/position.py`.
 
 **Abierta, de la Fase 1** (detalle en `docs/research/REFERENCIA_INDICADORES.md`,
 "Limitaciones", y `docs/research/HUECOS.md`):
@@ -234,6 +282,28 @@ Evidencia: `tests/test_indicator_reference.py` (con `XFAIL` vacia) y
   `load_frames(on_gap="raise")` corta todo rango que los toque. Que hacer
   (`allow`, acortar el rango o decidir sobre el perpetuo) se decide por
   estrategia y antes de mirar resultados (`HUECOS.md`, conclusiones).
+
+**Abierta, del exploratorio:**
+
+- **Un stop no llena si el extremo de la vela toca exacto su nivel** y el
+  nivel quedo corrido un ulp por punto flotante (`backtest/simple.py`). Santi
+  decidio no arreglarlo en el motor semilla (2026-10-07): es despreciable y el
+  motor de la Fase 4 no lo va a tener. Detalle en
+  `docs/research/exploratorio/PLAN_ARREGLOS_TANDA1.md`, seccion 2.
+- **Tres pendientes chicos del gate del paso 2c**
+  (`sync --completar-mensuales`), sin hacer; ninguno es de seguridad.
+  D1: con la opcion, el sync lista 41 "faltantes" de PAXG que no son huecos
+  (dias anteriores al listado). D2: un diario de completado sin `.CHECKSUM` no
+  se vuelve a verificar. D3: faltan dos tests de propagacion de errores.
+  Detalle en
+  `docs/reportes_agentes/security-reviewer/REPORTE_SEGURIDAD_EXPLORATORIO_PASO2C_v0.1.md`.
+- **Lo que el exploratorio dejo anotado para la Fase 6** esta en
+  `RESULTADO_EXPLORATORIO.md`, seccion 8, y en el reporte v0.1 del
+  `strategy-validator` sobre el resultado: una familia de un solo instrumento
+  necesita calibracion propia, el criterio fuera de muestra tiene que comparar
+  contra el gate, y la mediana de una vecindad no deberia incluir al centro.
+  `Preregistro.runs("chicas")` no arma la etapa si una chica no tiene ventana
+  operable (el caso mixto no esta cubierto).
 
 Los pendientes de seguridad de la Fase 1 estan en `docs/FASES.md`, Fase 2,
 "Pendientes heredados de la Fase 1".
@@ -277,19 +347,20 @@ en `docs/fases/FASE_1_DISENO.md`.
 con `docs/PLANTILLA_DISENO_FASE.md` antes de escribir codigo, y el diseño queda
 en `docs/fases/FASE_N_DISENO.md`.
 
-Dos cosas que no son negociables en el orden:
+Lo que no es negociable, y lo que cambio:
 
 **Backtest y live son el mismo `TradingLoop(clock, venue)`.**
 Backtest es `HistoricalClock + SimulatedVenue(CostModel)`. Live es
 `WallClock + BinanceVenue`. Mismo ledger, mismo riesgo, misma decision.
 `backtest/simple.py` es la semilla del SimulatedVenue, no un motor paralelo.
 
-**El canario corre EN PARALELO al research, no despues.** Valida plomeria (que
-las ordenes salen, que el ledger cierra, que la reconciliacion da cero, que se
-recupera de un crash), no economia. Con USD 100 y minimos de notional no hay
-muestra ni fills representativos. Son dos validaciones distintas y tardan
-distinto: el canario son 6 semanas de calendario, el research es trabajo. Por
-eso se solapan.
+**Orden vigente desde el 2026-10-09 (Santi):**
+`1 Datos -> M Motor (2a + 3a + 4) -> 6 Research -> [si rinde] 2b Venue Binance -> 3b Ledger persistente -> 5 Live + canario`.
+El canario valida plomeria (que las ordenes salen, que el ledger cierra, que la
+reconciliacion da cero, que se recupera de un crash), no economia. Antes corria
+en paralelo al research; ahora va despues, y solo si el research encuentra algo
+que gane plata: no se construye la conexion al exchange para una estrategia que
+no existe.
 
 ---
 
@@ -369,6 +440,13 @@ sleeves se definen por perfil, no por activo: conservador prioriza acierto,
 agresivo prioriza profit. Universo y profundidad de historia, y hosting en VPS
 pago con IPv4 estatica. Ver `docs/ROADMAP.md`.
 
+- **Tope de drawdown por sleeve, a revisar.** Santi dijo el 2026-10-09, con el
+  resultado del exploratorio a la vista, que va a tener que aceptar caidas
+  mayores (antes del corte, la cartera mitad BTC y mitad oro cayo 44% y BTC
+  solo 72%). No dio un numero: hasta que lo de, siguen valiendo 30% y 50%.
+  Para el research con el motor de la Fase M decidio no filtrar por caida:
+  cada estrategia se reporta con su retorno y su caida
+  (`docs/research/PROPUESTA_EXPLORATORIO_2.md`, nota de arriba).
 - Estrategia concreta del sleeve agresivo (sale del research).
 - Como se formaliza el objetivo de cada sleeve: que significa "priorizar
   acierto" sin mirar la tasa de acierto sola (ROADMAP seccion 3), y si el

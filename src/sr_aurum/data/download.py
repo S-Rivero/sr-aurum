@@ -40,7 +40,7 @@ import urllib.request
 import zipfile
 import zlib
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, Literal
@@ -54,6 +54,7 @@ from sr_aurum.data.candles import (
     CandleInvalid,
     CandleValueInvalid,
     QuarantinedRow,
+    days_with_candles,
     insert_candles,
     insert_quarantine,
     series_bounds,
@@ -831,6 +832,9 @@ class SyncReport:
     # Filas puestas en cuarentena en ESTA corrida (archivos ingeridos ahora). Las
     # de corridas anteriores estan en candle_quarantine y en el reporte de huecos.
     quarantined: list[QuarantinedRow]
+    # Diarios ingeridos en ESTA corrida para completar un mensual incompleto (dias
+    # UTC enteros sin ninguna vela). Los que dieron 404 van a `missing_404`.
+    completed_days: list[str] = field(default_factory=list)
 
 
 # Una linea por archivo procesado; la imprime el CLI a medida que avanza.
@@ -948,6 +952,7 @@ def sync_symbol(
     http: Fetcher,
     today: date,
     progress: Progress | None = None,
+    complete_months: bool = False,
 ) -> SyncReport:
     """
     Trae e ingiere los dumps de 1m de una serie para `[since, min(until, today))`.
@@ -958,6 +963,22 @@ def sync_symbol(
     - 404 mensual despues: se reintenta con los diarios de ese mes; los que
       tambien den 404 quedan en `missing_404` (el mes entero, si ninguno existe).
     - 404 diario despues del primer archivo existente: `missing_404`.
+    - Con `complete_months=True` (reparacion que se pide; con False, el default,
+      no hay consulta de dias ni un pedido extra): mensual ingerido (ahora o
+      antes) que dejo dias UTC enteros sin ninguna
+      vela, dentro de `[since, min(until, today))`: se piden los diarios de esos
+      dias por el mismo camino (checksum, parseo, cuarentena, `ingest_log`) y los
+      ingeridos quedan en `completed_days`. Es el caso de los mensuales
+      incompletos de Data Vision (SOLUSDT y XRPUSDT de usdm_perp, 2022-02 y
+      2022-04). Solo dias enteros: un dia con una sola vela no pide nada (los
+      huecos parciales son paradas del exchange, y el diario traeria el mismo
+      hueco). Un diario en 404 queda en `missing_404` y se vuelve a intentar en
+      la corrida siguiente; uno ya ingerido no se vuelve a pedir. Un conflicto
+      de vela, un checksum que no coincide o un formato roto siguen siendo error.
+      Limite conocido, no resuelto: un diario de completado ingerido sin
+      `.CHECKSUM` publicado no se re-verifica en corridas siguientes (su dia ya
+      tiene velas, asi que `complete_month` no vuelve a visitarlo); sigue
+      contando en `count_unverified`.
     - Sin `.CHECKSUM` publicado (404): se ingiere, queda en `unverified` y en
       cada corrida siguiente se vuelve a pedir el `.CHECKSUM` (`_reverify`).
     - Filas con valores imposibles (`parse_klines`): no entran a `candles`;
@@ -973,6 +994,7 @@ def sync_symbol(
     unverified: list[str] = []
     reverified: list[str] = []
     quarantined: list[QuarantinedRow] = []
+    completed: list[str] = []
     listed = False
     plan = plan_dumps(venue, symbol, since, end)
 
@@ -1036,8 +1058,30 @@ def sync_symbol(
         report(status)
         return True
 
+    def complete_month(ref: DumpRef, position: int) -> None:
+        """
+        Los diarios de los dias UTC enteros del mes de `ref` (mensual ya ingerido)
+        en que la serie no tiene ninguna vela. Mismo `ingest` que todo lo demas.
+        """
+        first = date.fromisoformat(ref.period + "-01")
+        lo, hi = max(first, since), min(_next_month(first), end)
+        have = days_with_candles(conn, venue, symbol, lo, hi)
+        for day_ref in _month_days(ref):
+            day = date.fromisoformat(day_ref.period)
+            if not lo <= day < hi or day in have:
+                continue
+            before = fetched
+            if not ingest(day_ref, position):
+                missing.append(day_ref.filename)
+            elif fetched > before:  # ya ingerido antes: ni se pide ni se nombra
+                completed.append(day_ref.filename)
+
     for position, ref in enumerate(plan, start=1):
-        if ingest(ref, position) or not listed:
+        if ingest(ref, position):
+            if complete_months and ref.kind == "monthly":
+                complete_month(ref, position)
+            continue
+        if not listed:
             continue
         if ref.kind == "daily":
             missing.append(ref.filename)
@@ -1062,6 +1106,7 @@ def sync_symbol(
         unverified=unverified,
         reverified=reverified,
         quarantined=quarantined,
+        completed_days=completed,
     )
 
 
@@ -1200,11 +1245,13 @@ def sync_universe(
     http: Fetcher,
     today: date,
     progress: Progress | None = None,
+    complete_months: bool = False,
 ) -> UniverseSyncResult:
     """
     `sync_symbol` por cada serie. Una serie que falla no emite reporte y queda en
     `failures`; `progress` recibe ademas una linea con el tipo de la falla (el
     mensaje va solo en `failures`, que el CLI imprime sin query string).
+    `complete_months` se pasa tal cual a `sync_symbol`.
     """
     reports: list[SyncReport] = []
     failures: list[SeriesFailure] = []
@@ -1221,6 +1268,7 @@ def sync_universe(
                     http=http,
                     today=today,
                     progress=progress,
+                    complete_months=complete_months,
                 )
             )
         except _SERIES_ERRORS as exc:

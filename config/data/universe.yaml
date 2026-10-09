@@ -1,7 +1,9 @@
 # Que series de velas 1m se mantienen en market.db. No implica que se operen
 # (ROADMAP, Universo). Config versionada: cambiarla no toca codigo.
 #
-# since: desde la tabla de profundidad del roadmap, contando desde 2026-09.
+# since: desde la tabla de profundidad del roadmap, contando desde 2026-09,
+# salvo SOL y XRP: mas historia para el research exploratorio (A3 de
+# docs/research/EXPLORATORIO_DISENO.md, seccion 1.3), en spot y en perpetuo.
 # until: opcional, exclusivo. Sin until, la serie se sincroniza hasta ayer (UTC).
 # Los 404 anteriores al primer archivo publicado son normales (serie todavia
 # no listada); el reporte de huecos muestra la primera vela al lado de since.
@@ -10,10 +12,10 @@ series:
   - {venue: usdm_perp, symbol: BTCUSDT,  since: 2019-09-08}
   - {venue: spot,      symbol: ETHUSDT,  since: 2020-09-01}
   - {venue: usdm_perp, symbol: ETHUSDT,  since: 2020-09-01}
-  - {venue: spot,      symbol: SOLUSDT,  since: 2022-09-01}
-  - {venue: usdm_perp, symbol: SOLUSDT,  since: 2022-09-01}
-  - {venue: spot,      symbol: XRPUSDT,  since: 2022-09-01}
-  - {venue: usdm_perp, symbol: XRPUSDT,  since: 2022-09-01}
+  - {venue: spot,      symbol: SOLUSDT,  since: 2021-03-01}
+  - {venue: usdm_perp, symbol: SOLUSDT,  since: 2021-03-01}
+  - {venue: spot,      symbol: XRPUSDT,  since: 2020-09-01}
+  - {venue: usdm_perp, symbol: XRPUSDT,  since: 2020-09-01}
   - {venue: usdm_perp, symbol: DOGEUSDT, since: 2023-09-01}
   - {venue: spot,      symbol: PAXGUSDT, since: 2019-01-01, note: "serie corta: se toma entera; 404 previos al listado son normales"}
   - {venue: spot,      symbol: PAXGUSDC, since: 2019-01-01, note: "F1.11; si el par no existe, todos los meses dan 404 y el reporte lo dice"}

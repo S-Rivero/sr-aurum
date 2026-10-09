@@ -1,4 +1,5 @@
-# Series diarias externas que se ingieren en external.db (F1.8, F1.9).
+# Series externas que se ingieren en external.db (F1.8, F1.9). Diarias, salvo
+# CPIAUCSL (mensual, con max_gap_days a la medida).
 # Config versionada: cambiar la lista no toca codigo. [SANTI] confirmar la lista.
 #
 # source: stooq (archivo bajado a mano en data/external/raw/stooq/<symbol en minusculas>_d.csv),
@@ -13,7 +14,8 @@
 # publication_lag_days: el dato fechado d esta disponible en d + lag (00:00 UTC).
 #   read_daily indexa por esa disponibilidad y la ingesta descarta lo que todavia
 #   no lo esta. Default 1: cierres de mercado (la barra diaria de Stooq cierra a
-#   las 17:00 de Nueva York del mismo dia). 14 para las publicaciones semanales.
+#   las 17:00 de Nueva York del mismo dia). 14 para las publicaciones semanales
+#   y 45 para el IPC mensual.
 #   NO se midieron (seccion 11 del diseño): alcanzan para validacion cruzada,
 #   donde cada serie se evalua sola. Antes de cruzar una serie con cripto por
 #   timestamp, medir su lag con ALFRED.
@@ -47,8 +49,9 @@ series:
   - {source: fred, symbol: DEXCAUS, name: "CAD por USD", kind: price, role: crossval, publication_lag_days: 14}
   - {source: fred, symbol: DEXSZUS, name: "CHF por USD", kind: price, role: crossval, publication_lag_days: 14}
   # Indices de acciones: cierre de mercado del dia.
-  # Sin S&P 500: Stooq renombro ^SPX a ^USLC y no esta confirmado que sea el mismo
-  # indice. Las acciones de EE.UU. las cubre NASDAQCOM.
+  # Sin S&P 500 en la validacion cruzada: Stooq renombro ^SPX a ^USLC y no esta
+  # confirmado que sea el mismo indice. Las acciones de EE.UU. las cubre NASDAQCOM.
+  # El SP500 de FRED esta abajo, como control (benchmark), no como crossval.
   # Nikkei: Golden Week de 2019 (entronizacion), 11 dias sin sesion.
   - {source: fred, symbol: NIKKEI225, name: "Nikkei 225", kind: price, role: crossval, max_gap_days: 12}
   - {source: fred, symbol: NASDAQCOM, name: "Nasdaq Composite", kind: price, role: crossval}
@@ -59,3 +62,18 @@ series:
   # Plata: hasta 1963-06 Stooq trae puntos esporadicos (686 saltos de mas de 10
   # dias desde 1792). Diaria desde 1963-06-13 (mediana 1 dia, maximo 6).
   - {source: stooq, symbol: XAGUSD, name: "Plata spot", kind: price, role: crossval, daily_since: 1963-06-13}
+
+  # Control del research exploratorio (S13, docs/research/EXPLORATORIO_DISENO.md
+  # seccion 4): benchmarks y deflactor, no validacion cruzada.
+  # S&P 500: indice de precio, sin dividendos.
+  - {source: fred, symbol: SP500, name: "S&P 500 (precio, sin dividendos)", kind: price, role: control}
+  # Letras del Tesoro a 3 meses, mercado secundario: tasa de descuento bancario,
+  # no rendimiento.
+  - {source: fred, symbol: DTB3, name: "Letras del Tesoro a 3 meses (tasa de descuento)", kind: yield, role: control}
+  # IPC de EE.UU., mensual: el dato del mes va fechado el dia 1, asi que los saltos
+  # son de 28 a 31 dias. Se publica a mediados del mes siguiente: lag 45. FRED da
+  # la ultima revision, no el dato que se conocia en su momento.
+  # max_gap_days 62 (era 35; Santi, 2026-10-08): FRED no tiene el dato de octubre
+  # de 2025 (fila vacia, comprobado el 2026-10-08), y de septiembre a noviembre
+  # hay 61 dias. Pasa UN mes faltante; dos seguidos (89 a 92 dias) siguen siendo error.
+  - {source: fred, symbol: CPIAUCSL, name: "IPC EE.UU. (todos los items, desestacionalizado)", kind: level, role: control, max_gap_days: 62, publication_lag_days: 45}

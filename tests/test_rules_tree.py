@@ -11,7 +11,9 @@ import pandas as pd
 import pytest
 
 import sr_aurum.rules  # noqa: F401  -- auto-registro
+from sr_aurum.pipeline.indicators import populate_indicators
 from sr_aurum.rules.rule_classes import (
+    INDICATOR_CALC_CATALOG,
     RULES_SINGLETONS,
     IndicatorRule,
     RuleCategory,
@@ -324,3 +326,99 @@ def test_every_rule_resolves_with_the_canonical_pool():
         resolved_rule, cfg = prepare({"rule": name, "params": params_for(rule)})
         assert resolved_rule is rule
         assert "_cols" in cfg
+
+
+# ---------------------------------------------------------------------------
+# 5. SMA y ema_trend_down (paso 4 del exploratorio): igualdad, cruces, warmup
+# ---------------------------------------------------------------------------
+
+
+def _frame_of(closes: list[float]) -> pd.DataFrame:
+    """Un OHLCV 1h cuyas cuatro columnas de precio son el cierre (la SMA y la EMA solo leen el cierre)."""
+    idx = pd.date_range("2024-01-01", periods=len(closes), freq="1h", name="timestamp")
+    c = pd.Series(closes, index=idx, dtype=float)
+    return pd.DataFrame({"open": c, "high": c, "low": c, "close": c, "volume": 1.0})
+
+
+def _signal(rule_name: str, params: dict, df: pd.DataFrame) -> list[bool]:
+    """La regla evaluada en su propio TF, sin alineacion MTF, como lista de bool."""
+    rule = RULES_SINGLETONS[rule_name]
+    pipeline_acc, warmup_acc, seen = {}, {}, set()
+    node = {"rule": rule_name, "params": params}
+    resolved, cfg = rule.prepare_rule_cache(node, pipeline_acc, warmup_acc, seen)
+    dfs = {"1h": df.copy()}
+    populate_indicators(dfs, pipeline_acc)
+    return [bool(v) for v in resolved.is_approved(dfs, cfg).to_numpy()]
+
+
+# Con period=3 la SMA es [., ., 2, 2, 3, 3, 7/3, 4/3, 4/3, 2]. En la vela 2 el
+# cierre es igual a la media (ni arriba ni abajo); en la 3 sale de la igualdad
+# hacia arriba (cruce), en la 5 baja (cruce), en la 8 vuelve a subir.
+_SMA_CLOSES = [3, 1, 2, 3, 4, 2, 1, 1, 2, 3]
+_SMA_PARAMS = {"timeframe": "1h", "sma_period": 3}
+_SMA_EXPECTED = {
+    "sma_above": [3, 4, 8, 9],
+    "sma_below": [5, 6, 7],
+    "sma_cross_up": [3, 8],
+    "sma_cross_down": [5],
+}
+
+
+@pytest.mark.parametrize("rule_name", sorted(_SMA_EXPECTED))
+def test_sma_rules_on_a_hand_computed_series(rule_name):
+    """
+    Estado estricto (cierre == media no es ni arriba ni abajo), cruce desde la
+    igualdad, y falso mientras la media no tiene valor (velas 0 y 1).
+    """
+    got = _signal(rule_name, _SMA_PARAMS, _frame_of(_SMA_CLOSES))
+    expected = [i in _SMA_EXPECTED[rule_name] for i in range(len(_SMA_CLOSES))]
+    assert got == expected, rule_name
+
+
+def test_sma_calc_matches_a_naive_loop(ohlcv):
+    """La SMA es la media de las ultimas `period` cierres, NaN hasta que la ventana se llena."""
+    close = ohlcv["close"].to_numpy(dtype=float)
+    for period in (1, 5, 20):
+        got = INDICATOR_CALC_CATALOG["sma"](ohlcv.copy(), {"period": period})["sma"].to_numpy()
+        expected = np.full(len(close), np.nan)
+        for i in range(period - 1, len(close)):
+            expected[i] = sum(close[i - period + 1 : i + 1]) / period
+        assert np.array_equal(np.isnan(got), np.isnan(expected)), period
+        np.testing.assert_allclose(got, expected, rtol=1e-12, atol=0, equal_nan=True, err_msg=f"{period=}")
+
+
+def test_sma_pipeline_names_the_column_by_period_and_warmup_is_period_plus_one():
+    """Dos periodos no se pisan en el frame, y el warmup es el de una ventana exacta."""
+    (entry,) = RULES_SINGLETONS["sma_above"]._pipeline_indicators_func({"timeframe": "4h", "sma_period": 50})
+    assert entry == {"kind": "sma", "timeframe": "4h", "period": 50, "cols": {"sma": "sma_50"}}
+    for name in ("sma_above", "sma_below", "sma_cross_up", "sma_cross_down"):
+        assert RULES_SINGLETONS[name]._warmup_func({"timeframe": "1h", "sma_period": 50}) == 51, name
+
+
+def test_sma_rules_with_the_same_period_share_one_indicator():
+    """sma_above y sma_cross_down del mismo periodo calculan la SMA una vez; con otro periodo, dos."""
+
+    def leaf(name: str, p: int) -> dict:
+        return {"rule": name, "params": {"timeframe": "1d", "sma_period": p}}
+
+    same = {"rule": "and", "children": [leaf("sma_above", 50), leaf("sma_cross_down", 50)]}
+    other = {"rule": "and", "children": [leaf("sma_above", 50), leaf("sma_cross_down", 200)]}
+    for tree, n in ((same, 1), (other, 2)):
+        pipeline_acc, warmup_acc, seen = {}, {}, set()
+        RULES_SINGLETONS["and"].prepare_rule_cache(tree, pipeline_acc, warmup_acc, seen)
+        assert len(pipeline_acc["1d"]["sma"]) == n
+    assert warmup_acc["1d"] == 201
+
+
+def test_ema_trend_down_mirrors_ema_trend():
+    """
+    Espejo de ema_trend: cierre bajo la EMA. En la igualdad (velas 2 a 4, la
+    EMA sembrada vale lo mismo que el cierre) ninguna de las dos da verdadero, y
+    antes de la semilla (velas 0 y 1) tampoco.
+    """
+    df = _frame_of([10] * 5 + [5] * 3 + [10] * 3)
+    params = {"timeframe": "1h", "ema_period": 3}
+    down = _signal("ema_trend_down", params, df)
+    up = _signal("ema_trend", params, df)
+    assert [i for i, v in enumerate(down) if v] == [5, 6, 7]
+    assert [i for i, v in enumerate(up) if v] == [8, 9, 10]

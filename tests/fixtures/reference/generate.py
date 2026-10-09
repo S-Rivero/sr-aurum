@@ -6,6 +6,11 @@ en `requirements.lock` ni en CI, D1):
 
     .venv/Scripts/python.exe tests/fixtures/reference/generate.py
 
+Para sumar un indicador sin rearmar el tramo real (no lee `data/raw/` ni sale a
+la red; usa el tramo ya versionado):
+
+    .venv/Scripts/python.exe tests/fixtures/reference/generate.py --skip-real-slice
+
 Los tests (`tests/test_indicator_reference.py`) leen solo lo que este script
 escribe; ninguno importa `talib`.
 
@@ -64,6 +69,7 @@ elegido: no se edita a mano (seccion 10, punto 3).
 
 from __future__ import annotations
 
+import argparse
 import csv
 import hashlib
 import io
@@ -117,6 +123,7 @@ SPECS: dict[str, dict] = {
     "srsi": {"rsi_period": 14, "stoch_period": 14, "k": 3, "d": 3},
     "volume": {"period": 20},
     "williams_r": {"period": 14},
+    "sma": {"period": 20},
 }
 
 
@@ -319,6 +326,10 @@ def _ref_williams_r(a, s):
     return {"willr": talib.WILLR(a["high"], a["low"], a["close"], timeperiod=s["period"])}
 
 
+def _ref_sma(a, s):
+    return {"sma": talib.SMA(a["close"], timeperiod=s["period"])}
+
+
 # (funcion, {rol: texto exacto de la llamada}) por kind. El texto va a meta.json.
 CALLS = {
     "rsi": (_ref_rsi, {"rsi": "talib.RSI(close, timeperiod=14)"}),
@@ -384,6 +395,7 @@ CALLS = {
         },
     ),
     "williams_r": (_ref_williams_r, {"willr": "talib.WILLR(high, low, close, timeperiod=14)"}),
+    "sma": (_ref_sma, {"sma": "talib.SMA(close, timeperiod=20)"}),
 }
 
 # Roles sin referencia externa: se verifican de otra forma, escrita aca.
@@ -446,9 +458,25 @@ def build_reference() -> None:
     print(f"referencia: TA-Lib {talib.__version__}, {len(CALLS)} kinds, datasets {sorted(DATASETS)}")
 
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(description="Genera los fixtures de referencia externa (TA-Lib).")
+    parser.add_argument(
+        "--skip-real-slice",
+        action="store_true",
+        help=(
+            "No rearma el tramo real de BTC (paso 1): no lee data/raw/ ni sale a la red. "
+            "Usa el tramo que ya esta en git (tests/fixtures/binance/BTCUSDT-1h-reference.csv), "
+            "que `meta.json` fija con su sha256. Para sumar un indicador sin tocar el tramo."
+        ),
+    )
+    args = parser.parse_args(argv)
     sys.path.insert(0, str(REPO / "src"))
-    build_real_slice()
+    if args.skip_real_slice:
+        if not REAL_CSV.exists():
+            raise SystemExit(f"--skip-real-slice: falta el tramo real versionado {REAL_CSV}")
+        print(f"tramo real: se usa el versionado ({REAL_CSV.relative_to(REPO).as_posix()}), no se rearma")
+    else:
+        build_real_slice()
     build_reference()
 
 

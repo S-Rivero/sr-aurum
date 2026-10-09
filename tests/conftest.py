@@ -39,6 +39,7 @@ INDICATOR_SPECS: dict[str, dict] = {
     "srsi": {"rsi_period": 14, "stoch_period": 14, "k": 3, "d": 3},
     "volume": {"period": 20},
     "williams_r": {"period": 14},
+    "sma": {"period": 20},
 }
 
 # Valores de prueba por nombre de parametro de regla.
@@ -74,6 +75,7 @@ PARAM_POOL: dict[str, object] = {
     "williams_r_period": 14,
     "williams_r_os": -80,
     "williams_r_ob": -20,
+    "sma_period": 20,
 }
 
 

@@ -17,8 +17,14 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 Market = Literal["spot", "usdm_perp", "tradfi_perp"]
-Direction = Literal["long", "short"]
+Direction = Literal["long", "short", "both"]
 Entry = Literal["single", "dca"]
+TreeSide = Literal["buy", "sell", "short_entry", "short_exit"]
+
+# Lados de una estrategia, en el orden en que resolve() los recorre. `buy` y
+# `sell` son la entrada y la salida del largo; `short_entry` y `short_exit`, las
+# del corto (solo con direction='both').
+TREE_SIDES: tuple[str, ...] = ("buy", "sell", "short_entry", "short_exit")
 
 
 class RiskSpec(BaseModel):
@@ -62,6 +68,10 @@ class StrategySpec(BaseModel):
 
     No existe el concepto de 'mode'. Una estrategia se describe por ejes
     ortogonales: market / direction / entry / leverage.
+
+    `buy` y `sell` son la entrada y la salida del largo. `short_entry` y
+    `short_exit` son las del corto y solo existen con direction='both', que
+    los exige a los dos; direction='long' los prohibe.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -77,6 +87,8 @@ class StrategySpec(BaseModel):
     risk: RiskSpec = Field(default_factory=RiskSpec)
     buy: RuleNode
     sell: RuleNode
+    short_entry: RuleNode | None = None
+    short_exit: RuleNode | None = None
 
     @model_validator(mode="after")
     def _reject_impossible_combinations(self) -> StrategySpec:
@@ -90,9 +102,35 @@ class StrategySpec(BaseModel):
                 raise ValueError(
                     f"Estrategia '{self.strategy_id}': spot no tiene leverage (recibido {self.leverage})."
                 )
+        short_trees = {"short_entry": self.short_entry, "short_exit": self.short_exit}
+        if self.direction == "both":
+            if self.market == "spot":
+                raise ValueError(
+                    f"Estrategia '{self.strategy_id}': spot no permite direction='both' "
+                    f"(no hay corto en spot). Largo y corto necesitan un perpetuo."
+                )
+            missing = [name for name, tree in short_trees.items() if tree is None]
+            if missing:
+                raise ValueError(
+                    f"Estrategia '{self.strategy_id}': direction='both' exige "
+                    f"'short_entry' y 'short_exit'; falta {missing}."
+                )
+        elif self.direction == "long":
+            present = [name for name, tree in short_trees.items() if tree is not None]
+            if present:
+                raise ValueError(
+                    f"Estrategia '{self.strategy_id}': direction='long' no lleva arboles "
+                    f"del corto; sobra {present}. Largo y corto es direction='both'."
+                )
         return self
 
-    def rule_tree(self, side: Literal["buy", "sell"]) -> dict:
+    def rule_tree(self, side: TreeSide) -> dict:
         """El arbol del lado pedido como dict plano, listo para prepare_rule_cache."""
-        node: RuleNode = getattr(self, side)
+        if side not in TREE_SIDES:
+            raise ValueError(f"Lado desconocido: {side!r}. Validos: {TREE_SIDES}.")
+        node: RuleNode | None = getattr(self, side)
+        if node is None:
+            raise ValueError(
+                f"Estrategia '{self.strategy_id}': no tiene arbol '{side}' (direction={self.direction!r})."
+            )
         return node.model_dump(exclude_none=True)

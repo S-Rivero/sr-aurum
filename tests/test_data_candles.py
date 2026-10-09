@@ -7,6 +7,7 @@ from __future__ import annotations
 import math
 import sqlite3
 from dataclasses import replace
+from datetime import date
 from decimal import Decimal
 
 import numpy as np
@@ -16,11 +17,13 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from sr_aurum.data.candles import (
+    _DAY_PROBE_SQL,
     SCALE,
     Candle,
     CandleConflict,
     CandleInvalid,
     RowConflict,
+    days_with_candles,
     insert_candles,
     insert_new_rows,
     iter_candles,
@@ -411,6 +414,74 @@ def test_series_bounds(conn):
     insert_candles(conn, "spot", "BTCUSDT", _series(4))
     assert series_bounds(conn, "spot", "BTCUSDT") == (_T0, _T0 + 3 * _MIN)
     assert series_bounds(conn, "usdm_perp", "BTCUSDT") is None
+
+
+# ---------------------------------------------------------------------------
+# days_with_candles: que dias UTC tienen alguna vela (paso 2c)
+# ---------------------------------------------------------------------------
+
+_DAY = 86_400_000
+_JAN1 = 1_704_067_200_000  # 2024-01-01 00:00 UTC
+
+
+def _at(day: int, minute_of_day: int) -> Candle:
+    """Una vela del dia `day` de enero de 2024 (1 = 1 de enero), en el minuto dado del dia UTC."""
+    return _candle(0, ts_ms=_JAN1 + (day - 1) * _DAY + minute_of_day * _MIN)
+
+
+def test_days_with_candles_lists_only_days_that_have_one(conn):
+    insert_candles(conn, "spot", "BTCUSDT", [_at(1, 0), _at(1, 1), _at(3, 700), _at(5, 0)])
+    got = days_with_candles(conn, "spot", "BTCUSDT", date(2024, 1, 1), date(2024, 2, 1))
+    assert got == {date(2024, 1, 1), date(2024, 1, 3), date(2024, 1, 5)}
+
+
+def test_days_with_candles_day_edges_belong_to_their_own_utc_day(conn):
+    """00:00 abre el dia y 23:59 lo cierra; el 23:59 del dia anterior no cuenta para el siguiente."""
+    insert_candles(conn, "spot", "BTCUSDT", [_at(2, 1439), _at(3, 0), _at(5, 1439), _at(6, 0)])
+    got = days_with_candles(conn, "spot", "BTCUSDT", date(2024, 1, 1), date(2024, 1, 10))
+    assert got == {date(2024, 1, 2), date(2024, 1, 3), date(2024, 1, 5), date(2024, 1, 6)}
+    # una sola vela, a las 23:59, alcanza para que el dia no sea un dia entero sin velas
+    assert days_with_candles(conn, "spot", "BTCUSDT", date(2024, 1, 2), date(2024, 1, 3)) == {
+        date(2024, 1, 2)
+    }
+    # y la de las 23:59 de ayer no entra al rango que empieza hoy
+    assert days_with_candles(conn, "spot", "BTCUSDT", date(2024, 1, 3), date(2024, 1, 4)) == {
+        date(2024, 1, 3)
+    }
+    assert days_with_candles(conn, "spot", "BTCUSDT", date(2024, 1, 4), date(2024, 1, 5)) == set()
+
+
+def test_days_with_candles_range_is_half_open(conn):
+    insert_candles(conn, "spot", "BTCUSDT", [_at(1, 0), _at(2, 0), _at(3, 0)])
+    got = days_with_candles(conn, "spot", "BTCUSDT", date(2024, 1, 2), date(2024, 1, 3))
+    assert got == {date(2024, 1, 2)}
+    assert days_with_candles(conn, "spot", "BTCUSDT", date(2024, 1, 2), date(2024, 1, 2)) == set()
+
+
+def test_days_with_candles_does_not_mix_series(conn):
+    insert_candles(conn, "spot", "BTCUSDT", [_at(1, 0)])
+    insert_candles(conn, "usdm_perp", "BTCUSDT", [_at(2, 0)])
+    insert_candles(conn, "spot", "ETHUSDT", [_at(3, 0)])
+    args = (date(2024, 1, 1), date(2024, 1, 10))
+    assert days_with_candles(conn, "spot", "BTCUSDT", *args) == {date(2024, 1, 1)}
+    assert days_with_candles(conn, "usdm_perp", "BTCUSDT", *args) == {date(2024, 1, 2)}
+    assert days_with_candles(conn, "spot", "ETHUSDT", *args) == {date(2024, 1, 3)}
+    assert days_with_candles(conn, "usdm_perp", "ETHUSDT", *args) == set()
+
+
+def test_days_with_candles_on_an_empty_store_and_a_reversed_range(conn):
+    assert days_with_candles(conn, "spot", "BTCUSDT", date(2024, 1, 1), date(2024, 2, 1)) == set()
+    with pytest.raises(ValueError, match="posterior"):
+        days_with_candles(conn, "spot", "BTCUSDT", date(2024, 2, 1), date(2024, 1, 1))
+
+
+def test_days_with_candles_probes_the_primary_key_index(conn):
+    """Una busqueda por dia en el indice de la clave, no un recorrido de la serie."""
+    plan = " ".join(
+        r[3] for r in conn.execute("EXPLAIN QUERY PLAN " + _DAY_PROBE_SQL, ("spot", "BTCUSDT", 0, 1))
+    )
+    assert "PRIMARY KEY" in plan and "ts_ms>?" in plan and "ts_ms<?" in plan
+    assert "SCAN" not in plan
 
 
 # ---------------------------------------------------------------------------

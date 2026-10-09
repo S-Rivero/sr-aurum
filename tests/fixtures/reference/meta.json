@@ -124,6 +124,18 @@
         "period": 14
       }
     },
+    "sma": {
+      "calls": {
+        "sma": "talib.SMA(close, timeperiod=20)"
+      },
+      "first_valid": {
+        "sma": 19
+      },
+      "no_reference": {},
+      "spec": {
+        "period": 20
+      }
+    },
     "srsi": {
       "calls": {
         "d": "talib.STOCH(rsi, rsi, rsi, fastk_period=14, slowk_period=3, slowk_matype=SMA, slowd_period=3, slowd_matype=SMA)[1] con rsi = talib.RSI(close, timeperiod=14)",
