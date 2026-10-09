@@ -500,7 +500,7 @@ neighborhood_median(grid, values, cell, *, inert=frozenset()) -> float
 | Paso | Contenido | Frente y archivos | Test que lo cubre |
 |---|---|---|---|
 | 9g | D3: `counting_neighbors` y la mediana con dict parcial | P: `research/plateau.py`, `tests/test_research_plateau.py` | `test_research_plateau.py` |
-| 11d | D1: `cagr_real` en el runner y en los benchmarks | R: `scripts/exploratorio/run.py`, `scripts/exploratorio/benchmarks.py` | a mano, con `--prueba` sobre una base sintetica; el estatico del sello |
+| 11d | D1: `cagr_real` en el runner y en los benchmarks | R: `scripts/exploratorio/run.py`, `scripts/exploratorio/registro.py` (las claves de `metricas`), `scripts/exploratorio/benchmarks.py` | a mano, con `--prueba` sobre una base sintetica; el estatico del sello |
 | 11e | D3 en el reporte y en el test de integracion | T: `scripts/exploratorio/report.py`, `tests/test_exploratorio_integration.py` | `test_exploratorio_integration.py`; a mano contra un registro sintetico |
 | 11f | D2: subcomando `aprobadas` | T: `scripts/exploratorio/report.py` | a mano contra un registro sintetico |
 | 11g | D1: columna "CAGR real" | T: `scripts/exploratorio/report.py` | a mano contra un registro sintetico |
