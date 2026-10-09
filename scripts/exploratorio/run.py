@@ -1,12 +1,14 @@
 """
 Runner del research exploratorio (EXPLORATORIO_DISENO.md, paso 11a; contrato en
-la extension de 2.1 para la tanda 2).
+la extension de 2.1 para la tanda 2, y el retorno real en la de D1 a D3, paso
+11d).
 
 SEPARA CARGAR DE CORRER
 -----------------------
-- `run_one(run, dfs, funding, cost) -> RunOutcome` corre UNA corrida sobre
-  marcos ya cargados y arma `metricas`. No lee nada global, no abre bases y no
-  escribe: la importa `calibrate.py` (paso 11c) con marcos sinteticos.
+- `run_one(run, dfs, funding, cost, cpi=None) -> RunOutcome` corre UNA corrida
+  sobre marcos ya cargados y arma `metricas`. No lee nada global, no abre bases
+  y no escribe: la importa `calibrate.py` (paso 11c) con marcos sinteticos y sin
+  IPC (`cagr_real` null).
 - `Loader` carga, y solo por `sr_aurum.research.holdout` (la unica puerta a
   `data/`): `open_sealed`, `load_frames_sealed`, `read_daily_sealed` y
   `read_funding_sealed`. De a un instrumento por vez (paso 1c: una carga de BTC
@@ -14,6 +16,8 @@ SEPARA CARGAR DE CORRER
 - `execute` junta las dos cosas: agrupa las corridas por carga, escribe la linea
   de inicio, corre, escribe los trades y la linea de fin (`registro.py`).
   Ninguna corrida sobre datos reales sin registro.
+- El IPC del retorno real (`fred:CPIAUCSL`) se carga UNA vez en `main`, por el
+  mismo `Loader` (`benchmarks.load_cpi`), y va a toda corrida y a los benchmarks.
 
 TRADE_START
 -----------
@@ -48,6 +52,14 @@ claves de `registro.M_KEYS`. Todas a exposicion 1 y con el costo de la corrida.
   pide para esa variante solo lo por operacion y el exceso del largo: van null).
   `adverse_dd` va null: `adverse_drawdown` es siempre con funding.
 - `cagr_dd20` y `cagr_dd33`: `cagr_at_target_dd` a 20% y 33% (seccion 4).
+- `cagr_real` (D1, seccion 4, "Retorno real"): el `cagr` del mismo equity
+  deflactado con el IPC (`sr_aurum.research.benchmarks.deflate`), a exposicion
+  1. Es de equity: va donde va `cagr` y null donde las de equity van null.
+  Tambien es null sin IPC (`run_one` con `cpi=None`) y cuando el IPC no tenia
+  ningun valor publicado en la primera vela del equity; en ese caso la linea de
+  fin lo anota en `nota` y la corrida sigue (es informativo). El IPC entra
+  indexado por disponibilidad y se usa el ultimo valor ya publicado al abrir
+  cada vela: nunca uno futuro. Llega revisado (FRED): se declara.
 `metricas` sale ya en la forma del JSON (`registro.json_safe`): NaN es None y
 `-inf` (o `inf`) es string, igual que lo lee el reporte del registro.
 
@@ -255,12 +267,17 @@ def _m(
     side: str | None,
     with_funding: bool,
     equity: pd.Series | None,
+    cpi: pd.Series | None,
 ) -> dict:
-    """Un M de la extension de 2.1. Con `equity=None` las de equity quedan en null."""
+    """
+    Un M de la extension de 2.1. Con `equity=None` las de equity quedan en null.
+    `cpi`: el IPC para `cagr_real` (None: va null).
+    """
     m = registro.empty_m()
     if equity is not None:
         m.update(
             cagr=cagr(equity),
+            cagr_real=benchmarks.real_cagr(equity, cpi),
             max_dd=max_drawdown(equity),
             calmar=calmar(equity),
             sharpe=sharpe(equity),
@@ -289,6 +306,7 @@ def build_metricas(
     events: pd.Series,
     cost: CostSpec,
     candle: pd.Timedelta,
+    cpi: pd.Series | None = None,
 ) -> dict:
     """`metricas` de una corrida (ver el docstring del modulo), ya en la forma del JSON."""
     trades = result.trades
@@ -300,20 +318,27 @@ def build_metricas(
     common = (trades, index, opens, closes, events, cost, hours)
     long_only = variante == "long"
     out = {
-        "total": _m(*common, side=None, with_funding=True, equity=result.equity),
-        "long": _m(*common, side="long", with_funding=True, equity=None),
-        "short": None if long_only else _m(*common, side="short", with_funding=True, equity=None),
+        "total": _m(*common, side=None, with_funding=True, equity=result.equity, cpi=cpi),
+        "long": _m(*common, side="long", with_funding=True, equity=None, cpi=cpi),
+        "short": None if long_only else _m(*common, side="short", with_funding=True, equity=None, cpi=cpi),
         "long_sin_funding": _m(
             *common,
             side="long",
             with_funding=False,
             equity=equity_curve(index, trades, cost, EXPOSURE, with_funding=False) if long_only else None,
+            cpi=cpi,
         ),
     }
     return registro.json_safe(out)
 
 
-def run_one(run: Run, dfs: dict[str, pd.DataFrame], funding: pd.Series, cost: CostSpec) -> RunOutcome:
+def run_one(
+    run: Run,
+    dfs: dict[str, pd.DataFrame],
+    funding: pd.Series,
+    cost: CostSpec,
+    cpi: pd.Series | None = None,
+) -> RunOutcome:
     """
     Corre `run` sobre marcos ya cargados.
 
@@ -325,6 +350,10 @@ def run_one(run: Run, dfs: dict[str, pd.DataFrame], funding: pd.Series, cost: Co
               `run.serie_funding` es None. Es la unica serie de eventos de la
               corrida: la usan el motor y el exceso de timing.
     cost    : costo por lado.
+    cpi     : nivel del IPC indexado por disponibilidad (el de
+              `benchmarks.load_cpi`), para `cagr_real`. None: `cagr_real` va
+              null. Si no tiene valor publicado en la primera vela del equity,
+              tambien va null y la corrida sigue (lo anota `execute`).
 
     Con `run.trade_start` None (crossval), el inicio sale de
     `resolve_trade_start`. `ValueError` si el funding no cumple 1.3, faltan
@@ -352,7 +381,7 @@ def run_one(run: Run, dfs: dict[str, pd.DataFrame], funding: pd.Series, cost: Co
         raise ValueError(f"{run.spec.strategy_id}: ninguna vela desde trade_start {trade_start}")
     candle = pd.Timedelta(milliseconds=timeframe_ms(run.base_tf))
     applied = len(funding_events_in(events, trade_start, fin))
-    metricas = build_metricas(run.variante, result, frames[run.base_tf], events, cost, candle)
+    metricas = build_metricas(run.variante, result, frames[run.base_tf], events, cost, candle, cpi)
     return RunOutcome(result=result, metricas=metricas, eventos_funding=applied)
 
 
@@ -621,6 +650,7 @@ def execute(
     loader: Loader,
     reg: registro.Registro,
     *,
+    cpi: pd.Series | None,
     user_nota: str | None = None,
     out=sys.stdout,
 ) -> int:
@@ -628,6 +658,9 @@ def execute(
     Corre y registra `jobs`, agrupados por carga (una carga por serie y
     ventana, liberada al terminar su grupo). Una corrida que falla deja su
     linea de fin con el error y frena todo (se propaga). Devuelve cuantas corrio.
+    `cpi`: el IPC de `benchmarks.load_cpi`, el mismo para todas (None:
+    `cagr_real` null). Una corrida cuyo equity empieza antes del primer IPC
+    publicado lo anota en la nota de su linea de fin y sigue.
     """
     for job in jobs:
         if (job.run.instrumento in prereg.no_funding) != (job.run.serie_funding is None):
@@ -649,7 +682,7 @@ def execute(
             fields = start_fields(job, prereg, user_nota, trade_start)
             run_id = reg.inicio(**fields)
             try:
-                outcome = run_one(run, loaded.frames, loaded.funding, job.cost)
+                outcome = run_one(run, loaded.frames, loaded.funding, job.cost, cpi)
             except BaseException as e:
                 failed = getattr(e, "result", None)
                 extra = {}
@@ -664,10 +697,11 @@ def execute(
                 raise
             result = outcome.result
             metricas = {"total": outcome.metricas["total"]} if job.solo_total else outcome.metricas
+            sin_ipc = None if cpi is None else benchmarks.cpi_gap(result.equity, cpi)
             reg.fin(
                 run_id,
                 trades=result.trades,
-                **fields,
+                **{**fields, "nota": _join(fields["nota"], sin_ipc)},
                 **gap_fields(run, loaded, result.trades, trade_start),
                 trades_hash=trades_hash(result.trades),
                 eventos_funding=outcome.eventos_funding,
@@ -838,10 +872,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     reg = registro.Registro(args.registro, commit=commit)
     loader = Loader(args.market_db, args.external_db, holdout)
     try:
+        cpi = benchmarks.load_cpi(loader)  # una vez: el mismo IPC para toda corrida y todo benchmark
+        print(f"IPC {':'.join(benchmarks.IPC)}: {len(cpi)} valores, disponible desde {cpi.index[0]}")
         if jobs is None:
-            n = benchmarks.run_fixed(windows, prereg, loader, reg, user_nota=args.nota)
+            n = benchmarks.run_fixed(windows, prereg, loader, reg, cpi=cpi, user_nota=args.nota)
         else:
-            n = execute(jobs, prereg, loader, reg, user_nota=args.nota)
+            n = execute(jobs, prereg, loader, reg, cpi=cpi, user_nota=args.nota)
     except Anomalia as e:
         print(f"run.py: ANOMALIA: {e}", file=sys.stderr)
         return 1

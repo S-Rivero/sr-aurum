@@ -96,8 +96,11 @@ _ID_FIELDS: Final = ("etapa", "familia", "variante", "params", "instrumento", "s
 METRICAS_KEYS: Final = ("total", "long", "short", "long_sin_funding")
 CAGR_DD_KEYS: Final = ("exposure", "cagr", "max_dd", "reached")
 # Las de equity: solo en "total" y "long_sin_funding" (el equity de la corrida es uno).
+# `cagr_real` (D1, seccion 4): el CAGR del equity deflactado con el IPC; va donde va `cagr`, y
+# ademas es null si quien corre no tiene IPC o el IPC no estaba publicado al empezar la ventana.
 EQUITY_KEYS: Final = (
     "cagr",
+    "cagr_real",
     "max_dd",
     "calmar",
     "sharpe",
@@ -108,6 +111,7 @@ EQUITY_KEYS: Final = (
 )
 M_KEYS: Final = (
     "cagr",
+    "cagr_real",
     "max_dd",
     "calmar",
     "sharpe",
