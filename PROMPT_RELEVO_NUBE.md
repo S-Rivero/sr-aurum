@@ -1,3 +1,8 @@
+> **DESACTUALIZADO desde el 2026-10-09.** El research exploratorio ya se corrio y esta cerrado:
+> resultado en `docs/research/RESULTADO_EXPLORATORIO.md` (GO reducido, con la salvedad del gate) y
+> estado vigente en `CLAUDE.md`, seccion 0. No sigas los pasos de este archivo; queda como registro
+> de como se construyo. Lo que sigue lo define Santi.
+
 Actuá como PM (orquestador) del proyecto `sr-aurum` siguiendo
 `docs/ORQUESTADOR_FASES.md`. Leelo completo (las secciones 8 y 9 son cómo se
 trabaja en paralelo y cómo se releva), y leé `CLAUDE.md` completo antes de
