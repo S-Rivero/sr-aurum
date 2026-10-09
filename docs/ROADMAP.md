@@ -4,7 +4,7 @@ Documento vivo. Define **las escalas** (cuanto capital, que instrumentos, cuanto
 drawdown, donde corre) y **el orden de construccion**. El detalle de
 implementacion de cada fase se escribe cuando le toca, no antes.
 
-Estado: Fase 1 cerrada (datos). Fase 2 (venue) por diseñar.
+Estado: Fases 0 y 1 cerradas, exploratorio 1 cerrado. Fase 2 (motor de backtest) en diseño.
 
 ---
 
@@ -341,25 +341,25 @@ durante.
 
 ## 4. Las fases, en criollo
 
-Seis etapas. Cada una se diseña antes de construirse.
+Siete etapas, de la 0 a la 6. Cada una se diseña antes de construirse.
 
 **Orden vigente desde el 2026-10-09 (Santi).** El exploratorio 1 no encontro
 nada que le ganara a tener los activos, y para la siguiente pregunta (¿hay algo
 que gane plata?) hace falta un motor que pueda probar salidas combinadas, take
 profit, apalancamiento, carteras con reserva y aportes. En vez de un tercer
-motor provisorio, se construye **ahora el motor definitivo** (Fase M: la parte
-de las Fases 2 y 3 que no toca el exchange, mas la Fase 4 entera del lado de
-backtest), se hace el research con el, y **solo si algo gana plata** se
-construye lo que habla con Binance, el ledger persistente, el vivo y el
-canario. El canario deja de correr en paralelo al research. Detalle y
-requisitos en `FASES.md`, "Fase M".
+motor provisorio, se construye **ahora el motor definitivo**, se hace el
+research con el, y **solo si algo gana plata** se construye lo que habla con
+Binance, el ledger para operar, el vivo y el canario. Las fases se renumeraron
+en ese orden:
 
 ```
-1 Datos ──► M Motor (2a + 3a + 4) ──► 6 Research ──► [si rinde] 2b Venue Binance ──► 3b Ledger persistente ──► 5 Live + canario
+0 Señales ──► 1 Datos ──► 2 Motor de backtest ──► 3 Research ──► [si rinde] 4 Conexion a Binance ──► 5 Ledger para operar ──► 6 Vivo y canario
 ```
 
-Las descripciones de abajo siguen valiendo para cada pieza; lo que cambio es el
-orden.
+Hechas: 0 (señales), 1 (datos) y el exploratorio 1. Los requisitos de
+`FASES.md` conservan sus codigos originales por tema (F2.x venue, F3.x ledger,
+F4.x loop, F5.x vivo, F6.x research); la tabla de equivalencias esta al
+principio de ese archivo.
 
 ### Fase 1 — Datos
 
@@ -382,26 +382,88 @@ oro, y un archivo de tests con valores de referencia externa que resuelve la
 deuda conocida de la siembra de los promedios exponenciales, el empate del ADX y
 el warmup del Parabolic SAR.
 
-### Fase 2 — Venue
+### Fase 2 — Motor de backtest
 
-**En criollo: enchufar el sistema a los mercados.**
+**En criollo: el simulador definitivo, el mismo codigo que despues va a operar.**
+
+El bucle que mira el reloj, pide los precios, evalua las reglas, decide, y manda
+las ordenes. La clave es que **es un solo motor para las dos cosas.** Para
+backtest se le enchufa un reloj historico y un mercado simulado; para operar en
+vivo (Fase 6), el reloj real y Binance. Mismo libro contable, mismo riesgo,
+misma decision. Si el backtest y el vivo corrieran codigo distinto, no habria
+forma de saber si el backtest describe la realidad.
+
+Esta fase construye, sin tocar el exchange:
+
+- **El mercado simulado** ("venue"): sabe cuanto cuesta operar en spot y en
+  perpetuo, los minimos y los pasos de cada instrumento, y rechaza lo imposible
+  (por ejemplo, ir en corto en spot). La estrategia **no sabe donde corre**.
+- **El libro contable en memoria**: cada compra, venta, comision y pago de
+  funding, en `Decimal`, con la cuenta que **tiene que cerrar exacta**
+  (capital inicial mas ganancias menos comisiones menos funding igual al
+  capital actual).
+- **El loop**, con todo lo que pide el research: salidas combinadas (stop, take
+  profit, señal y stops que suben), apalancamiento con liquidacion, varias
+  posiciones a la vez, carteras con reserva de liquidez, aportes periodicos, y
+  resultados por año y por regimen de mercado.
+
+Corrige una cosa del backtest semilla: hoy entra al cierre de la vela que
+dispara la señal, y eso asume latencia cero. **Entrar a la apertura de la
+siguiente, no al cierre de la que dispara.**
+
+Gates: `ledger-auditor`, `design-reviewer` y `mutation-tester`.
+
+### Fase 3 — Research
+
+**En criollo: descubrir que operar.**
+
+Con el motor construido, falta saber que estrategia poner adentro.
+Esta fase es probar reglas en serio, con todas las trampas estadisticas tapadas:
+
+- Barrer parametros para verificar que el resultado sea una **meseta** y no un
+  pico. Si funciona con lookback 50 y se cae con 55, no hay edge, hubo suerte.
+- Probar la regla sobre 15 o 20 instrumentos que **no vamos a operar**. Si la
+  misma regla con los mismos parametros funciona en petroleo, cobre, indices y
+  bonos, captura algo estructural. Si solo funciona en oro, aprendio la historia
+  del oro.
+- Apartar los ultimos tres anios y **mirarlos una sola vez**, al final. Si
+  fallan, la estrategia se cayo. No se reintenta con otros parametros: eso quema
+  esos tres anios para siempre.
+- Compararse contra no hacer nada: mitad Bitcoin, mitad oro, rebalanceado cada
+  trimestre. Si no le gana ajustado por riesgo, el sistema es un hobby caro.
+
+Antes corria en paralelo al canario; desde el 2026-10-09 va antes, y **su
+resultado decide si se construyen las Fases 4 a 6**.
+
+Gate: `strategy-validator`.
+
+---
+
+### Fase 4 — Conexion a Binance
+
+**En criollo: enchufar el sistema a Binance de verdad.** Solo si el research
+encontro algo que gane plata.
 
 Un "venue" es un lugar donde se opera: Binance spot y perpetuos de cripto.
 Cada uno tiene comisiones distintas, minimos distintos, reglas distintas y
 costos distintos. El spot no paga funding; el perpetuo si.
 
-Esta fase construye una capa que traduce "comprá esto" a lo que cada mercado
+El mercado simulado ya existe desde la Fase 2. Esta fase suma la version real:
+una capa que traduce "comprá esto" a lo que cada mercado
 entiende, y que sabe cuanto cuesta operar en cada uno. La estrategia **no sabe
 donde corre**: declara lo que necesita y el sistema rechaza las combinaciones
 imposibles, como querer ir en corto en spot.
 
-Entrega: el puerto de venue con su modelo de costos, y `Decimal` desde el borde.
+Entrega: el adaptador de Binance detras de la misma interfaz del simulado, con
+claves, ordenes que no se duplican en un reintento, limites de pedidos y testnet.
 
 Gate: `security-reviewer`.
 
-### Fase 3 — Ledger
+### Fase 5 — Ledger para operar
 
-**En criollo: la contabilidad.**
+**En criollo: la contabilidad, lista para plata real.** El libro en memoria ya
+existe desde la Fase 2; esta fase lo guarda en disco, lo reconstruye si el
+programa se cae y lo compara contra Binance.
 
 El libro que anota cada peso que entra y sale: cada compra, cada venta, cada
 comision, cada pago de funding. Y que **tiene que cerrar exacto**, no
@@ -419,30 +481,7 @@ tolerancia, el sistema se frena solo.
 
 Gate: `ledger-auditor`.
 
-### Fase 4 — TradingLoop
-
-**En criollo: el motor.**
-
-El bucle que mira el reloj, pide los precios, evalua las reglas, decide, y manda
-las ordenes.
-
-La clave es que **es un solo motor para las dos cosas.** Para backtest se le
-enchufa un reloj historico y un mercado simulado; para operar en vivo, el reloj
-real y Binance. Mismo ledger, mismo riesgo, misma decision.
-
-Si el backtest y el live corrieran codigo distinto, no habria forma de saber si
-el backtest describe la realidad. Con un solo motor, la comparacion es directa.
-
-Absorbe el backtest semilla que ya existe, corrigiendo una cosa: hoy entra al
-cierre de la vela que dispara la señal, y eso asume latencia cero. En la
-realidad la vela cierra, el sistema evalua, la orden sale unos cientos de
-milisegundos despues, y para entonces el precio es aproximadamente la apertura
-de la vela siguiente. **Entrar a la apertura de la siguiente, no al cierre de la
-que dispara.**
-
-Gate: `design-reviewer`.
-
-### Fase 5 — Live y canario
+### Fase 6 — Vivo y canario
 
 **En criollo: prenderlo con plata de verdad, pero poquita.**
 
@@ -452,32 +491,6 @@ Con bot de Telegram para ver como va y para poder frenarlo desde el telefono.
 El canario esta explicado abajo en detalle.
 
 Gate: `security-reviewer` y `ledger-auditor`.
-
-### Fase 6 — Research
-
-**En criollo: descubrir que operar.**
-
-Hasta aca construimos la maquina pero no sabemos que estrategia poner adentro.
-Esta fase es probar reglas en serio, con todas las trampas estadisticas tapadas:
-
-- Barrer parametros para verificar que el resultado sea una **meseta** y no un
-  pico. Si funciona con lookback 50 y se cae con 55, no hay edge, hubo suerte.
-- Probar la regla sobre 15 o 20 instrumentos que **no vamos a operar**. Si la
-  misma regla con los mismos parametros funciona en petroleo, cobre, indices y
-  bonos, captura algo estructural. Si solo funciona en oro, aprendio la historia
-  del oro.
-- Apartar los ultimos tres anios y **mirarlos una sola vez**, al final. Si
-  fallan, la estrategia se cayo. No se reintenta con otros parametros: eso quema
-  esos tres anios para siempre.
-- Compararse contra no hacer nada: mitad Bitcoin, mitad oro, rebalanceado cada
-  trimestre. Si no le gana ajustado por riesgo, el sistema es un hobby caro.
-
-Corria **en paralelo al canario**; desde el 2026-10-09 va antes (ver el
-orden vigente al principio de esta seccion).
-
-Gate: `strategy-validator`.
-
----
 
 ## 5. Que es el canario
 
@@ -514,9 +527,11 @@ vio el live** y se comparan las dos secuencias de decisiones. Si el live entro
 donde el backtest no, o salio a otro precio, ahi aparece la diferencia entre el
 modelo y la realidad. Es la unica forma de saber si el backtest sirve para algo.
 
-Por eso corre en paralelo al research: el canario son seis semanas de
-**calendario** que pasan igual trabajes o no, y el research es **trabajo**. No
-tiene sentido encadenarlos.
+El plan original lo corria en paralelo al research: el canario son seis semanas
+de **calendario** que pasan igual trabajes o no, y el research es **trabajo**.
+Desde el 2026-10-09 va despues (Fase 6): si el research no encuentra nada que
+gane plata, no hay estrategia que justifique construir la conexion a Binance.
+El costo es que, si el research da bien, esas seis semanas se suman al final.
 
 ---
 
@@ -576,10 +591,10 @@ Cambiarlas requiere justificacion escrita.
 | Spread y premio de PAXG contra oro spot, y USDT contra USDC | Diseño Fase 1 | Oro del conservador |
 | Fuente de historia larga de oro para validar | Diseño Fase 1 | Validacion del conservador |
 | Herramienta de referencia externa para indicadores | Diseño Fase 1 | Fase 1 |
-| Tolerancia numerica de reconciliacion por activo | Diseño Fase 3 | Fase 3 |
-| Cuantizacion del ledger | Diseño Fase 3 | Fase 3 |
-| Estrategia concreta del sleeve agresivo | Research | Fase 6 |
-| Proveedor final de VPS y contratacion | Santi | Fase 5 |
+| Tolerancia numerica de reconciliacion por activo | Diseño Fase 5 | Fase 5 |
+| Cuantizacion del ledger | Diseño Fase 2 (DM1) | Fase 2 |
+| Estrategia concreta del sleeve agresivo | Research | Fase 3 |
+| Proveedor final de VPS y contratacion | Santi | Fase 6 |
 
 ## 8. El riesgo que ningun backtest modela
 

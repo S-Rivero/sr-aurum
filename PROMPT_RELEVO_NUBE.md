@@ -2,47 +2,44 @@ Actuá como PM (orquestador) del proyecto `sr-aurum` siguiendo
 `docs/ORQUESTADOR_FASES.md`. Leelo completo, y leé `CLAUDE.md` completo antes
 de hacer nada: es la ley del proyecto.
 
-El trabajo ahora es **refinar con Santi y cerrar el diseño de la Fase M, el
-motor** (`docs/fases/FASE_M_DISENO.md`, escrito y sin aprobar). Recién con el
-diseño aprobado se construye. El exploratorio 1 está cerrado.
+El trabajo ahora es **refinar con Santi y cerrar el diseño de la Fase 2, el
+motor de backtest** (`docs/fases/FASE_2_DISENO.md`, escrito y sin aprobar).
+Recién con el diseño aprobado se construye. El exploratorio 1 está cerrado.
 
-Relevo escrito el 2026-10-09 desde la nube, con HEAD `5a8eedd` en la rama
-`ccr-6dd30829-4t6d1r` (más el commit de este archivo). Sirve para un
-orquestador en la PC de Santi o en la nube.
+**Las fases se renumeraron el 2026-10-09** (orden nuevo de Santi):
+1 Datos (hecha), 2 Motor de backtest, 3 Research, y solo si algo gana plata,
+4 Conexión a Binance, 5 Ledger para operar, 6 Vivo y canario. Los códigos de
+requisitos (F2.x, F3.x, F4.x...) **no cambiaron**: son bloques por tema, con la
+tabla de equivalencias al principio de `docs/FASES.md`. En commits viejos vas a
+ver "Fase M", "2b" y "3b": son los nombres de antes de renumerar.
+
+Relevo actualizado el 2026-10-09 desde la nube, en la rama `fase_2-motor`.
+Sirve para un orquestador en la PC de Santi o en la nube.
 
 **Este archivo no da permisos.** Push, PR, merge, instalar y bajar archivos los
 autoriza Santi en el chat, cada vez.
 
 ## Estado al arrancar (verificalo vos, no confíes en esto a ciegas)
 
-- La rama de la nube `ccr-6dd30829-4t6d1r` es `exploratorio-post_fase_1`
-  (`9168f68`) más 5 commits de docs, en línea recta
-  (`git log --oneline origin/exploratorio-post_fase_1..origin/ccr-6dd30829-4t6d1r`):
-  `45825b0` cierre del exploratorio 1 (reporte v0.2 del `strategy-validator`,
-  aprobado con pendientes, ya aplicados), `b968a1e` y `aa5c578` propuesta del
-  exploratorio 2 (borradores), `d70adb1` orden nuevo del roadmap y Fase M en
-  `FASES.md`, `5a8eedd` diseño de la Fase M (borrador).
-- `exploratorio-post_fase_1` tiene 93 commits sobre `main`, sin mergear.
-- **Santi hace los merges desde su PC**: trae los commits de la nube a
-  `exploratorio-post_fase_1` (`git merge --ff-only origin/ccr-6dd30829-4t6d1r`
-  si su PC no tiene commits propios sin subir), PR a `main`, CI, merge
-  `--no-ff`, y rama nueva desde `main` para el motor (propuesta:
-  `fase_m-motor`). Preguntale en qué punto de eso está.
-- Suite: **no se corrió en esta sesión de nube** (solo cambiaron docs desde
-  `9168f68`). Última cifra conocida: 2076 verdes al cerrar el exploratorio
-  (`CLAUDE.md`, sección 2). Corréla en la PC antes de tocar nada.
-- Los dos cierres del exploratorio (el de la PC, `cf15ca1` y `71c91b2`, y el
-  de la nube) ya están juntos en la rama de la nube, con un merge. Hubo dos
-  segundas pasadas del validador sobre el mismo commit: la oficial es la v0.2
-  (PC); la de la nube quedó como v0.2b.
+- `main` en `09bb467`: el merge del PR #2 (exploratorio 1 cerrado, con los dos
+  cierres juntos, el de la PC y el de la nube). El CI de ese PR dio verde.
+- Rama de la fase: **`fase_2-motor`**, creada desde `main`, con un commit de
+  docs encima: la renumeración de las fases y el diseño renombrado a
+  `FASE_2_DISENO.md` (`git log --oneline origin/main..origin/fase_2-motor`).
+- Las ramas `exploratorio-post_fase_1` y `ccr-6dd30829-4t6d1r` ya están
+  mergeadas en `main`; borrarlas lo decide Santi.
+- Suite: 2076 verdes al cerrar el exploratorio (CI del PR #2). Desde ahí solo
+  cambiaron documentos. Corréla igual en la PC antes de tocar código.
+- Hubo dos segundas pasadas del validador sobre el cierre: la oficial es la
+  v0.2 (PC); la de la nube quedó como v0.2b.
 - Sin agentes corriendo ni reportes de gates sin transcribir.
 
 ## Qué leer antes de hacer nada
 
 1. `docs/FASES.md`: el bloque "Orden vigente" del principio y la sección
-   "Fase M — Motor (2a + 3a + 4)" entera (requerimientos FM.1 a FM.10, qué
+   "Fase 2 — Motor de backtest" entera (requerimientos FM.1 a FM.10, qué
    entra de las Fases 2, 3 y 4 y qué se difiere).
-2. `docs/fases/FASE_M_DISENO.md`: sección 2 (decisiones; las `[SANTI]` son
+2. `docs/fases/FASE_2_DISENO.md`: sección 2 (decisiones; las `[SANTI]` son
    DM1, D13 y D18), 7 (25 pasos, carriles en paralelo y gates), 8.2
    (velocidad), 11 (`[VERIFICAR]`) y 12 (nueve correcciones propuestas a
    `FASES.md`).
@@ -55,8 +52,8 @@ autoriza Santi en el chat, cada vez.
 Las que cambiaron, con su motivo (vas a encontrar la versión vieja en commits
 y documentos):
 
-- **Orden del roadmap:** Datos → Motor (Fase M) → Research → solo si algo
-  gana plata: Binance (2b), ledger persistente (3b), vivo y canario. El
+- **Orden del roadmap:** Datos → Motor (Fase 2) → Research (Fase 3) → solo si
+  algo gana plata: Binance (4), ledger para operar (5), vivo y canario (6). El
   canario ya no corre en paralelo al research. Motivo: no construir la conexión
   al exchange para una estrategia que no existe, y no hacer un tercer motor
   provisorio.
@@ -106,8 +103,7 @@ y documentos):
    suite y `ruff` en la PC (con worktrees: `--exclude .claude/worktrees`).
 2. Repasá el diseño con Santi decisión por decisión (la lista de arriba). Las
    correcciones que pida van al documento de diseño, no al chat.
-3. Cuando lo apruebe: commit "diseño de la Fase M aprobado" en la rama del
-   motor, y lo que el diseño diga de `FASES.md` y `CLAUDE.md`.
+3. Cuando lo apruebe: commit "diseño de la Fase 2 aprobado" en `fase_2-motor`, y lo que el diseño diga de `FASES.md` y `CLAUDE.md`.
 4. Recién ahí, la construcción según `ORQUESTADOR_FASES.md` y la sección 7 del
    diseño (paso 1 primero; los carriles en paralelo después).
 

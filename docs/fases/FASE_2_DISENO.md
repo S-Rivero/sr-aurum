@@ -1,9 +1,9 @@
-# Fase M — Motor (2a + 3a + 4): diseño detallado
+# Fase 2 — Motor de backtest: diseño detallado
 
 Estado: **diseño, sin aprobar.** Fecha: 2026-10-09.
 
-Generado a partir de `docs/FASES.md` (seccion "Fase M — Motor", mas las
-secciones de las Fases 2, 3 y 4 que la Fase M toma) con
+Generado a partir de `docs/FASES.md` (seccion "Fase 2 — Motor de backtest", mas los
+bloques de requisitos F2, F3 y F4 que la Fase 2 toma) con
 `docs/PLANTILLA_DISENO_FASE.md`. Se aprueba antes de escribir codigo. Si al
 implementar aparece algo que este documento no previo, se actualiza el
 documento, no se improvisa en el codigo.
@@ -33,10 +33,10 @@ del repo.
 
 ## 1. RESUMEN
 
-1. Existe el motor de backtest definitivo: el `TradingLoop` de la Fase 4 con
+1. Existe el motor de backtest definitivo: el `TradingLoop` del bloque F4 con
    un reloj historico, un venue simulado (spot y perpetuo USD-M) y un libro
-   contable en memoria, detras de las interfaces que despues usan Binance (2b)
-   y el ledger persistente (3b).
+   contable en memoria, detras de las interfaces que despues usan Binance (Fase 4)
+   y el ledger persistente (Fase 5).
 2. El dinero es `Decimal` cuantizado por activo desde la vela entera del store
    hasta el libro, que lleva un diario append-only y asierta su invariante
    despues de cada evento.
@@ -49,17 +49,17 @@ del repo.
    benchmark, y una corrida de 5 años de velas de 1h tarda menos de un
    segundo.
 5. Nada habla con el exchange ni maneja claves: con este motor se hace el
-   research (Fase 6), y solo si algo rinde se construye lo que toca Binance.
+   research (Fase 3), y solo si algo rinde se construye lo que toca Binance.
 
 ---
 
 ## 2. DECISIONES
 
-Una por cada punto de "Decisiones a tomar en el diseño" de la Fase M (DM1 a
-DM4) y de la Fase 4 (D4.1 a D4.4), mas las que aparecieron al diseñar y no se
-pueden dejar al implementador (D5 a D24). Las decisiones de la Fase 3 que no
+Una por cada punto de "Decisiones a tomar en el diseño" de la Fase 2 (DM1 a
+DM4) y del bloque F4 (D4.1 a D4.4), mas las que aparecieron al diseñar y no se
+pueden dejar al implementador (D5 a D24). Las decisiones del bloque F3 que no
 son la cuantizacion (tolerancia de reconciliacion, que hace el halt, cada
-cuanto se materializa una foto) son de la 3b: aca el libro vive en memoria, no
+cuanto se materializa una foto) son de la Fase 5: aca el libro vive en memoria, no
 se reconcilia contra nada y se reproyecta en milisegundos (seccion 9).
 
 ### DM1. Politica de cuantizacion `[SANTI]` (decision abierta de `CLAUDE.md`, seccion 10; F2.5, F3.5, FM.7)
@@ -72,7 +72,7 @@ que 0,00002 USDT). Lo que queda abierto es la representacion.
 | **A. `Decimal` con `quantize` a la precision de cada activo (saldos) y de cada instrumento (cantidad y precio)**, con la direccion de redondeo declarada por operacion | Se lee igual que lo que devuelve Binance (`"0.00100000"`); una persona que audita lo sigue sin tablas de escala. `exchangeInfo` trae los pasos como texto decimal y entran sin conversion. El contexto de `decimal` permite **atrapar `FloatOperation`**: un `float` que se cuela en una cuenta de dinero levanta excepcion en vez de redondear en silencio. Ese guard de la invariante 2 sale gratis. | Mas lento que enteros (medicion del PM: 5,6 veces `float` contra 1,8 veces de los enteros, sobre 100.000 operaciones de libro). |
 | B. Enteros en unidades minimas por activo (satoshis de BTC, 1e-8 de USDT) | Mas rapido; exacto por construccion. | `cantidad x precio` mezcla dos escalas (paso de cantidad 1e-5 BTC por tick 1e-2 USDT da 1e-7) y hay que reescalar con redondeo a mano en cada producto y cada division: es reimplementar `Decimal` con mas superficie para bugs. Un entero suelto no dice en que escala esta; el error tipico (sumar satoshis con centavos) no lo atrapa ningun tipo. |
 | C. `float` o `float` redondeado | Lo mas rapido. | No cierra la invariante exacta (medicion del PM). Descartada por la invariante 2. |
-| D. `Decimal` sin cuantizar | Simple. | Binance cuantiza cada cantidad, comision y saldo; un libro sin cuantizar diverge de lo que la 3b va a reconciliar. Descartada. |
+| D. `Decimal` sin cuantizar | Simple. | Binance cuantiza cada cantidad, comision y saldo; un libro sin cuantizar diverge de lo que la Fase 5 va a reconciliar. Descartada. |
 
 **Lo que pesa la velocidad, medido** (seccion 8.2): un prototipo de loop vela a
 vela con libro `Decimal` sobre 44.000 velas de 1h y unas 650 operaciones tarda
@@ -83,7 +83,7 @@ aritmetica de dinero es menos del 10% del tiempo de una corrida: el factor 5,6
 se aplica a una parte chica.
 
 **Recomendacion: A.** La representacion persistida (texto decimal o entero en
-unidades minimas en SQLite) se decide en la 3b y es sin perdida en los dos
+unidades minimas en SQLite) se decide en la Fase 5 y es sin perdida en los dos
 sentidos, porque todo valor ya esta cuantizado.
 
 Tabla de redondeo (vale con A y con B; la implementa `domain/money.py`, y cada
@@ -113,7 +113,7 @@ metodos. El costo es un paso 1 de tamaño M en vez de S y perder el trap de
 
 | Opcion | Por que no / por que si |
 |---|---|
-| `exchangeInfo` publico de hoy, consultado en cada corrida | Descartada. Mete red en el motor (la Fase M no habla con el exchange) y una corrida de hoy no se reproduce mañana. |
+| `exchangeInfo` publico de hoy, consultado en cada corrida | Descartada. Mete red en el motor (la Fase 2 no habla con el exchange) y una corrida de hoy no se reproduce mañana. |
 | `exchangeInfo` de hoy congelado, sin fechas | Descartada sola: el nocional minimo del perpetuo BTCUSDT paso a 100 USDT en noviembre de 2023 (`ROADMAP.md`, seccion 2); aplicar el de hoy a 2020 rechaza ordenes que entonces entraban. |
 | **Tabla versionada con fechas, sembrada desde una foto de `exchangeInfo`** | **Elegida.** |
 
@@ -222,7 +222,7 @@ correcto, no cuantas habra en vivo.
 
 | Opcion | Por que no / por que si |
 |---|---|
-| En la estrategia | Descartada. La estrategia tendria que conocer el equity, las specs del venue y los topes de exposicion: viola "la estrategia no conoce el venue" (restriccion 2 de la Fase 2). |
+| En la estrategia | Descartada. La estrategia tendria que conocer el equity, las specs del venue y los topes de exposicion: viola "la estrategia no conoce el venue" (restriccion 2 del bloque F2). |
 | En el loop | Descartada. El loop se volveria el lugar donde se mezclan reglas de riesgo con orquestacion, y crece con cada sizer. |
 | **En `engine/risk.py`** | **Elegida.** La estrategia declara una **intencion** (lado, instrumento, distancia de stop, plan de entrada); `RiskManager` la convierte en ordenes con el equity del sleeve, las specs, los topes (F4.6), la regla de liquidacion (F4.8) y el nocional minimo. Es codigo de decision compartido por backtest y vivo. |
 
@@ -286,7 +286,7 @@ indicadores y señales sobre los frames que le dan) y `decide(ctx)` (lee **solo
 el instante `ctx.now`** a traves de una `MarketView`). Lo que cambia entre
 backtest y vivo es **cuando se llama `prepare`**, y eso lo decide el feed, no el
 loop: `HistoricalFeed.refresh(now)` no hace nada despues de la primera vez;
-`LiveFeed.refresh(now)` (Fase 5) agrega la vela nueva y vuelve a preparar. La
+`LiveFeed.refresh(now)` (Fase 6) agrega la vela nueva y vuelve a preparar. La
 equivalencia descansa en dos guards:
 
 - La invariancia por truncamiento de indicadores y reglas que ya existe
@@ -295,7 +295,7 @@ equivalencia descansa en dos guards:
 - Un **simulador de vivo** en tests (`IncrementalFeed`: prepara en cada tick
   sobre los frames truncados al instante) que tiene que producir el mismo
   diario y el mismo registro de decisiones que el feed historico. Es el
-  criterio de aceptacion de la Fase 4 ("el mismo YAML produce el mismo arbol de
+  criterio de aceptacion del bloque F4 ("el mismo YAML produce el mismo arbol de
   decisiones en backtest y en el simulador de vivo").
 
 La `MarketView` no expone arreglos: `signal(name)`, `close(instrument)`,
@@ -329,7 +329,7 @@ las reglas de M8 salen solas y se testean como propiedad (seccion 6).
 **Margen aislado**, una posicion neta por simbolo (modo one-way). Con margen
 cruzado la liquidacion de una posicion depende de las otras (FM.3) y la regla
 de distancia del roadmap, que es por posicion, deja de tener sentido. En vivo
-(2b) hay que poner el simbolo en aislado por API; hoy Binance arranca en cruzado
+(Fase 4) hay que poner el simbolo en aislado por API; hoy Binance arranca en cruzado
 **[VERIFICAR]**.
 
 Formula (USD-M, aislado, one-way, la de Binance **[VERIFICAR]**), con `s` = +1
@@ -466,7 +466,7 @@ decision_ms, intent, leg, complement)` es un hash estable truncado a un
 prefijo y 32 caracteres en el alfabeto que acepta Binance (hasta 36
 caracteres, `[.A-Z:/a-z0-9_-]` **[VERIFICAR]**). La misma decision da el mismo
 identificador; dos decisiones distintas, distintos. El venue simulado rechaza un
-`clientOrderId` repetido como lo haria el exchange: la 2b hereda un test de
+`clientOrderId` repetido como lo haria el exchange: la Fase 4 hereda un test de
 idempotencia ya escrito.
 
 ### D18. Interpretaciones de FM.1 a confirmar `[SANTI]` (no bloquea)
@@ -543,7 +543,7 @@ sostiene: el recorrido vela a vela es Python puro sobre arreglos `int64`
 (comparar un extremo contra un nivel es una comparacion de enteros); `Decimal`
 solo aparece en fills, eventos y valuacion; ningun objeto de pandas por trade
 (lo que hoy es mas del 90% del tiempo del motor semilla). Sin numba ni GPU en esta fase: el
-orden de la Fase 6 ("Rendimiento") es primero mas procesos y no recalcular.
+orden del bloque F6 ("Rendimiento") es primero mas procesos y no recalcular.
 
 ### D24. Specs neutrales para la reproduccion
 
@@ -560,7 +560,7 @@ error.
 ## 3. MODULOS Y CONTRATOS
 
 Paquetes nuevos: `sr_aurum.domain`, `sr_aurum.venue`, `sr_aurum.ledger`,
-`sr_aurum.engine` (los de `FASES.md`, Fases 2, 3 y 4). Dependencias, en un solo
+`sr_aurum.engine` (los de `FASES.md`, bloques F2, F3 y F4). Dependencias, en un solo
 sentido:
 
 ```
@@ -576,7 +576,7 @@ domain  <-  venue  <-  engine  ->  ledger  ->  domain
 - `ledger` importa solo `domain` (ni `venue` ni `engine`: el libro no sabe de
   donde vienen los eventos).
 - `venue` importa `domain` y `ledger.events` **no**: el venue emite
-  `VenueEvent`s propios; el loop los traduce a eventos del libro. Asi la 2b
+  `VenueEvent`s propios; el loop los traduce a eventos del libro. Asi la Fase 4
   implementa un venue sin conocer el libro.
 - `engine` es el unico que conoce a todos. Ninguno de los cuatro importa
   `sr_aurum.data` salvo `data.timeframes` (catalogo) y `data.candles.SCALE`:
@@ -726,7 +726,7 @@ fecha; `CostModel` es por mercado. La tabla de trazabilidad lo marca.
 ### `venue/base.py` (F2.1, F2.2 en la firma, F2.4, F2.7, restriccion 3)
 
 La interfaz definitiva. `SimulatedVenue` la implementa entera; `BinanceSpot` y
-`BinanceUsdm` (2b) la van a implementar sin que el loop cambie.
+`BinanceUsdm` (Fase 4) la van a implementar sin que el loop cambie.
 
 ```python
 class OrderType(Enum): MARKET, LIMIT, STOP_MARKET
@@ -836,13 +836,13 @@ def build_client_order_id(account: str, strategy_id: str, instrument: Instrument
                           intent: str, leg: int = 0, complement: int = 0) -> str   # D17
 def attached_level(fill_price: Amount, offset: Amount, sign: int, rule: Rule, spec: InstrumentSpec) -> Amount
     """Nivel de una hija: fill x (1 - sign x offset) para el stop, fill x (1 + sign x offset) para el take profit,
-    cuantizado al tick. Una sola copia: la usan el venue simulado y el adaptador de Binance (2b)."""
+    cuantizado al tick. Una sola copia: la usan el venue simulado y el adaptador de Binance (Fase 4)."""
 class Phase(IntEnum): INTRABAR = 0; CASH = 1; DECISION = 2; OPEN_FILL = 3; FUNDING = 4    # D7
 ```
 
-`VenuePosition` y `VenueBalance` son las fotos que la 3b va a reconciliar
+`VenuePosition` y `VenueBalance` son las fotos que la Fase 5 va a reconciliar
 (cantidad, precio de entrada, margen aislado, `LP`; activo, libre, bloqueado).
-En la Fase M nadie las reconcilia, pero existen y tienen test (F2.1).
+En la Fase 2 nadie las reconcilia, pero existen y tienen test (F2.1).
 
 ### `venue/simulated.py` (F4.3, F4.7, F4.9, F4.10, F4.11, FM.6, D4.1, D4.2, D7, D8, D12, D19, D20)
 
@@ -957,9 +957,9 @@ class MemoryJournal(Journal):
     """Lista append-only. No hay metodos de edicion ni de borrado. `seq` empieza en 1 y es denso."""
 ```
 
-La 3b agrega `SqliteJournal(Journal)` sin tocar el libro ni el loop.
+La Fase 5 agrega `SqliteJournal(Journal)` sin tocar el libro ni el loop.
 
-### `ledger/book.py` y `ledger/invariants.py` (F3.3, F3.4, F3.5, F3.12, restricciones 1 a 3 de la Fase 3)
+### `ledger/book.py` y `ledger/invariants.py` (F3.3, F3.4, F3.5, F3.12, restricciones 1 a 3 del bloque F3)
 
 ```python
 class Book:
@@ -991,7 +991,7 @@ def check_no_negative(book: Book) -> None      # ningun saldo spot negativo; nun
 def check_positions(book: Book) -> None        # cantidad = suma de fills; saldo base spot = posicion + polvo (I4)
 ```
 
-### `engine/clock.py` (F4.1, restriccion 3 de la Fase 4)
+### `engine/clock.py` (F4.1, restriccion 3 del bloque F4)
 
 ```python
 @dataclass(frozen=True, slots=True)
@@ -1010,7 +1010,7 @@ class HistoricalClock(Clock):
     vela con etiqueta >= trade_start (M6). Salta buckets vacios (D20)."""
 ```
 
-`WallClock` es de la Fase 5.
+`WallClock` es de la Fase 6.
 
 ### `domain/series.py` (F2.4, F1.7, FM.5, D5, D12)
 
@@ -1303,7 +1303,7 @@ def rebalance_targets(holdings: Mapping[InstrumentId, Amount], prices: Mapping[I
     """Cantidades objetivo autofinanciadas: resuelve V' = V - fee x sum|w_i V' - h_i| (seccion 6.3)."""
 ```
 
-### `engine/loop.py` (F4.1, F4.2, restricciones 1 y 3 de la Fase 4)
+### `engine/loop.py` (F4.1, F4.2, restricciones 1 y 3 del bloque F4)
 
 ```python
 class TradingLoop:
@@ -1327,7 +1327,7 @@ def run(spec: RunSpec, data: Sequence[InstrumentData]) -> RunResult
 ```
 
 Es el unico modulo que conoce las piezas concretas de backtest. El equivalente
-de vivo (Fase 5) arma `WallClock + BinanceVenue + LiveFeed` con el mismo loop.
+de vivo (Fase 6) arma `WallClock + BinanceVenue + LiveFeed` con el mismo loop.
 
 ### `engine/results.py` (FM.5, FM.8, F4.12, D15, D21)
 
@@ -1435,10 +1435,10 @@ Archivos nuevos fuera de `src/`: `config/venue/assets.yaml`,
 
 ### 4.1 Que persiste: nada
 
-La Fase M no persiste estado. El diario es una lista en memoria (F3.1 en
-memoria, segun la tabla de la Fase M); la persistencia en SQLite, con su DDL,
-sus indices y sus migraciones, es de la 3b. Por eso **no hay DDL en este
-diseño**. Lo que si se fija aca, para que la 3b no tenga que tocar el libro: los
+La Fase 2 no persiste estado. El diario es una lista en memoria (F3.1 en
+memoria, segun la tabla de la Fase 2); la persistencia en SQLite, con su DDL,
+sus indices y sus migraciones, es de la Fase 5. Por eso **no hay DDL en este
+diseño**. Lo que si se fija aca, para que la Fase 5 no tenga que tocar el libro: los
 eventos son dataclasses planas e inmutables de tipos simples (`int`, `str`,
 `Decimal`, enums), sin referencias a objetos vivos, y `seq` es denso; cada uno
 se mapea a una fila sin perder nada. Lo que el research guarda de una corrida
@@ -1468,7 +1468,7 @@ Invariantes, asertadas por `Ledger.append` despues de **cada** evento (F3.4):
   `balance == suma de los flujos de todos los eventos sobre esa clave`. Los
   flujos los calcula una funcion **independiente** de `Book.apply`
   (`invariants.flows(event)`), que lleva su propio acumulado: si `apply`
-  actualiza mal un saldo, las dos cuentas difieren. Es la invariante que la 3b
+  actualiza mal un saldo, las dos cuentas difieren. Es la invariante que la Fase 5
   reconcilia contra los saldos del exchange.
 - **I2, identidad de PnL** (la invariante 3 de `CLAUDE.md`, generalizada para
   aportes y para spot), por sleeve y total, en la moneda de la cuenta:
@@ -1486,7 +1486,7 @@ Invariantes, asertadas por `Ledger.append` despues de **cada** evento (F3.4):
 - **I3, sin negativos.** Ningun saldo spot negativo; ninguna billetera USD-M con
   saldo total negativo; ninguna posicion con `qty < 0` o `cost_basis < 0`.
   Violarla es `InvariantViolation`; nunca se fuerza a cero (restriccion 2 de la
-  Fase 3).
+  bloque F3).
 - **I4, posiciones.** La cantidad de cada posicion es la suma con signo de sus
   fills; en spot, el saldo del activo base es la cantidad de la posicion mas el
   polvo atribuido (D9 hace que el activo base tenga un solo dueño).
@@ -1533,7 +1533,7 @@ Estan en la seccion 3 (`OrderRequest`, `OrderState`, `VenueFill`,
 `DecisionRecord(at, strategy_id, instrument, kind, detail)`: cada intencion,
 cada intencion salteada o reducida con su motivo, cada conflicto, cada
 movimiento de stop. Es lo que se compara en el guard de look-ahead y en el
-simulador de vivo, y lo que en la Fase 5 se compara contra el vivo (tracking
+simulador de vivo, y lo que en la Fase 6 se compara contra el vivo (tracking
 error).
 
 ### 4.5 Archivos de configuracion nuevos
@@ -1859,7 +1859,7 @@ Sea la vela base etiquetada `L` (abre en `L`, cierra en `T = L + 1h`).
    `venue.base.attached_level(fill_price, offset, sign, spec)` (cuantizado con
    `Rule.ADVERSE_LEVEL` o `FAVORABLE_LEVEL`) y las deja en reposo **desde la
    misma vela de entrada**: el fill es su apertura y toda la vela ocurre
-   despues, como en el motor semilla. En Binance (2b) el adaptador manda las
+   despues, como en el motor semilla. En Binance (Fase 4) el adaptador manda las
    hijas apenas llega el fill, con la misma funcion.
 10. **Siguiente tick.** El fill de la entrada aparece en el `poll` del tick
     `T + 1h`, con clave `(T, OPEN_FILL)`, y si el stop salto en esa misma vela,
@@ -1918,7 +1918,7 @@ En memoria, un "reinicio" es: tirar el `Book` y reconstruirlo con
 se reinicia (es el exchange, la fuente de verdad: invariante 4). Un test corre
 la misma corrida con un reinicio forzado en un tick al azar y exige el mismo
 `RunResult` (seccion 6). La reconstruccion desde el exchange y la conciliacion
-son de la 3b.
+son de la Fase 5.
 
 ---
 
@@ -1956,7 +1956,7 @@ acuerde.
 | `test_quantize_rules` (cada `Rule` con signo + y -, paso no potencia de 10) | Direccion de redondeo declarada (DM1, F2.5) | Un stop redondeado hacia la entrada; una comision redondeada a favor |
 | `test_config_number_goes_through_repr` | D16 | `Decimal(0.05)` = 0,05000000000000000277 en un nivel de stop |
 | **instruments, margin, cost** | | |
-| `test_quantized_sell_never_exceeds_balance` **H** (saldos y pasos al azar). Property: es el criterio de aceptacion de la Fase 2 y el contraejemplo vive en combinaciones raras de paso y saldo | F2.5 | Vender mas de lo que hay por redondear hacia arriba |
+| `test_quantized_sell_never_exceeds_balance` **H** (saldos y pasos al azar). Property: es el criterio de aceptacion del bloque F2 y el contraejemplo vive en combinaciones raras de paso y saldo | F2.5 | Vender mas de lo que hay por redondear hacia arriba |
 | `test_validate_order_rejects_before_sending` (bajo minimo, fuera de paso, fuera de tick, simbolo inexistente) | F2.6 | Una orden que Binance rechazaria llega al venue |
 | `test_spec_book_picks_the_row_by_date` y `test_overlapping_or_gapped_rows_are_rejected` | DM2 | El minimo de 100 USDT aplicado a 2020, o una fecha sin spec que cae en un default |
 | `test_missing_spec_is_an_error_not_neutral` | D24 | Un instrumento sin spec real corre con specs neutrales sin aviso |
@@ -1968,16 +1968,16 @@ acuerde.
 | **ledger** | | |
 | `test_invariants_hold_after_every_event` **H**, con el generador completo de F3.12: aportes, retiros, transferencias, fills de apertura, aumento, parcial, parcial de parcial, cierre, `flip` en dos fills, comisiones en quote, en base y en un tercer activo (con valuacion), comision mayor que el resultado, funding de los dos signos, liquidacion, ajustes, **cantidad cero** (rechazada), **reloj desordenado** (`at` no monotono) y **reinicios** (replay en un punto al azar y seguir). Property: la secuencia es el espacio de busqueda; ningun ejemplo a mano cubre "parcial de una parcial con comision en BTC despues de un funding negativo y antes de un reinicio" | F3.4, F3.12 | Un asiento que mueve una punta y no la otra; una comision en base que no baja el costo base |
 | `test_replay_equals_incremental` **H** (mismo generador) | F3.3: el estado es proyeccion del diario | Estado que depende de algo fuera del diario (un cache, el orden de un dict) |
-| `test_rejected_event_leaves_journal_and_book_unchanged` (cantidad cero, `role` incoherente, comision sin fill) | F3.1, restriccion 3 de la Fase 3 | Un evento malo que queda a medio aplicar |
-| `test_negative_balance_raises_never_clamps` | Restriccion 2 de la Fase 3 | Un `max(0, ...)` que esconde una venta de mas |
+| `test_rejected_event_leaves_journal_and_book_unchanged` (cantidad cero, `role` incoherente, comision sin fill) | F3.1, restriccion 3 del bloque F3 | Un evento malo que queda a medio aplicar |
+| `test_negative_balance_raises_never_clamps` | Restriccion 2 del bloque F3 | Un `max(0, ...)` que esconde una venta de mas |
 | `test_journal_has_no_mutation_api` (introspeccion: ningun metodo publico de `MemoryJournal` salvo `append`, `__iter__`, `since`, `__len__`; eventos `frozen`) | F3.1 | Un `journal[i] = ...` "para corregir" |
 | `test_conservation_uses_an_independent_tally` (se inyecta un `Book` con un asiento roto; la invariante lo ve) | I1 compara contra otra cuenta, no contra si misma | Una invariante que recalcula con el mismo codigo que verifica |
 | `test_pnl_identity_per_sleeve_and_total` | I2, D10 | Un aporte repartido entre sleeves que no suma |
 | `test_fiscal_fields_present_on_every_fill` | F3.11 | Una operacion sin activo de comision |
 | `test_funding_sign_by_side_and_rate` (largo con tasa positiva paga; corto cobra; tasa negativa al reves) | F3.7 | Signo del funding invertido en el corto |
-| `test_no_bare_except_in_money_packages` (escaneo estatico de `domain`, `venue`, `ledger`, `engine`: ni `except:` ni `except Exception` sin re-raise) | Restriccion 3 de la Fase 3, `CLAUDE.md` seccion 7 | El `except` que en Aurum se tragaba el error de persistencia |
+| `test_no_bare_except_in_money_packages` (escaneo estatico de `domain`, `venue`, `ledger`, `engine`: ni `except:` ni `except Exception` sin re-raise) | Restriccion 3 del bloque F3, `CLAUDE.md` seccion 7 | El `except` que en Aurum se tragaba el error de persistencia |
 | **venue simulado** | | |
-| `test_venue_implements_the_whole_interface` | F2.1 | Un metodo de la interfaz sin implementar que recien explota en la 2b |
+| `test_venue_implements_the_whole_interface` | F2.1 | Un metodo de la interfaz sin implementar que recien explota en la Fase 4 |
 | `test_market_order_fills_at_next_open` | F4.3 | Fill al cierre de la vela que decide (el sesgo optimista del motor viejo) |
 | `test_stop_wins_tie_with_take_profit` (los dos modelos de fill, largo y corto) | F4.7 | Take profit tomado en una vela donde tambien pego el stop |
 | `test_stop_gap_fills_at_open` y `test_tp_gap_fills_at_level` (largo y corto) | Regla de gap (M3) | Stop llenado en su nivel cuando la vela abrio peor |
@@ -1997,12 +1997,12 @@ acuerde.
 | `test_market_order_at_end_fills_at_last_close` | D14 | Posicion que queda abierta al final sin valuar su salida |
 | **engine** | | |
 | `test_journal_is_truncation_invariant` **H** sobre el punto de corte: correr sobre velas `[:k]` y sobre todas; los eventos y decisiones con clave `< (cierre de k, DECISION)` son identicos, salvo el `end` del corte. Property: el corte es el espacio; es el guard de look-ahead del motor entero (criterio de aceptacion, invariante 1) | Ninguna decision cambia al agregar velas posteriores | Una salida que mira la vela siguiente; un nivel que usa el maximo de toda la serie; un sizer que lee el precio de la apertura que todavia no paso |
-| `test_incremental_feed_matches_batch` (simulador de vivo, D6) para una estrategia de señales con dos timeframes y una cartera | Invariante 6, criterio de la Fase 4 | `prepare` que depende de cuanta historia hay; un indicador que en vivo ve una vela menos |
+| `test_incremental_feed_matches_batch` (simulador de vivo, D6) para una estrategia de señales con dos timeframes y una cartera | Invariante 6, criterio del bloque F4 | `prepare` que depende de cuanta historia hay; un indicador que en vivo ve una vela menos |
 | `test_view_refuses_the_future` | D6 | Acceso por indice a la serie entera desde `decide` |
 | `test_every_catalog_entry_is_in_the_lookahead_guard` (inventario: cada clase de `EXIT_RULES`, `ENTRY_PLANS`, `ENTRY_TRIGGERS`, `SIZERS`, reglas de peso, calendarios y politicas de tramo aparece en alguna estrategia de `test_journal_is_truncation_invariant`) | Invariante 1 sobre lo que se agregue despues | Una salida nueva que mira el futuro y no corre en ningun guard (8.3, punto 1) |
 | `test_decision_code_cannot_reach_raw_bars` (escaneo: `engine/risk.py`, `strategies.py`, `exits.py`, `portfolio.py` no importan `ExactBars` ni `MarketFeed`) | Invariante 1 por el sizing (8.3, punto 2) | Un sizer que lee la apertura siguiente |
 | `test_no_float_in_money_paths` (escaneo: ni `float(` ni `Decimal(` con argumento que no sea texto o entero en `domain`, `venue`, `ledger`, `engine/risk.py`, `engine/orders.py`, salvo `money.py` y `results.py`) | Invariante 2 (8.3, punto 3) | Un nivel de dinero calculado desde un indicador `float` a mano |
-| `test_loop_has_no_mode_branches` (escaneo estatico de `engine/loop.py`: no importa `simulated`, `HistoricalClock`, `HistoricalFeed`; ningun `isinstance` sobre venue, reloj, feed o estrategia) | F4.1, restricciones 1 y 3 de la Fase 4 | Un `if backtest:` que hace que el vivo corra otra logica |
+| `test_loop_has_no_mode_branches` (escaneo estatico de `engine/loop.py`: no importa `simulated`, `HistoricalClock`, `HistoricalFeed`; ningun `isinstance` sobre venue, reloj, feed o estrategia) | F4.1, restricciones 1 y 3 del bloque F4 | Un `if backtest:` que hace que el vivo corra otra logica |
 | `test_restart_mid_run_gives_the_same_result` (replay del libro en un tick al azar) | 5.6, F3.12 "reinicios" | Estado del loop que no sale del diario |
 | `test_strategies_ordering_is_deterministic` (dos estrategias, capital para una; exits antes que entradas; prioridad) | D4.4 | Resultado que depende del orden de un dict |
 | `test_crypto_block_cap` (cinco posiciones cripto con tope 100%; la sexta se reduce o saltea) | F4.6 | Tope por simbolo en vez de por bloque |
@@ -2014,7 +2014,7 @@ acuerde.
 | `test_dca_reserves_the_whole_ladder_and_has_catastrophic_stop` | F4.5 | Capital del primer escalon nada mas; escalera sin stop |
 | `test_exit_catalog_cases` parametrizado por lado (largo y corto, espejo): stop solo; take profit `exit`; señal; take profit o señal, lo primero; `lock_stop` (sube y espera la señal; la vela que toca no usa el stop nuevo); trinquete con ganancia (sube, no baja; sin ganancia sale) | FM.1, D18 | Un espejo del corto con el signo mal; un trinquete que baja |
 | `test_exit_catalog_is_polymorphic` (escaneo: `exits.py`, `axes.py`, `risk.py` sin `if ... == "long"`, `"short"`, `"stop"`...) | F4.13 | La cadena de `if` que el catalogo reemplaza |
-| `test_smoke_strategy_runs_end_to_end` (`dev_smoke.yaml`, dos timeframes) | Criterio de la Fase 4 | Cableado roto entre YAML, arbol, motor y libro |
+| `test_smoke_strategy_runs_end_to_end` (`dev_smoke.yaml`, dos timeframes) | Criterio del bloque F4 | Cableado roto entre YAML, arbol, motor y libro |
 | `test_parallel_runs_are_identical` (la misma corrida en el proceso y en un `ProcessPoolExecutor`; mismo `RunResult`) **slow** | FM.10, sin estado global | Un registro de plugins mutado en la corrida, o un contexto `decimal` global |
 | **criterios de aceptacion** | | |
 | `test_engine_reproduces_seed_trades` (seccion 6.3): todas las celdas del pre-registro del exploratorio en sus dos variantes, sobre las velas sinteticas de `test_exploratorio_integration.py`, con la configuracion equivalente | Criterio "reproduce el exploratorio 1" | Una diferencia de semantica (flanco, conflicto, `flip`, gap, `trade_start`) entre los dos motores |
@@ -2026,7 +2026,7 @@ acuerde.
 | `test_engine_speed_budget` **slow** (corrida de referencia de la seccion 8.2; falla si tarda mas de 5 veces el objetivo) | FM.10 | Una regresion de un orden de magnitud (un `DataFrame` por vela) |
 | **config** | | |
 | `test_existing_yamls_resolve_unchanged` (`dev_smoke` y cada celda del pre-registro: mismo `ResolvedStrategy`) | Compatibilidad del schema | Un default nuevo que cambia el exploratorio |
-| `test_risk_and_exits_are_mutually_exclusive`, `test_risk_sizing_requires_static_stop`, `test_leverage_requires_stop`, `test_margin_stop_requires_explicit_leverage`, `test_spot_only_leverage_1`, `test_dca_requires_catastrophic_stop`, `test_portfolio_weights_sum_at_most_1`, `test_unknown_exit_kind_rejected`, `test_portfolio_rejects_signal_fields` | Rechazo de configs imposibles (restriccion 2 de la Fase 2) | Un parametro mal escrito ignorado en silencio |
+| `test_risk_and_exits_are_mutually_exclusive`, `test_risk_sizing_requires_static_stop`, `test_leverage_requires_stop`, `test_margin_stop_requires_explicit_leverage`, `test_spot_only_leverage_1`, `test_dca_requires_catastrophic_stop`, `test_portfolio_weights_sum_at_most_1`, `test_unknown_exit_kind_rejected`, `test_portfolio_rejects_signal_fields` | Rechazo de configs imposibles (restriccion 2 del bloque F2) | Un parametro mal escrito ignorado en silencio |
 | `test_run_spec_validates_data_and_caps` | D9, F4.6 | Cartera con 80% cripto y tope de 60% que "funciona" |
 | **datos (Fase 1, tocados)** | | |
 | `test_exact_bars_match_float_frames_bitwise` **H** (velas 1m al azar en enteros; para cada timeframe, `exact(tf) / SCALE == get(tf)[ohlc]` bit a bit) | D5 | Un frame `float` de indicadores que cambia y desalinea la reproduccion |
@@ -2128,7 +2128,7 @@ con `rebalanced_portfolio(closes, {"A": 0.5, "B": 0.5}, CostSpec(c, 0))`:
 | `tests/test_data_resample.py` | Casos de `FrameCache.exact` (los de 6.1) |
 | `tests/test_config_yaml.py` | Siguen todos; los campos nuevos tienen sus tests en `test_config_engine_yaml.py` |
 | `tests/conftest.py` | `PARAM_POOL` (`dd_window`, `dd_pct`) e `INDICATOR_SPECS` (`drawdown_from_high`) |
-| `tests/test_backtest.py`, `test_backtest_position.py`, `test_backtest_metrics.py`, `test_exploratorio_integration.py` | **No se tocan**: siguen probando la referencia. La restriccion 2 de la Fase 4 ("los tests de comportamiento de `simple.py` siguen pasando, adaptados a la API nueva") se cumple **portando** sus casos de comportamiento al motor en `tests/test_engine_loop.py` y `test_engine_exits.py` (entrada a la apertura siguiente, flanco, sin reentrada tras stop, conflicto, `flip`, gap del stop, take profit en el nivel, `trade_start`, funding, fin), cada uno con su nombre de origen en el docstring, y con `test_engine_reproduces_seed_trades` que corre los dos motores sobre lo mismo |
+| `tests/test_backtest.py`, `test_backtest_position.py`, `test_backtest_metrics.py`, `test_exploratorio_integration.py` | **No se tocan**: siguen probando la referencia. La restriccion 2 del bloque F4 ("los tests de comportamiento de `simple.py` siguen pasando, adaptados a la API nueva") se cumple **portando** sus casos de comportamiento al motor en `tests/test_engine_loop.py` y `test_engine_exits.py` (entrada a la apertura siguiente, flanco, sin reentrada tras stop, conflicto, `flip`, gap del stop, take profit en el nivel, `trade_start`, funding, fin), cada uno con su nombre de origen en el docstring, y con `test_engine_reproduces_seed_trades` que corre los dos motores sobre lo mismo |
 
 ---
 
@@ -2164,7 +2164,7 @@ paso suma los suyos). Los tests van en el mismo commit que el codigo. Tamaño:
 | 22 | `scripts: reproduccion contra el registro del exploratorio 1` | `scripts/motor/reproducir_exploratorio.py` (lee datos solo por el sello; el registro y los trades en solo lectura), con un test sobre una base sintetica y un registro de juguete | M | 16, 6 |
 | 23 | `docs: reproduccion del exploratorio 1` | Corrida del paso 22 en la maquina de Santi **[SANTI]**, `docs/research/REPRODUCCION_EXPLORATORIO_1.md`. Sin codigo | S | 22, 24 |
 | 24 | `venue: specs desde la foto de exchangeInfo` | Fotos en `config/venue/snapshots/` **[SANTI]**, brackets transcriptos **[SANTI]**, `instruments.yaml` actualizado, `test_snapshot_matches_yaml` | S | 2 |
-| 25 | `docs: CLAUDE.md y FASES.md al cierre de la Fase M` | Secciones 0, 1 (invariante 3 con la redaccion aprobada), 2, 4, 5, 6 y 10 de `CLAUDE.md`; correcciones de `FASES.md` aprobadas (seccion 12); `docs/fases/README.md` | S | todo |
+| 25 | `docs: CLAUDE.md y FASES.md al cierre de la Fase 2` | Secciones 0, 1 (invariante 3 con la redaccion aprobada), 2, 4, 5, 6 y 10 de `CLAUDE.md`; correcciones de `FASES.md` aprobadas (seccion 12); `docs/fases/README.md` | S | todo |
 
 **Lo que se puede hacer en paralelo, por agentes distintos, sin tocar los
 mismos archivos** (despues del paso 1):
@@ -2220,9 +2220,9 @@ de la foto a mano, si corre.
 | **La tolerancia de 6.4 esconde un error** | El caso con `c = 0` es exacto | Tolerancia derivada de la corrida, no elegida |
 | **La reproduccion contra el registro real no corre en CI** | Solo la corre Santi | La version sintetica corre en CI sobre todas las celdas; el script queda versionado para volver a correrlo |
 | **El modelo de parciales es arbitrario** (10% del volumen) | — | Declarado (D4.2); el research puede apagarlo o barrerlo |
-| **Liquidacion aproximada** (bracket por nocional al abrir, funding fuera del margen aislado) | Comparacion con un caso real de Binance cuando exista la 2b | Declarado (D8), conservador en la perdida |
+| **Liquidacion aproximada** (bracket por nocional al abrir, funding fuera del margen aislado) | Comparacion con un caso real de Binance cuando exista la Fase 4 | Declarado (D8), conservador en la perdida |
 | **`pydantic` convierte un `float` del YAML a `Decimal` con mas digitos** | `test_config_number_goes_through_repr` | Validador `before` propio (D16) |
-| **La velocidad no cumple** | `test_engine_speed_budget`, `bench.py` | Seccion 8.2: primero perfilar; el orden de la Fase 6 |
+| **La velocidad no cumple** | `test_engine_speed_budget`, `bench.py` | Seccion 8.2: primero perfilar; el orden del bloque F6 |
 | **Memoria con varios instrumentos de 1m** | El runner del exploratorio ya mide 1,7 GB de pico por instrumento | Una carga por instrumento y liberar la base de 1m despues de resamplear (como hoy); el OHLC entero suma ~85 MB por instrumento |
 
 ### 8.2 Velocidad (FM.10)
@@ -2252,7 +2252,7 @@ despues de cada evento, valor cuota por vela.
 | `engine.backtest.run` (sin cargar datos) | **≤ 1,0 s** | 0,3 a 0,6 s |
 | `run` + `run_metrics` (set del roadmap, por año y por regimen; sin `cagr_at_target_dd`) | **≤ 1,5 s** | ~0,7 s |
 | Cartera diaria de dos activos, 5 años (1.826 velas) | ≤ 0,2 s | |
-| `cagr_at_target_dd` sobre el resultado del motor, si el research lo pide | ≤ 0,5 s (reusar el equity en numpy en vez de rearmarlo con pandas: punto 2 del orden de la Fase 6) | |
+| `cagr_at_target_dd` sobre el resultado del motor, si el research lo pide | ≤ 0,5 s (reusar el equity en numpy en vez de rearmarlo con pandas: punto 2 del orden del bloque F6) | |
 
 Con eso, las ~1.500 corridas de descubrimiento de la propuesta del
 exploratorio 2 son del orden de 1.500 x 1,5 s / 4 procesos ≈ 10 minutos.
@@ -2266,7 +2266,7 @@ en el informe de cierre. `test_engine_speed_budget` (marcado `slow`) corre una
 version de la misma corrida y falla solo si tarda mas de 5 veces el objetivo:
 atrapa regresiones de un orden de magnitud sin volver la suite fragil en una
 maquina lenta. **Si el paso 21 mide mas de 1 s**, no se mergea: se perfila y se
-aplica el orden de la Fase 6 (sacar trabajo del camino caliente, numpy en vez
+aplica el orden del bloque F6 (sacar trabajo del camino caliente, numpy en vez
 de pandas en piezas chicas) antes de pensar en compilar. Compilar con numba
 o usar GPU no entra en esta fase.
 
@@ -2308,7 +2308,7 @@ parametro. `test_parallel_runs_are_identical` lo verifica.
    correr miles de corridas: nada impide que un script del research pida una
    ventana despues del corte por el sello y la mire dos veces. El sello lo
    rechaza (`HoldoutViolation`); el registro auditable de miradas (F6.3) es de
-   la Fase 6.
+   la Fase 3.
 
 ---
 
@@ -2316,11 +2316,11 @@ parametro. `test_parallel_runs_are_identical` lo verifica.
 
 | Que | A donde va y por que |
 |---|---|
-| `BinanceSpot`, `BinanceUsdm`, reintentos con `clientOrderId` (F2.2 completo), presupuesto de rate limit (F2.8), politica de reintentos (F2.9), testnet y mainnet (F2.10), pendientes de seguridad heredados de la Fase 1 | **2b.** La interfaz y el `clientOrderId` deterministico ya existen (D17); falta lo que habla con el exchange |
-| Poner los simbolos en margen aislado y fijar el apalancamiento por API | **2b** (D8) |
-| Diario en SQLite, DDL, migraciones, foto materializada, escrituras atomicas (restriccion 4 de la Fase 3) | **3b.** El diario en memoria tiene la forma que la 3b persiste (4.1) |
-| `reconcile()` (F3.8), halt (F3.9), recuperacion desde diario mas exchange (F3.10), tolerancia de reconciliacion por activo | **3b.** El reinicio en memoria (5.6) es la base |
-| Representacion persistida del dinero (texto o entero) | **3b**, despues de DM1 |
+| `BinanceSpot`, `BinanceUsdm`, reintentos con `clientOrderId` (F2.2 completo), presupuesto de rate limit (F2.8), politica de reintentos (F2.9), testnet y mainnet (F2.10), pendientes de seguridad heredados de la Fase 1 | **Fase 4.** La interfaz y el `clientOrderId` deterministico ya existen (D17); falta lo que habla con el exchange |
+| Poner los simbolos en margen aislado y fijar el apalancamiento por API | **Fase 4** (D8) |
+| Diario en SQLite, DDL, migraciones, foto materializada, escrituras atomicas (restriccion 4 del bloque F3) | **Fase 5.** El diario en memoria tiene la forma que la Fase 5 persiste (4.1) |
+| `reconcile()` (F3.8), halt (F3.9), recuperacion desde diario mas exchange (F3.10), tolerancia de reconciliacion por activo | **Fase 5.** El reinicio en memoria (5.6) es la base |
+| Representacion persistida del dinero (texto o entero) | **Fase 5**, despues de DM1 |
 | `WallClock`, `LiveFeed`, runner, Telegram, healthcheck, kill switch, tracking error contra el vivo | **5** |
 | Sweep, walk-forward, Deflated Sharpe, registro auditable del holdout (F6.3), validacion cruzada, pre-registro del exploratorio 2, test con precios inventados, eleccion final de la definicion de regimen | **6.** El motor da los resultados partidos (FM.8); que se hace con ellos es research |
 | `cagr_at_target_dd` corriendo el motor a distintas exposiciones (en vez de reescalar los trades) | **6**, si el research lo necesita: cuesta una corrida por punto de la busqueda |
@@ -2382,7 +2382,7 @@ parametro. `test_parallel_runs_are_identical` lo verifica.
     rechazo**, ni un libro a medio aplicar si una invariante salto: aplicar
     sobre el libro, verificar, y recien agregar al diario; ante una excepcion,
     reproyectar y relanzar. Un `try/except` que siga es exactamente lo que la
-    restriccion 3 de la Fase 3 prohibe.
+    restriccion 3 del bloque F3 prohibe.
 12. **Indices de pandas en los resultados.** El valor cuota va indexado por la
     **etiqueta** de la vela base (apertura), con el valor al cierre, como
     `equity_curve`; indexarlo por la hora de cierre desplaza todas las metricas
@@ -2401,13 +2401,13 @@ parametro. `test_parallel_runs_are_identical` lo verifica.
 | Pasos de cantidad, ticks y nocionales minimos vigentes de BTCUSDT, ETHUSDT, SOLUSDT, XRPUSDT, DOGEUSDT, PAXGUSDT (spot y USD-M) | DM2, `instruments.yaml` | Foto de `exchangeInfo` (paso 24) **[SANTI]** |
 | Fecha exacta y valor previo del cambio del nocional minimo del perpetuo BTCUSDT (5 → 100 USDT, noviembre de 2023) | DM2 | Anuncio de Binance **[SANTI]** |
 | Brackets de margen de mantenimiento (mmr, `cum`, apalancamiento maximo) por simbolo | D8 | Pagina publica de Binance; `leverageBracket` pide firma |
-| La formula de liquidacion de USD-M en aislado one-way | D8 | Documentacion de Binance; caso real en la 2b |
-| Si el funding en aislado se descuenta del margen aislado o de la billetera | D8 | Documentacion; caso real en la 2b |
+| La formula de liquidacion de USD-M en aislado one-way | D8 | Documentacion de Binance; caso real en la Fase 4 |
+| Si el funding en aislado se descuenta del margen aislado o de la billetera | D8 | Documentacion; caso real en la Fase 4 |
 | Comision de liquidacion de Binance | D8 | Documentacion |
-| Spot cobra la comision en el activo recibido (sin BNB) | D11 | Documentacion; un fill real en la 2b |
-| Como redondea Binance comisiones y funding | DM1 | Un fill real en la 2b |
+| Spot cobra la comision en el activo recibido (sin BNB) | D11 | Documentacion; un fill real en la Fase 4 |
+| Como redondea Binance comisiones y funding | DM1 | Un fill real en la Fase 4 |
 | `quoteOrderQty` en ordenes de mercado spot; USD-M no lo admite | D19 | Documentacion |
-| Precision de saldos (8 decimales) por activo | DM1, `assets.yaml` | Foto de `exchangeInfo` / `GET /api/v3/account` en la 2b |
+| Precision de saldos (8 decimales) por activo | DM1, `assets.yaml` | Foto de `exchangeInfo` / `GET /api/v3/account` en la Fase 4 |
 | Largo y alfabeto de `newClientOrderId` | D17 | Documentacion |
 | Binance arranca los simbolos de USD-M en margen cruzado | D8 | Documentacion |
 | Cobertura de `mark_price` en los eventos de funding del store | D12 | Consulta sobre la base de Santi |
@@ -2442,9 +2442,9 @@ asume la version corregida.
    velas sinteticas y specs neutrales, misma lista de trades salvo las
    diferencias declaradas (6.3); y una vez, en la maquina de Santi, contra el
    registro real, con informe en `docs/research/`".
-4. **Restriccion 2 de la Fase 4** ("los tests de comportamiento de
+4. **Restriccion 2 del bloque F4** ("los tests de comportamiento de
    `backtest/simple.py` siguen pasando, adaptados a la API nueva") choca con la
-   restriccion 4 de la Fase M (`simple.py` no se borra y es la referencia).
+   restriccion 4 de la Fase 2 (`simple.py` no se borra y es la referencia).
    Correccion: "los casos de comportamiento de `test_backtest.py` se **portan**
    al motor nuevo; los de `simple.py` quedan como estan".
 5. **F4.1** fija `TradingLoop(clock, venue, ledger, strategies)`. El loop
@@ -2457,7 +2457,7 @@ asume la version corregida.
 7. **F3.2** lista "ejecucion parcial" como tipo de evento. En el diseño es un
    `Fill` con cantidad menor que la de la orden (4.2); tener un tipo aparte
    duplicaria la logica del libro. Correccion de redaccion.
-8. **Restriccion nueva para la Fase M (D9):** "cada `(mercado, simbolo)`, y en
+8. **Restriccion nueva para la Fase 2 (D9):** "cada `(mercado, simbolo)`, y en
    spot cada activo base, lo opera a lo sumo una estrategia por cuenta".
 9. **F4.11** en backtest: aclarar que las parciales salen de un modelo de
    participacion (D4.2), no de evidencia de la vela.
@@ -2507,7 +2507,7 @@ asume la version corregida.
 | F4.11 | D4.2, `OrderManager` (correccion 9) | 10, 13 | `test_partial_fill_and_complement_change_average_price`, `test_exit_complements_until_flat` |
 | F4.12 | Valor cuota por vela, `book.mark` | 14, 19 | `test_metrics_reuse_backtest_metrics` |
 | F4.13 | Catalogos de `axes`, `exits`, `risk`, `portfolio`, `FillModel` | 12, 13, 18 | `test_exit_catalog_is_polymorphic` |
-| Restriccion FM 1 (las de la Fase 4) | `engine/loop.py`, `engine/backtest.py` | 14 | `test_loop_has_no_mode_branches`, `design-reviewer` |
+| Restriccion FM 1 (las del bloque F4) | `engine/loop.py`, `engine/backtest.py` | 14 | `test_loop_has_no_mode_branches`, `design-reviewer` |
 | Restriccion FM 2 (ningun `float` en dinero) | DM1, `FloatOperation` | 1 | `test_float_raises_inside_money_context`, `test_no_float_in_money_paths` |
 | Restriccion FM 3 (interfaces definitivas) | `venue/base.py`, `ledger/journal.py`, `Ledger` | 4, 9 | `design-reviewer` |
 | Restriccion FM 4 (`simple.py`, `position.py`, `metrics.py` no se borran) | 3, "Codigo existente que se toca" | — | Los tests existentes siguen sin cambios |
@@ -2517,8 +2517,8 @@ asume la version corregida.
 | Criterio: 50/50 = `rebalanced_portfolio` | 6.4 | 18 | `test_fixed_50_50_matches_rebalanced_portfolio` |
 | Criterio: guard de look-ahead | D6, 6.1 | 15 | `test_journal_is_truncation_invariant`, `test_every_catalog_entry_is_in_the_lookahead_guard` |
 | Criterio: tiempo de corrida | 8.2 | 21 | `test_engine_speed_budget` |
-| Criterio Fase 4: mismo arbol en backtest y simulador de vivo | D6 | 15 | `test_incremental_feed_matches_batch` |
-| Criterio Fase 4: smoke de punta a punta | — | 14 | `test_smoke_strategy_runs_end_to_end` |
+| Criterio del bloque F4: mismo arbol en backtest y simulador de vivo | D6 | 15 | `test_incremental_feed_matches_batch` |
+| Criterio del bloque F4: smoke de punta a punta | — | 14 | `test_smoke_strategy_runs_end_to_end` |
 
 Requerimientos de `FASES.md` que no se pueden cumplir como estan escritos, con
 su correccion: los de la seccion 12 (1 a 7 y 9). Invariantes de `CLAUDE.md`

@@ -17,7 +17,7 @@ bien planteado.
 | Existe | No existe todavia |
 |---|---|
 | Arbol de reglas con Singletons y alineacion MTF | Ledger |
-| 11 indicadores, 31 reglas como plugins (la SMA y `ema_trend_down`, del exploratorio) | Conexion a exchange con claves u ordenes (Fase 2) |
+| 11 indicadores, 31 reglas como plugins (la SMA y `ema_trend_down`, del exploratorio) | Conexion a exchange con claves u ordenes (Fase 4) |
 | Config de estrategias en YAML con validacion | Puerto de venue y CostModel |
 | Pipeline de indicadores y calculo de warmup | Motor de backtest real (`TradingLoop`) |
 | Backtest semilla, sin ledger ni sizing: apertura siguiente, entrada en el flanco, largo y corto, funding, equity por vela (exploratorio, tanda 1) | Research |
@@ -30,7 +30,7 @@ bien planteado.
 | Mediciones de PAXG: premio, spread, USDT/USDC, fin de semana (`docs/research/RESULTADO_PAXG.md`) | |
 | Indicadores verificados contra TA-Lib, warmups medidos con el store real y margen 1,5x (`docs/research/REFERENCIA_INDICADORES.md`) | |
 | CLI `python -m sr_aurum.data` (`sync`, `funding`, `gaps`, `external`, `paxg-aggtrades`, `paxg-report`) | |
-| Research exploratorio, tandas 0 a 3: sello del holdout (`research/holdout.py`, corte 2023-10-01), `backtest/position.py`, `backtest/metrics.py`, `research/plateau.py`, `research/decision.py`, `research/benchmarks.py`, el pre-registro (`config/research/exploratorio.yaml`, `research/preregistro.py`: siete familias en dos variantes) y los scripts de `scripts/exploratorio/` (runner, registro, benchmarks, reporte y calibracion sintetica) | El motor de la Fase M (diseño escrito, sin aprobar) |
+| Research exploratorio, tandas 0 a 3: sello del holdout (`research/holdout.py`, corte 2023-10-01), `backtest/position.py`, `backtest/metrics.py`, `research/plateau.py`, `research/decision.py`, `research/benchmarks.py`, el pre-registro (`config/research/exploratorio.yaml`, `research/preregistro.py`: siete familias en dos variantes) y los scripts de `scripts/exploratorio/` (runner, registro, benchmarks, reporte y calibracion sintetica) | El motor de backtest, Fase 2 (diseño escrito, sin aprobar) |
 | Research exploratorio, corrido y cerrado (2026-10-09): el registro de las 892 corridas (`docs/research/exploratorio/corridas.jsonl`, `trades/`, `centros.json`), `docs/research/RESULTADO_EXPLORATORIO.md` y los reportes del `strategy-validator` sobre el resultado (v0.1, v0.2 y la pasada paralela v0.2b) | Una estrategia validada: el exploratorio no la dio |
 
 Varias invariantes de la seccion 1 hablan de modulos que todavia no se
@@ -60,14 +60,16 @@ la Fase 2; plan y pre-registro en `docs/research/EXPLORATORIO_DISENO.md`
 - En `RESULTADO_EXPLORATORIO.md` hay bloques escritos a mano (secciones 1, 3 y
   8) que `report.py reporte` pisa si se vuelve a correr sobre ese archivo.
 
-**En curso (2026-10-09): el diseño de la Fase M, el motor** (`docs/FASES.md`,
-"Fase M"; diseño escrito y sin aprobar en `docs/fases/FASE_M_DISENO.md`). Santi
-cambio el orden: primero el motor definitivo (la parte de las Fases 2 y 3 que
-no toca el exchange, mas la Fase 4 del lado de backtest), despues el research
-con ese motor (la propuesta del exploratorio 2,
-`docs/research/PROPUESTA_EXPLORATORIO_2.md`, pasa a ser insumo del research), y
-solo si algo gana plata, Binance, el ledger persistente, el vivo y el canario.
-Nada se construye hasta que Santi apruebe el diseño. Ver seccion 6.
+**En curso (2026-10-09): el diseño de la Fase 2, el motor de backtest**
+(`docs/FASES.md`, "Fase 2"; diseño escrito y sin aprobar en
+`docs/fases/FASE_2_DISENO.md`; rama `fase_2-motor`). Santi cambio el orden y
+las fases se renumeraron: primero el motor definitivo, despues el research con
+ese motor (Fase 3; la propuesta del exploratorio 2,
+`docs/research/PROPUESTA_EXPLORATORIO_2.md`, es su insumo), y solo si algo gana
+plata, la conexion a Binance (4), el ledger para operar (5) y el vivo con el
+canario (6). Los codigos de requisitos (F2.x, F3.x...) conservan su numero
+original por tema; la tabla esta al principio de `docs/FASES.md`. Nada se
+construye hasta que Santi apruebe el diseño. Ver seccion 6.
 
 ---
 
@@ -288,7 +290,7 @@ Evidencia: `tests/test_indicator_reference.py` (con `XFAIL` vacia) y
 - **Un stop no llena si el extremo de la vela toca exacto su nivel** y el
   nivel quedo corrido un ulp por punto flotante (`backtest/simple.py`). Santi
   decidio no arreglarlo en el motor semilla (2026-10-07): es despreciable y el
-  motor de la Fase 4 no lo va a tener. Detalle en
+  motor de la Fase 2 (motor de backtest) no lo va a tener. Detalle en
   `docs/research/exploratorio/PLAN_ARREGLOS_TANDA1.md`, seccion 2.
 - **Tres pendientes chicos del gate del paso 2c**
   (`sync --completar-mensuales`), sin hacer; ninguno es de seguridad.
@@ -297,7 +299,7 @@ Evidencia: `tests/test_indicator_reference.py` (con `XFAIL` vacia) y
   se vuelve a verificar. D3: faltan dos tests de propagacion de errores.
   Detalle en
   `docs/reportes_agentes/security-reviewer/REPORTE_SEGURIDAD_EXPLORATORIO_PASO2C_v0.1.md`.
-- **Lo que el exploratorio dejo anotado para la Fase 6** esta en
+- **Lo que el exploratorio dejo anotado para el research (Fase 3)** esta en
   `RESULTADO_EXPLORATORIO.md`, seccion 8, y en el reporte v0.1 del
   `strategy-validator` sobre el resultado: una familia de un solo instrumento
   necesita calibracion propia, el criterio fuera de muestra tiene que comparar
@@ -305,7 +307,7 @@ Evidencia: `tests/test_indicator_reference.py` (con `XFAIL` vacia) y
   `Preregistro.runs("chicas")` no arma la etapa si una chica no tiene ventana
   operable (el caso mixto no esta cubierto).
 
-Los pendientes de seguridad de la Fase 1 estan en `docs/FASES.md`, Fase 2,
+Los pendientes de seguridad de la Fase 1 estan en `docs/FASES.md`, Fase 4 (Conexion a Binance),
 "Pendientes heredados de la Fase 1".
 
 **No portado a proposito:** `rsi_bullish_divergence`. Usaba
@@ -329,19 +331,29 @@ huecos explicados, funding real, series externas, mediciones de PAXG e
 indicadores verificados contra TA-Lib con warmups medidos; 1237 tests. Diseño
 en `docs/fases/FASE_1_DISENO.md`.
 
+Orden vigente desde el 2026-10-09 (Santi), con las fases renumeradas:
+
 ```
-1. Datos      Store de velas 1m (venue, symbol, timeframe, ts_ms). Huecos.
-              Funding con timestamps reales. Serie larga de oro.
-              Verificacion de indicadores contra referencia externa.
-2. Venue      Puerto + CostModel por venue (spot / usdm_perp).
-              Decimal desde el borde. clientOrderId deterministico.
-3. Ledger     Decimal, diario de eventos, invariante asertada, hypothesis,
-              reconciliacion.  -> gate: ledger-auditor
-4. TradingLoop  TradingLoop(clock, venue) + SimulatedVenue + fills duales.
-5. Live + canario   WallClock + BinanceVenue. El canario ARRANCA ACA.
-6. Research   Sweep por meseta, walk-forward anclado, holdout, Deflated
-              Sharpe, validacion cruzada.  -> gate: strategy-validator
+1. Datos      (hecha) Store de velas 1m, huecos, funding real, serie larga de
+              oro, indicadores verificados contra referencia externa.
+2. Motor de backtest   TradingLoop(clock, venue) + venue simulado (spot y
+              perpetuo, costos, specs) + libro contable en memoria en Decimal
+              con la invariante asertada. Salidas combinadas, apalancamiento,
+              carteras con reserva, aportes.  -> gates: ledger-auditor,
+              design-reviewer
+3. Research   Con ese motor: variantes, test con precios inventados, meseta,
+              holdout una vez.  -> gate: strategy-validator
+   -- Santi decide si algo gana plata. Si no, se cae o se replantea. --
+4. Conexion a Binance   Adaptador real, clientOrderId deterministico, rate
+              limit, testnet.  -> gate: security-reviewer
+5. Ledger para operar   Diario persistente, recuperacion, reconciliacion
+              contra el exchange, halt.  -> gate: ledger-auditor
+6. Vivo y canario   WallClock + BinanceVenue, Telegram, kill switch, VPS.
+              USD 100 durante seis semanas.
 ```
+
+Los requisitos de `docs/FASES.md` conservan sus codigos por tema (F2.x venue,
+F3.x ledger, F4.x loop, F5.x vivo, F6.x research, FM.x motor).
 
 **Requerimientos detallados por fase: `docs/FASES.md`.** Cada fase se diseña
 con `docs/PLANTILLA_DISENO_FASE.md` antes de escribir codigo, y el diseño queda
@@ -354,9 +366,7 @@ Backtest es `HistoricalClock + SimulatedVenue(CostModel)`. Live es
 `WallClock + BinanceVenue`. Mismo ledger, mismo riesgo, misma decision.
 `backtest/simple.py` es la semilla del SimulatedVenue, no un motor paralelo.
 
-**Orden vigente desde el 2026-10-09 (Santi):**
-`1 Datos -> M Motor (2a + 3a + 4) -> 6 Research -> [si rinde] 2b Venue Binance -> 3b Ledger persistente -> 5 Live + canario`.
-El canario valida plomeria (que las ordenes salen, que el ledger cierra, que la
+**El canario** valida plomeria (que las ordenes salen, que el ledger cierra, que la
 reconciliacion da cero, que se recupera de un crash), no economia. Antes corria
 en paralelo al research; ahora va despues, y solo si el research encuentra algo
 que gane plata: no se construye la conexion al exchange para una estrategia que
@@ -444,7 +454,7 @@ pago con IPv4 estatica. Ver `docs/ROADMAP.md`.
   resultado del exploratorio a la vista, que va a tener que aceptar caidas
   mayores (antes del corte, la cartera mitad BTC y mitad oro cayo 44% y BTC
   solo 72%). No dio un numero: hasta que lo de, siguen valiendo 30% y 50%.
-  Para el research con el motor de la Fase M decidio no filtrar por caida:
+  Para el research con el motor de la Fase 2 decidio no filtrar por caida:
   cada estrategia se reporta con su retorno y su caida
   (`docs/research/PROPUESTA_EXPLORATORIO_2.md`, nota de arriba).
 - Estrategia concreta del sleeve agresivo (sale del research).
@@ -452,7 +462,7 @@ pago con IPv4 estatica. Ver `docs/ROADMAP.md`.
   acierto" sin mirar la tasa de acierto sola (ROADMAP seccion 3), y si el
   reparto 75/25 se mantiene con la nueva definicion de sleeve.
 - Si se suman divisas operables al universo (EUR, GBP, etc. en Binance), para
-  decidir antes o al comienzo de la Fase 6 con una investigacion propia, como
+  decidir antes o al comienzo del research (Fase 3) con una investigacion propia, como
   la del universo: que pares ofrece Binance de verdad (EUR/USDT no es el
   EUR/USD interbancario), si las comisiones dejan margen con movimientos
   diarios de ~0,5%, y liquidez y spread. Si una divisa pasa a operable, sale

@@ -14,20 +14,31 @@ desde los tests y desde los reportes de los agentes.
 
 > **Orden vigente desde el 2026-10-09 (decision de Santi).** Despues del
 > exploratorio 1 (GO reducido, `research/RESULTADO_EXPLORATORIO.md`) se
-> construye primero el **motor** para poder probar todas las variantes con el
-> codigo que despues va a operar, y recien si el research muestra que algo
-> gana plata se construye lo que toca el exchange. Las Fases 2 y 3 se parten
-> en lo que no toca el exchange (2a, 3a, que entran en la **Fase M**) y lo que
-> si (2b, 3b, que van despues del research):
+> construye primero el **motor de backtest** para poder probar todas las
+> variantes con el codigo que despues va a operar, y recien si el research
+> muestra que algo gana plata se construye lo que toca el exchange. Las fases
+> se renumeraron en ese orden:
 >
 > ```
-> 1 Datos ──► M Motor (2a + 3a + 4) ──► 6 Research ──► [si rinde] 2b Venue Binance ──► 3b Ledger persistente ──► 5 Live + canario
+> 1 Datos ──► 2 Motor de backtest ──► 3 Research ──► [si rinde] 4 Conexion a Binance ──► 5 Ledger para operar ──► 6 Vivo y canario
 > ```
 >
-> Las secciones de las Fases 2 a 5 de abajo siguen siendo el contrato completo;
-> la Fase M dice que parte de cada una entra ahora y que parte se difiere. El
-> canario ya no corre en paralelo al research: va despues, y solo si hay algo
-> que operar.
+> **Los codigos de requisitos conservan su numeracion original**, por tema:
+> son bloques, no fases. Asi no se rompe ninguna referencia de los diseños,
+> los tests ni los reportes.
+>
+> | Bloque | Tema | Fase que lo construye |
+> |---|---|---|
+> | F1.x | Datos | Fase 1 (hecha) |
+> | FM.x | Requisitos propios del motor (los pide el research) | Fase 2 |
+> | F2.x | Venue | La parte simulada en la Fase 2; Binance real en la Fase 4 |
+> | F3.x | Ledger | El libro en memoria en la Fase 2; persistencia y conciliacion en la Fase 5 |
+> | F4.x | TradingLoop | Fase 2, entero salvo `WallClock` (Fase 6) |
+> | F5.x | Vivo y canario | Fase 6 |
+> | F6.x | Research | Fase 3 |
+>
+> El canario ya no corre en paralelo al research: va despues, y solo si hay
+> algo que operar.
 
 ---
 
@@ -120,20 +131,20 @@ escrito en `ROADMAP.md`.
 
 ---
 
-## Fase M — Motor (2a + 3a + 4)
+## Fase 2 — Motor de backtest (requisitos FM, mas parte de los bloques F2, F3 y F4)
 
-El motor de backtest definitivo: el `TradingLoop` de la Fase 4 con un venue
+El motor de backtest definitivo: el `TradingLoop` del bloque F4 con un venue
 simulado y un libro contable en memoria, detras de las mismas interfaces que
 despues usan Binance y el ledger persistente. Con el se hace el research. Nada
 de esta fase habla con el exchange ni maneja claves.
 
 ### Que entra de cada fase
 
-| De | Entra ahora | Se difiere (2b, 3b, 5) |
+| De | Entra ahora | Se difiere (Fases 4, 5 y 6) |
 |---|---|---|
-| Fase 2 | F2.1 (la interfaz completa, implementada por el venue simulado), F2.3, F2.4 (el borde es la vela: los precios del store son enteros exactos y pasan a `Decimal` sin `float`), F2.5, F2.6, F2.7 (sobre lo que devuelve el venue simulado) | F2.2 (`clientOrderId`; la interfaz ya lo lleva en la firma), F2.8, F2.9, F2.10, `binance_spot.py`, `binance_usdm.py` |
-| Fase 3 | F3.1 y F3.3 en memoria (diario append-only como lista y estado como proyeccion), F3.2, F3.4, F3.5, F3.6 (la comision viene del fill simulado, con su activo), F3.7, F3.11, F3.12 | Persistencia del diario en SQLite, F3.8 a F3.10 (conciliacion contra el exchange, halt y recuperacion) |
-| Fase 4 | Todo, del lado de backtest: `HistoricalClock`, `SimulatedVenue`, F4.1 a F4.13 | `WallClock` (va con la Fase 5) |
+| Bloque F2 (venue) | F2.1 (la interfaz completa, implementada por el venue simulado), F2.3, F2.4 (el borde es la vela: los precios del store son enteros exactos y pasan a `Decimal` sin `float`), F2.5, F2.6, F2.7 (sobre lo que devuelve el venue simulado) | F2.2 (`clientOrderId`; la interfaz ya lo lleva en la firma), F2.8, F2.9, F2.10, `binance_spot.py`, `binance_usdm.py` |
+| Bloque F3 (ledger) | F3.1 y F3.3 en memoria (diario append-only como lista y estado como proyeccion), F3.2, F3.4, F3.5, F3.6 (la comision viene del fill simulado, con su activo), F3.7, F3.11, F3.12 | Persistencia del diario en SQLite, F3.8 a F3.10 (conciliacion contra el exchange, halt y recuperacion) |
+| Bloque F4 (loop) | Todo, del lado de backtest: `HistoricalClock`, `SimulatedVenue`, F4.1 a F4.13 | `WallClock` (va con la Fase 6) |
 
 ### Requerimientos propios (los que pide el research)
 
@@ -177,24 +188,24 @@ v0.2) y de las correcciones de Santi del 2026-10-09. Se numeran `FM.<n>`.
   y funding solo con `research/holdout.py`.
 - **FM.10 Velocidad medida:** una corrida de 5 años en velas de 1h tiene un
   tiempo objetivo que fija el diseño, y miles de corridas se reparten entre
-  procesos sin estado global. Las opciones de la Fase 6 ("Rendimiento") valen
+  procesos sin estado global. Las opciones del bloque F6 ("Rendimiento", en la Fase 3) valen
   aca.
 
 ### Restricciones duras
 
-1. Las de la Fase 4, enteras: cero duplicacion de decision entre backtest y
+1. Las del bloque F4, enteras: cero duplicacion de decision entre backtest y
    vivo, sin ramas por modo adentro del loop, el loop no conoce el venue ni el
    reloj concretos.
 2. Ningun `float` en caja, posiciones, comisiones, funding ni PnL.
-3. **Las interfaces de venue y de libro son las definitivas.** Binance (2b) y el
-   ledger persistente (3b) se enchufan despues sin tocar el loop.
+3. **Las interfaces de venue y de libro son las definitivas.** Binance (Fase 4) y el
+   ledger persistente (Fase 5) se enchufan despues sin tocar el loop.
 4. `backtest/simple.py`, `backtest/position.py` y `backtest/metrics.py` no se
    borran: son la referencia contra la que se comprueba el motor (criterios de
    aceptacion).
 
 ### Decisiones a tomar en el diseño
 
-Las de la Fase 4, mas:
+Las del bloque F4, mas:
 
 - Politica de cuantizacion (decision abierta de `CLAUDE.md`, seccion 10):
   `Decimal` con `quantize` a la precision de cada activo, o enteros en unidades
@@ -232,7 +243,168 @@ salidas.
 
 ---
 
-## Fase 2 — Venue
+## Bloque F4 — TradingLoop (entra entero en la Fase 2, salvo `WallClock`)
+
+Un solo motor para backtest y para vivo. Si esta fase sale mal, el gate de
+tracking error deja de significar algo.
+
+### Entregables
+
+| Modulo | Responsabilidad |
+|---|---|
+| `engine/clock.py` | `HistoricalClock` y `WallClock` |
+| `engine/loop.py` | `TradingLoop(clock, venue, ledger, strategies)` |
+| `engine/risk.py` | Sizing por riesgo, stops, topes de exposicion |
+| `engine/axes.py` | Catalogos de direccion y de tipo de entrada |
+| `engine/metrics.py` | El set de metricas de `ROADMAP.md` |
+| `venue/simulated.py` | `SimulatedVenue` con modelo de costos |
+
+### Requerimientos
+
+- **F4.1** `TradingLoop(clock, venue, ledger, strategies)`. Backtest es reloj
+  historico mas venue simulado; vivo es reloj real mas venue de Binance.
+  **Sin ramas por modo adentro del loop.**
+- **F4.2** Decision sobre velas cerradas, en los dos modos.
+- **F4.3** **Entrada a la apertura de la vela siguiente**, no al cierre de la que
+  dispara. Corrige el comportamiento optimista de `backtest/simple.py`.
+- **F4.4** Sizing por riesgo: la posicion se calcula para que la distancia al
+  stop represente un porcentaje fijo del equity del sleeve.
+- **F4.5** Con DCA, la posicion es la **escalera completa**, con el capital
+  reservado desde el primer escalon y un stop catastrofico debajo del ultimo.
+- **F4.6** Tope de exposicion agregada **sobre el bloque cripto entero**, no por
+  simbolo. Cinco posiciones cripto abiertas no son cinco apuestas.
+- **F4.7** Stop loss y take profit como **ordenes en reposo**: reales en el
+  exchange en vivo, simuladas contra el rango de la vela en backtest. El stop
+  gana el empate dentro de la misma vela.
+- **F4.8** Apalancamiento derivado del sizing, nunca al reves, y respetando la
+  regla de distancia a liquidacion.
+- **F4.9** `SimulatedVenue` aplica el mismo modelo de costos del bloque F2, con
+  funding discreto en los timestamps reales.
+- **F4.10** **Modos de fill optimista y pesimista.** Obligatorio correr los dos
+  en el sleeve agresivo. Si el resultado se da vuelta, no es una estrategia, es
+  un artefacto de ejecucion.
+- **F4.11** Ejecucion parcial con complemento, modelada tambien en backtest
+  porque cambia el precio de entrada promedio.
+- **F4.12** Drawdown **mark-to-market por vela**, no sobre operaciones cerradas.
+- **F4.13** Direccion y tipo de entrada como **catalogos polimorficos**, no como
+  cadenas de `if`. Es el punto exacto donde largo y corto se bifurcan y no
+  vuelven.
+
+### Restricciones duras
+
+1. **Cero duplicacion de logica de decision** entre backtest y vivo. Aurum tenia
+   la condicion de trailing escrita cuatro veces, con una version distinta en el
+   camino del vivo.
+2. Los tests de comportamiento de `backtest/simple.py` siguen pasando, adaptados
+   a la API nueva.
+3. El loop no conoce el venue concreto ni el reloj concreto.
+
+### Decisiones a tomar en el diseño
+
+- Como se expresa un fill pesimista: cuantos ticks de penetracion.
+- Como se modela el complemento tras un fill parcial.
+- Donde vive la decision de sizing: en el loop, en riesgo, o en la estrategia.
+- Como se ordenan varias estrategias que piden capital en el mismo tick.
+
+### Criterios de aceptacion
+
+- El mismo YAML produce el mismo arbol de decisiones en backtest y en el
+  simulador de vivo sobre los mismos datos.
+- Fill optimista y pesimista dan resultados distintos y los dos corren.
+- La invariante del ledger se cumple al final de todo backtest.
+- Un backtest con la estrategia de smoke test corre de punta a punta.
+
+### Gate
+
+`design-reviewer`, con foco en la duplicacion entre backtest y vivo.
+
+---
+
+## Fase 3 — Research (bloque F6)
+
+Donde se decide que se opera. Va despues del motor (Fase 2) y antes de todo lo
+que toca Binance: su resultado decide si se construyen las Fases 4 a 6.
+
+### Entregables
+
+| Modulo | Responsabilidad |
+|---|---|
+| `research/sweep.py` | Barrido con analisis de vecindad |
+| `research/plateau.py` | Deteccion de meseta contra pico |
+| `research/walkforward.py` | Walk-forward anclado |
+| `research/stats.py` | Deflated Sharpe y correccion por multiple testing |
+| `research/crossval.py` | Validacion sobre instrumentos no operados |
+| `research/benchmark.py` | Cartera pasiva de referencia |
+| `research/holdout.py` | Registro auditable de uso del holdout |
+
+### Requerimientos
+
+- **F6.1** El sweep **reporta la vecindad del optimo, no el maximo**. Un
+  resultado que se cae al mover un lookback de 50 a 55 es un accidente.
+- **F6.2** Walk-forward anclado: la ventana de entrenamiento arranca siempre al
+  principio de la serie y solo crece. La curva que se mira es la concatenacion de
+  los tramos de evaluacion.
+- **F6.3** **Holdout con registro auditable.** Cada vez que se mira queda
+  asentado con fecha y con que configuracion. Si se miro y despues se
+  reajustaron parametros, esta quemado y el sistema lo dice.
+- **F6.4** Deflated Sharpe con el **N real** de configuraciones probadas, no con
+  las que sobrevivieron.
+- **F6.5** Validacion cruzada sobre los 15 a 20 instrumentos que no se operan,
+  con los mismos parametros. La misma regla funcionando ahi es mucha mas
+  evidencia que la mejor regla optimizada sobre un instrumento.
+- **F6.6** Benchmark pasivo: mitad Bitcoin, mitad oro, rebalanceado cada
+  trimestre.
+- **F6.7** Fills optimista y pesimista obligatorios en el sleeve agresivo.
+- **F6.8** El set completo de metricas de `ROADMAP.md`, con **tasa de acierto y
+  ratio de pago siempre juntas**, mas racha maxima de perdidas y tramo plano mas
+  largo.
+- **F6.9** Comparacion de `entry: single` contra `entry: dca` sobre los mismos
+  datos, por instrumento. Es como se decide si al oro le conviene DCA y a
+  Bitcoin el stop.
+
+### Restricciones duras
+
+1. El holdout se mira una sola vez y queda registrado.
+2. Ningun resultado se acepta sin pasar por `strategy-validator`.
+3. Ningun parametro se elige por el maximo de una metrica sin mirar la vecindad.
+
+### Decisiones a tomar en el diseño
+
+- Que define una meseta en terminos operativos: cuanta caida se tolera a cuanta
+  distancia del optimo.
+- Tamano del tramo de evaluacion del walk-forward.
+- Como se paraleliza el sweep sin globals de proceso.
+- Umbral de aceptacion del Deflated Sharpe.
+- **Rendimiento: CPU, compilar o GPU** (nota del 2026-10-08, pedida por Santi
+  para tenerla en cuenta). Hoy todo corre en CPU y alcanza: un backtest del
+  exploratorio tarda del orden de un segundo y se reparten corridas entre
+  procesos. Medido sobre una corrida (4h, 5.800 velas, 250 trades): cerca de
+  tres cuartos del tiempo se van en las metricas (la curva de equity se rearma
+  muchas veces, sobre todo en el "CAGR al DD objetivo") y un cuarto en la
+  simulacion; son miles de operaciones chicas de pandas, no cuentas grandes.
+  Orden en que conviene buscar velocidad, si hace falta: (1) mas procesos;
+  (2) no recalcular (reusar la curva de equity, numpy en lugar de pandas para
+  piezas chicas); (3) compilar el recorrido vela por vela (por ejemplo con
+  numba), sin escribir un segundo motor; (4) GPU. La GPU recien tiene sentido
+  si los barridos pasan a cientos de miles de combinaciones evaluadas como
+  operaciones sobre matrices, o si entra un modelo de aprendizaje automatico;
+  la PC de Santi tiene una Radeon RX 6600 (AMD), y casi todas las librerias de
+  GPU de Python piden NVIDIA. Un motor aparte para GPU chocaria con la
+  invariante 6 (backtest y live comparten el codigo de decision).
+
+### Criterios de aceptacion
+
+Los cinco gates de research: supera al benchmark pasivo en Sharpe y Calmar,
+sobrevive el walk-forward anclado, el Deflated Sharpe sobrevive la correccion,
+la superficie de parametros es plana, y el holdout es consistente con el resto.
+
+### Gate
+
+`strategy-validator`.
+
+---
+
+## Fase 4 — Conexion a Binance (bloque F2: venue)
 
 La capa que habla con el exchange. Es donde entra el dinero al sistema y donde
 `Decimal` reemplaza a `float`.
@@ -351,7 +523,7 @@ publicos. Detalle en `docs/reportes_agentes/security-reviewer/`.
 
 ---
 
-## Fase 3 — Ledger
+## Fase 5 — Ledger para operar (bloque F3)
 
 El modulo con la barra mas alta del proyecto. La invariante es exacta, no
 aproximada.
@@ -410,7 +582,7 @@ aproximada.
 ### Decisiones a tomar en el diseño
 
 - Tolerancia de reconciliacion por activo.
-- Politica de cuantizacion, si no quedo cerrada en Fase 2.
+- Politica de cuantizacion, si no quedo cerrada en la Fase 2 (motor, DM1).
 - Que hace exactamente el halt: cancela abiertas, cierra posiciones, o solo deja
   de operar y avisa.
 - Cada cuanto se materializa una foto del estado para no reproyectar el diario
@@ -429,84 +601,7 @@ aproximada.
 
 ---
 
-## Fase 4 — TradingLoop
-
-Un solo motor para backtest y para vivo. Si esta fase sale mal, el gate de
-tracking error deja de significar algo.
-
-### Entregables
-
-| Modulo | Responsabilidad |
-|---|---|
-| `engine/clock.py` | `HistoricalClock` y `WallClock` |
-| `engine/loop.py` | `TradingLoop(clock, venue, ledger, strategies)` |
-| `engine/risk.py` | Sizing por riesgo, stops, topes de exposicion |
-| `engine/axes.py` | Catalogos de direccion y de tipo de entrada |
-| `engine/metrics.py` | El set de metricas de `ROADMAP.md` |
-| `venue/simulated.py` | `SimulatedVenue` con modelo de costos |
-
-### Requerimientos
-
-- **F4.1** `TradingLoop(clock, venue, ledger, strategies)`. Backtest es reloj
-  historico mas venue simulado; vivo es reloj real mas venue de Binance.
-  **Sin ramas por modo adentro del loop.**
-- **F4.2** Decision sobre velas cerradas, en los dos modos.
-- **F4.3** **Entrada a la apertura de la vela siguiente**, no al cierre de la que
-  dispara. Corrige el comportamiento optimista de `backtest/simple.py`.
-- **F4.4** Sizing por riesgo: la posicion se calcula para que la distancia al
-  stop represente un porcentaje fijo del equity del sleeve.
-- **F4.5** Con DCA, la posicion es la **escalera completa**, con el capital
-  reservado desde el primer escalon y un stop catastrofico debajo del ultimo.
-- **F4.6** Tope de exposicion agregada **sobre el bloque cripto entero**, no por
-  simbolo. Cinco posiciones cripto abiertas no son cinco apuestas.
-- **F4.7** Stop loss y take profit como **ordenes en reposo**: reales en el
-  exchange en vivo, simuladas contra el rango de la vela en backtest. El stop
-  gana el empate dentro de la misma vela.
-- **F4.8** Apalancamiento derivado del sizing, nunca al reves, y respetando la
-  regla de distancia a liquidacion.
-- **F4.9** `SimulatedVenue` aplica el mismo modelo de costos de Fase 2, con
-  funding discreto en los timestamps reales.
-- **F4.10** **Modos de fill optimista y pesimista.** Obligatorio correr los dos
-  en el sleeve agresivo. Si el resultado se da vuelta, no es una estrategia, es
-  un artefacto de ejecucion.
-- **F4.11** Ejecucion parcial con complemento, modelada tambien en backtest
-  porque cambia el precio de entrada promedio.
-- **F4.12** Drawdown **mark-to-market por vela**, no sobre operaciones cerradas.
-- **F4.13** Direccion y tipo de entrada como **catalogos polimorficos**, no como
-  cadenas de `if`. Es el punto exacto donde largo y corto se bifurcan y no
-  vuelven.
-
-### Restricciones duras
-
-1. **Cero duplicacion de logica de decision** entre backtest y vivo. Aurum tenia
-   la condicion de trailing escrita cuatro veces, con una version distinta en el
-   camino del vivo.
-2. Los tests de comportamiento de `backtest/simple.py` siguen pasando, adaptados
-   a la API nueva.
-3. El loop no conoce el venue concreto ni el reloj concreto.
-
-### Decisiones a tomar en el diseño
-
-- Como se expresa un fill pesimista: cuantos ticks de penetracion.
-- Como se modela el complemento tras un fill parcial.
-- Donde vive la decision de sizing: en el loop, en riesgo, o en la estrategia.
-- Como se ordenan varias estrategias que piden capital en el mismo tick.
-
-### Criterios de aceptacion
-
-- El mismo YAML produce el mismo arbol de decisiones en backtest y en el
-  simulador de vivo sobre los mismos datos.
-- Fill optimista y pesimista dan resultados distintos y los dos corren.
-- La invariante del ledger se cumple al final de todo backtest.
-- Un backtest con la estrategia de smoke test corre de punta a punta.
-
-### Gate
-
-`design-reviewer`, con foco en la duplicacion entre backtest y vivo.
-
----
-
-## Fase 5 — Live y canario
+## Fase 6 — Vivo y canario (bloque F5)
 
 ### Entregables
 
@@ -572,93 +667,10 @@ vivo** y comparando las dos secuencias de decisiones.
 
 ---
 
-## Fase 6 — Research
-
-Donde se decide que se opera. Corre en paralelo al canario.
-
-### Entregables
-
-| Modulo | Responsabilidad |
-|---|---|
-| `research/sweep.py` | Barrido con analisis de vecindad |
-| `research/plateau.py` | Deteccion de meseta contra pico |
-| `research/walkforward.py` | Walk-forward anclado |
-| `research/stats.py` | Deflated Sharpe y correccion por multiple testing |
-| `research/crossval.py` | Validacion sobre instrumentos no operados |
-| `research/benchmark.py` | Cartera pasiva de referencia |
-| `research/holdout.py` | Registro auditable de uso del holdout |
-
-### Requerimientos
-
-- **F6.1** El sweep **reporta la vecindad del optimo, no el maximo**. Un
-  resultado que se cae al mover un lookback de 50 a 55 es un accidente.
-- **F6.2** Walk-forward anclado: la ventana de entrenamiento arranca siempre al
-  principio de la serie y solo crece. La curva que se mira es la concatenacion de
-  los tramos de evaluacion.
-- **F6.3** **Holdout con registro auditable.** Cada vez que se mira queda
-  asentado con fecha y con que configuracion. Si se miro y despues se
-  reajustaron parametros, esta quemado y el sistema lo dice.
-- **F6.4** Deflated Sharpe con el **N real** de configuraciones probadas, no con
-  las que sobrevivieron.
-- **F6.5** Validacion cruzada sobre los 15 a 20 instrumentos que no se operan,
-  con los mismos parametros. La misma regla funcionando ahi es mucha mas
-  evidencia que la mejor regla optimizada sobre un instrumento.
-- **F6.6** Benchmark pasivo: mitad Bitcoin, mitad oro, rebalanceado cada
-  trimestre.
-- **F6.7** Fills optimista y pesimista obligatorios en el sleeve agresivo.
-- **F6.8** El set completo de metricas de `ROADMAP.md`, con **tasa de acierto y
-  ratio de pago siempre juntas**, mas racha maxima de perdidas y tramo plano mas
-  largo.
-- **F6.9** Comparacion de `entry: single` contra `entry: dca` sobre los mismos
-  datos, por instrumento. Es como se decide si al oro le conviene DCA y a
-  Bitcoin el stop.
-
-### Restricciones duras
-
-1. El holdout se mira una sola vez y queda registrado.
-2. Ningun resultado se acepta sin pasar por `strategy-validator`.
-3. Ningun parametro se elige por el maximo de una metrica sin mirar la vecindad.
-
-### Decisiones a tomar en el diseño
-
-- Que define una meseta en terminos operativos: cuanta caida se tolera a cuanta
-  distancia del optimo.
-- Tamano del tramo de evaluacion del walk-forward.
-- Como se paraleliza el sweep sin globals de proceso.
-- Umbral de aceptacion del Deflated Sharpe.
-- **Rendimiento: CPU, compilar o GPU** (nota del 2026-10-08, pedida por Santi
-  para tenerla en cuenta). Hoy todo corre en CPU y alcanza: un backtest del
-  exploratorio tarda del orden de un segundo y se reparten corridas entre
-  procesos. Medido sobre una corrida (4h, 5.800 velas, 250 trades): cerca de
-  tres cuartos del tiempo se van en las metricas (la curva de equity se rearma
-  muchas veces, sobre todo en el "CAGR al DD objetivo") y un cuarto en la
-  simulacion; son miles de operaciones chicas de pandas, no cuentas grandes.
-  Orden en que conviene buscar velocidad, si hace falta: (1) mas procesos;
-  (2) no recalcular (reusar la curva de equity, numpy en lugar de pandas para
-  piezas chicas); (3) compilar el recorrido vela por vela (por ejemplo con
-  numba), sin escribir un segundo motor; (4) GPU. La GPU recien tiene sentido
-  si los barridos pasan a cientos de miles de combinaciones evaluadas como
-  operaciones sobre matrices, o si entra un modelo de aprendizaje automatico;
-  la PC de Santi tiene una Radeon RX 6600 (AMD), y casi todas las librerias de
-  GPU de Python piden NVIDIA. Un motor aparte para GPU chocaria con la
-  invariante 6 (backtest y live comparten el codigo de decision).
-
-### Criterios de aceptacion
-
-Los cinco gates de research: supera al benchmark pasivo en Sharpe y Calmar,
-sobrevive el walk-forward anclado, el Deflated Sharpe sobrevive la correccion,
-la superficie de parametros es plana, y el holdout es consistente con el resto.
-
-### Gate
-
-`strategy-validator`.
-
----
-
 ## Dependencias entre fases
 
 ```
-1 Datos ──► M Motor (2a + 3a + 4) ──► 6 Research ──► [si rinde] 2b Venue Binance ──► 3b Ledger persistente ──► 5 Live + canario
+1 Datos ──► 2 Motor de backtest ──► 3 Research ──► [si rinde] 4 Conexion a Binance ──► 5 Ledger para operar ──► 6 Vivo y canario
 ```
 
 Research necesita el motor completo porque sus resultados tienen que salir del
@@ -666,7 +678,7 @@ mismo codigo que va a operar. Desde el 2026-10-09 el canario va despues del
 research y no en paralelo (decision de Santi): primero se averigua si hay algo
 que gane plata, y recien entonces se construye lo que toca el exchange.
 
-Orden anterior, para la historia:
+Orden anterior, para la historia (con la numeracion vieja: 2 Venue, 3 Ledger, 4 TradingLoop, 5 Live, 6 Research):
 
 ```
 1 Datos ──┬──► 2 Venue ──► 3 Ledger ──► 4 TradingLoop ──┬──► 5 Live + canario

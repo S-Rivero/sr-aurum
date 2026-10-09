@@ -1,7 +1,9 @@
 # Propuesta: exploratorio 2, ¿puede este proyecto ganar plata?
 
 > **2026-10-09: superada como plan propio.** Santi decidio construir primero el
-> motor definitivo (`docs/FASES.md`, "Fase M") y hacer el research con el. Lo
+> motor definitivo (`docs/FASES.md`, "Fase 2 — Motor de backtest") y hacer el
+> research con el (Fase 3). El cuerpo de abajo usa la numeracion vieja de las
+> fases (Fase 4 = TradingLoop, Fase 6 = research). Lo
 > que esta propuesta pide que el motor sepa hacer quedo en los requerimientos
 > FM.1 a FM.10; el resto (candidatas, grillas, regimen, varas, test con precios
 > inventados, holdout) es insumo del diseño del research, despues del motor.
