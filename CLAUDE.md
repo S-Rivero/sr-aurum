@@ -30,7 +30,7 @@ bien planteado.
 | Mediciones de PAXG: premio, spread, USDT/USDC, fin de semana (`docs/research/RESULTADO_PAXG.md`) | |
 | Indicadores verificados contra TA-Lib, warmups medidos con el store real y margen 1,5x (`docs/research/REFERENCIA_INDICADORES.md`) | |
 | CLI `python -m sr_aurum.data` (`sync`, `funding`, `gaps`, `external`, `paxg-aggtrades`, `paxg-report`) | |
-| Research exploratorio, tandas 0 y 1: sello del holdout (`research/holdout.py`, corte 2023-10-01), `backtest/position.py`, `backtest/metrics.py`, `research/plateau.py`, `research/decision.py` y `research/benchmarks.py` | Pre-registro, runner, reporte y calibracion (tandas 2 y 3) |
+| Research exploratorio, tandas 0 a 3: sello del holdout (`research/holdout.py`, corte 2023-10-01), `backtest/position.py`, `backtest/metrics.py`, `research/plateau.py`, `research/decision.py`, `research/benchmarks.py`, el pre-registro (`config/research/exploratorio.yaml`, `research/preregistro.py`: siete familias en dos variantes) y los scripts de `scripts/exploratorio/` (runner, registro, benchmarks, reporte y calibracion sintetica) | Las corridas con datos reales del exploratorio (pasos 12 a 16) y su resultado |
 
 Varias invariantes de la seccion 1 hablan de modulos que todavia no se
 escribieron. **Estan ahi como contrato para cuando se escriban, no como
@@ -41,8 +41,10 @@ idempotentes de datos (`data/download.py`, `data/funding.py`,
 `download.py`).
 
 En curso: el research exploratorio, entre la Fase 1 y la Fase 2. Plan aprobado
-y pre-registro en `docs/research/EXPLORATORIO_DISENO.md`; se construye por
-tandas (seccion 6.1 del plan). Despues: diseñar la Fase 2 (Venue) con
+y pre-registro en `docs/research/EXPLORATORIO_DISENO.md` (v0.6); la
+construccion esta terminada y los umbrales, confirmados (2026-10-08): no se
+toca ningun umbral, familia, grilla ni ventana. Faltan las corridas con datos
+reales, que van de a una y con Santi. Despues: diseñar la Fase 2 (Venue) con
 `docs/PLANTILLA_DISENO_FASE.md`, incluidos los pendientes heredados de la
 Fase 1 que lista `docs/FASES.md`. Ver seccion 6.
 
@@ -85,6 +87,12 @@ No se negocian. Un cambio que las rompa no entra, aunque los tests pasen.
 ```
 config/strategies/*.yaml   Config de estrategias. FUENTE DE VERDAD, versionada.
 config/research/holdout.yaml  Corte del holdout y exposicion conocida. Versionado.
+config/research/exploratorio.yaml  Pre-registro del exploratorio: familias, grillas,
+                             ventanas, costos y umbrales. NO se edita despues de la
+                             primera corrida.
+scripts/exploratorio/      Runner, registro, benchmarks, reporte y calibracion del
+                             exploratorio. Sin tests propios; leen datos solo por
+                             research/holdout.py.
 config/data/               Config de datos, versionada:
   universe.yaml              Series de velas 1m (venue, symbol, since).
   external.yaml              Series externas: oro largo y validacion cruzada.
@@ -108,6 +116,7 @@ src/sr_aurum/
   research/plateau.py      Centro y vecindad de la meseta (invariante 7).
   research/decision.py     Criterios de la seccion 5 del plan y el tablero.
   research/benchmarks.py   Cartera 50/50, comprar y mantener, deflactor.
+  research/preregistro.py  Cargador de config/research/exploratorio.yaml (el pre-registro).
   data/                    Datos de mercado (Fase 1). No importa config ni rules.
     timeframes.py            Catalogo unico de timeframes (lo usa pipeline).
     schema.py                DDL y migraciones de market.db y external.db.
@@ -186,6 +195,8 @@ Si no, fallan `test_every_rule_param_is_covered` y
 | `test_backtest_position.py` | Costos, lados, funding y equity de una posicion. |
 | `test_backtest_metrics.py` | Metricas: exceso de timing, costo de ruptura, CAGR al DD objetivo. |
 | `test_research_plateau.py`, `test_research_decision.py`, `test_research_benchmarks.py` | Centro de la meseta, criterios del GO y benchmarks. |
+| `test_research_preregistro.py` | El pre-registro versionado: familias, grillas, ventanas y umbrales tal como estan escritos en el plan. |
+| `test_exploratorio_integration.py` | Cada celda del pre-registro corre en el motor en las dos variantes, sin look-ahead, y pasa por metricas, meseta y decision. |
 
 ```bash
 pytest                  # TODO, slow incluido. Obligatorio antes de commitear; es lo que corre el CI.

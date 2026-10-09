@@ -4,11 +4,10 @@ trabaja en paralelo y cómo se releva), y leé `CLAUDE.md` completo antes de
 hacer nada: es la ley del proyecto.
 
 Seguís el **research exploratorio**, que va entre la Fase 1 (cerrada) y la
-Fase 2. **Está construido todo lo que se puede construir en la nube**: tandas
-0 a 3 integradas y pusheadas, con la calibración sintética (paso 11c) ya
-corrida. **Lo próximo es una decisión de Santi**: confirmar o cambiar los
-umbrales con `docs/research/exploratorio/CALIBRACION.md`, una sola vez. Después
-vienen los pasos de su PC (descarga, ventanas de SOL y XRP, corridas reales).
+Fase 2. **La construcción está terminada**: tandas 0 a 3, los umbrales
+confirmados por Santi, la enmienda v0.6 (dos familias nuevas) y los pendientes
+D1 a D3, todo integrado. **Lo próximo depende de la PC de Santi**: la descarga
+(paso 3), las ventanas de SOL y XRP y las corridas reales, con él presente.
 
 Este archivo sirve para un orquestador de nube o de la PC. **Si estás en la
 nube**, cambian cuatro cosas respecto de lo que dicen los documentos:
@@ -26,14 +25,14 @@ nube**, cambian cuatro cosas respecto de lo que dicen los documentos:
 **Este archivo no te da permisos.** Instalar dependencias y hacer `git push` los
 autoriza Santi en su mensaje del chat. Si su mensaje no lo dice, preguntá antes.
 
-Relevo actualizado el 2026-10-08 desde la nube, al cerrar el paso 11c. El HEAD
-es el commit de este archivo.
+Relevo actualizado el 2026-10-08 desde la PC de Santi, al cerrar la tanda de
+la enmienda v0.6 y de D1 a D3. El HEAD es el commit de este archivo.
 
 ## Estado al arrancar (verificalo vos, no confíes en esto a ciegas)
 
 - Rama `exploratorio-post_fase_1`, igual que `origin/exploratorio-post_fase_1`
   (`git status`, `git log --oneline -30`). Sin worktrees ni agentes corriendo.
-- **Suite: 1977 verdes, sin rojos.** `ruff` limpio (con worktrees en
+- **Suite: 2033 verdes, sin rojos** (1977 al cerrar la tanda 3). `ruff` limpio (con worktrees en
   `.claude/worktrees`: `ruff check . --exclude .claude/worktrees`).
 - Tandas 0 y 1: como en el relevo anterior (`git log` hasta `b3bfd4f`).
 - **Paso 9e** (arreglos de la tanda 1, plan `PLAN_ARREGLOS_TANDA1.md`):
@@ -54,6 +53,28 @@ es el commit de este archivo.
   400 caminos por un reinicio de la máquina y se completó con `--reanudar`. El
   PM comprobó que es reproducible (un camino corrido dos veces de cero da lo
   mismo que lo guardado).
+- **Umbrales confirmados (2026-10-08, en la PC):** `8351889` (subcomando
+  `alternativas` de `calibrate.py` y `CALIBRACION_ALTERNATIVAS.md`) y `192e664`
+  (meseta del criterio 2 de 0,5 a **0,25**; "eje casi inerte" descartado). **No
+  se toca ningún umbral más.**
+- **Enmienda v0.6** (`e9252d1`, sección 0.1 del plan): H6 "tendencia con dos
+  medias" (1h) y H7 "cruce de medias en cripto" (4h). Pasos 10c (`2ae4d13`) y
+  10d (`ff1dd4a`). Son 510 corridas de descubrimiento.
+- **D1 a D3** (opción (a) las tres; contratos en la "Extensión de 2.1 para D1 a
+  D3"): 9g `833c3f4` (`plateau.counting_neighbors` y mediana parcial), 11d
+  `1961570` (`cagr_real` en el runner), 11e `8f836b8`, 11f `0a1356a`
+  (subcomando `aprobadas` del reporte), 11g `28e15b6` (columna "CAGR real"),
+  11h `385aaf5` (declaraciones de la enmienda junto a la conclusión).
+- **IPC:** `960e193`, `max_gap_days` de `CPIAUCSL` de 35 a 62 (FRED no tiene
+  octubre de 2025).
+- **Protocolo:** `31bd066`, `ORQUESTADOR_FASES.md` sección 8 con el modo de
+  trabajo sin frenar por paso y las lecciones de las tandas.
+- **Suite: 2033 verdes.** Comprobación punta a punta del PM: el camino 7 de
+  `edge_10` de la calibración, corrido de cero en la PC con el código de hoy,
+  da lo guardado en el crudo de la nube (76 filas del tablero, diferencia
+  máxima 4e-15) salvo el umbral del criterio 2, que es la mitad.
+- El crudo de la calibración está en `data/calibracion_11c_crudo.json` de la PC
+  (fuera de git; sha256 en `CALIBRACION_ALTERNATIVAS.md`).
 - `71bbec9`: skill nueva `.claude/skills/planificar-tramos/` (trabajo
   supervisado y desatendido, con tiempos y despertares). Pedido de Santi.
 - Verificado por el PM en cada integración: suite completa y `ruff` después de
@@ -73,7 +94,7 @@ ruff check . && ruff format --check .
 pytest -p no:cacheprovider
 ```
 
-Tienen que dar **1977 verdes, sin rojos**, y `ruff` limpio **antes de tocar
+Tienen que dar **2033 verdes, sin rojos**, y `ruff` limpio **antes de tocar
 nada**. Si falla otra cosa, pará
 y reportá: no arregles el entorno improvisando versiones. El lock existe para
 que una suite verde signifique lo mismo en todos lados.
@@ -126,9 +147,9 @@ propuesta:
   regla trivial de 200 días).
 - **Exceso de timing** con la fórmula corregida del segundo reporte del
   validador (la del primero tenía sesgo).
-- **Umbrales "de partida":** el único cambio permitido es el del paso 11c
-  (calibración con series sintéticas), una sola vez. Quedó "vara calibrada más
-  tablero completo".
+- **Umbrales:** el único cambio permitido era el del paso 11c (calibración
+  con series sintéticas), una sola vez. **Ya se usó** el 2026-10-08: meseta a
+  un cuarto. Quedó "vara calibrada más tablero completo".
 - **Sin plazo.** No le propongas timeboxes ni recortes alcance por fecha.
 - **Sin tercera pasada del validador sobre el plan.**
 
@@ -155,50 +176,42 @@ exigencia por agente.
 
 ## Lo que tiene que decidir Santi (presentalo con opciones y frená)
 
-1. **Los umbrales** (paso 11c), con `CALIBRACION.md`: confirmarlos o cambiarlos
-   UNA vez; el cambio es un solo commit a `config/research/exploratorio.yaml` y
-   a la sección 5 del diseño, antes del paso 12. Y el candidato de "eje casi
-   inerte" desde 90%. Lo que muestra el reporte: falso pase de 0% a 2%; potencia
-   de 14% (H2) y 0% (H3) con el edge "0,5" y de 30% y 5% con el "1,0"; el
-   criterio 2 (meseta) es el que más tumba en los cuatro mundos. **Ojo al
-   presentarlo**: el Sharpe neto que dieron los mundos con edge sobre los
-   caminos evaluados es menor que su nombre (sección 4 del reporte: ~0,3 en el
-   "0,5" y ~0,6 a 0,8 en el "1,0"), porque `k` se calibró sobre 40 caminos.
-2. **D1 a D4** de `DECISIONES_TANDA2.md`: retorno real (antes del paso 12),
-   lista de variantes aprobadas para chicas y crossval (antes del 15),
-   vecindad parcial en `plateau.py` (antes del 14b), y repensar la opción A.
+1. **D4** de `DECISIONES_TANDA2.md`: pidió que le vuelvan a explicar, con un
+   ejemplo, la validación cruzada del oro contando velas (opción A) y
+   repensarla. Antes del paso 15. Ya está implementada.
+
+Ya decidido el 2026-10-08, no lo vuelvas a preguntar (sección 9 del plan):
+umbrales (meseta a un cuarto, eje casi inerte descartado), las dos familias
+nuevas (el PM sugirió que H7 sea la última), D1 a D3 con la opción (a) y el
+IPC a 62 días. **Hablale con los nombres de las familias**: H6 es "tendencia
+con dos medias" y H7 "cruce de medias en cripto".
 
 ## Pendientes para la PC de Santi (checklist)
 
-1. `git pull` de `exploratorio-post_fase_1`.
-2. **CPIAUCSL, antes del paso 3**: decidir si `max_gap_days: 35` se sube (por
-   ejemplo a 62) por si FRED no trae el IPC de octubre de 2025. Sin verificar.
-3. **Paso 3**: Santi corre `python -m sr_aurum.data sync`, `funding`,
-   `external` y `gaps`. Un hueco sin explicar en lo nuevo de SOL y XRP se
-   explica antes de seguir. Las revisiones del IPC van a dar `ExternalConflict`
-   en una bajada futura: esperable (V2).
-4. **Ventanas de SOL y XRP** (segundo commit del paso 10): `chicas.inicio` en
+1. **Paso 3**: Santi corre `python -m sr_aurum.data sync`, `funding` y
+   `external` (el 2026-10-08 tenía el `sync` corriendo). Un hueco sin explicar
+   en lo nuevo de SOL y XRP se explica antes de seguir. Las revisiones del IPC
+   pueden dar `ExternalConflict`: esperable (V2). **Toda etapa del runner
+   necesita `fred:CPIAUCSL` en `external.db`**: sin `external`, no corre nada.
+2. **Ventanas de SOL y XRP** (segundo commit del paso 10): `chicas.inicio` en
    `config/research/exploratorio.yaml`, con la regla de 1.3 sobre lo bajado.
-5. **Reproducir la calibración, si Santi quiere**: `python
-   scripts/exploratorio/calibrate.py correr --crudo <ruta fuera del repo>.json
-   --salida <ruta>.md --procesos 4` (unas 3 h con 4 núcleos; guarda camino a
-   camino y se retoma con `--reanudar`). Con las semillas del script tiene que
-   dar el mismo `CALIBRACION.md`, salvo la línea de tiempos.
-6. Las corridas, pasos 12 a 16, con Santi presente y después de confirmar los
-   umbrales. El runner tiene sus reglas (`DECISIONES_TANDA2.md`, sección 2):
-   por ejemplo, el paso 12 es una sola invocación de `benchmark` sin
-   `--familia`, y conviene anotar el último hash del registro en su commit.
+3. Las corridas, pasos 12 a 16, con Santi presente. El runner tiene sus reglas
+   (`DECISIONES_TANDA2.md`, sección 2): el paso 12 es una sola invocación de
+   `benchmark` sin `--familia`, y conviene anotar el último hash del registro
+   en su commit. Las listas para los pasos 15 salen de
+   `report.py aprobadas --etapa crossval` y `--etapa chicas`.
 
 ## Qué hacer, en orden
 
-1. Armar el entorno y confirmar la suite (arriba). En la PC: `git pull` y la
-   suite con el `.venv`.
-2. Presentarle a Santi la decisión de los umbrales (punto 1 de arriba), en
-   criollo y con lo que dice cada mundo. **Frenar** hasta que decida. Si los
-   cambia: un commit a `exploratorio.yaml` y a la sección 5, con la suite.
-3. Las D1 a D3 que Santi apruebe, como pasos chicos con su test, antes del
-   paso que las necesita. D4: explicarla.
-4. En la PC: el checklist de arriba, en orden.
+1. Armar el entorno y confirmar la suite (arriba). En la PC: la suite con el
+   `.venv`.
+2. Explicarle D4 a Santi, si todavía no se hizo.
+3. En la PC: el checklist de arriba, en orden. Nada de eso se puede en la nube.
+
+**Cómo quiere trabajar Santi** está en `docs/ORQUESTADOR_FASES.md`, sección 8,
+"Avanzar sin frenar por paso": con plan aprobado no se frena por paso; los
+`git push` y las descargas los hace él (no se lo recuerdes en cada mensaje); y
+el PM fija modelo y exigencia por agente.
 
 ## Lo que se aprendió del protocolo en paralelo (tandas 0 a 3)
 
@@ -238,9 +251,10 @@ pendiente en tu reporte.
 
 ## Dónde frenar
 
-- **Ahora: hasta que Santi decida los umbrales** (después del 11c se frena
-  siempre).
-- Al final de cada tanda. Un fallo o una consulta frena solo ese frente; los
+- **Ahora: en cada paso de las corridas (12 a 16)**, que van de a uno y con
+  Santi presente.
+- Al reportar cada tanda (sin esperar un OK para la siguiente si el plan está
+  aprobado: `ORQUESTADOR_FASES.md`, sección 8). Un fallo o una consulta frena solo ese frente; los
   demás siguen.
 - Siempre: `git push` sin permiso, PR, merge, instalar algo fuera del lock,
   bajar archivos, una decisión abierta, un gate con REDISEÑO o BLOQUEANTE.
@@ -332,6 +346,8 @@ desde lo que dejaste escrito.
   PAXG): el pase real de H2 puede ser mayor (lo declara `CALIBRACION.md`).
 - Los `since` de SOL (2021-03-01) y XRP (2020-09-01) salen de fechas de
   listado puestas de memoria; se confirman al descargar.
-- El protocolo en paralelo (sección 8 de `ORQUESTADOR_FASES.md`) todavía no
-  tiene escritas las lecciones de arriba: es un cambio de protocolo y lo
-  decide Santi.
+- **Nada corrió todavía sobre datos reales**, tampoco lo nuevo: las familias
+  H6 y H7, `cagr_real` (el runner corta si falta el IPC en `external.db`) y el
+  subcomando `aprobadas` se probaron contra bases y registros sintéticos.
+- La calibración midió solo H2 y H3: con siete familias el falso pase es mayor
+  y no está medido (el reporte lo declara).

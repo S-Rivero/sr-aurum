@@ -8,6 +8,10 @@ que Santi vea. Las que piden una decisión van primero.
 
 ## 1. Piden una decisión de Santi (ninguna frena la calibración del 11c)
 
+**Estado al 2026-10-08:** Santi eligió la opción (a) en D1, D2 y D3, y están
+hechas (pasos 9g y 11d a 11g; contratos en la "Extensión de 2.1 para D1 a D3"
+del diseño). D4 sigue como está hasta que el PM se la vuelva a explicar.
+
 | # | Qué | De dónde | Opciones | Cuándo hace falta |
 |---|---|---|---|---|
 | D1 | **Retorno real** (CAGR deflactado con `CPIAUCSL`, sección 4, fila "Retorno real") no tiene lugar en `metricas` y nadie lo calcula. El runner es el único que carga el IPC; el reporte no carga datos | H1 | (a) el runner suma una clave `cagr_real` a los bloques de equity, con `research/benchmarks.deflate`; (b) se saca la columna del reporte. El PM recomienda (a) | Antes del paso 12 |
