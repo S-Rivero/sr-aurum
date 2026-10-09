@@ -12,6 +12,23 @@ El **por que** de cada decision esta en `ROADMAP.md`. Aca esta el **que**.
 Convencion: los requerimientos se numeran `F<fase>.<n>` para poder referirlos
 desde los tests y desde los reportes de los agentes.
 
+> **Orden vigente desde el 2026-10-09 (decision de Santi).** Despues del
+> exploratorio 1 (GO reducido, `research/RESULTADO_EXPLORATORIO.md`) se
+> construye primero el **motor** para poder probar todas las variantes con el
+> codigo que despues va a operar, y recien si el research muestra que algo
+> gana plata se construye lo que toca el exchange. Las Fases 2 y 3 se parten
+> en lo que no toca el exchange (2a, 3a, que entran en la **Fase M**) y lo que
+> si (2b, 3b, que van despues del research):
+>
+> ```
+> 1 Datos ──► M Motor (2a + 3a + 4) ──► 6 Research ──► [si rinde] 2b Venue Binance ──► 3b Ledger persistente ──► 5 Live + canario
+> ```
+>
+> Las secciones de las Fases 2 a 5 de abajo siguen siendo el contrato completo;
+> la Fase M dice que parte de cada una entra ahora y que parte se difiere. El
+> canario ya no corre en paralelo al research: va despues, y solo si hay algo
+> que operar.
+
 ---
 
 ## Fase 1 — Datos
@@ -100,6 +117,118 @@ escrito en `ROADMAP.md`.
 ### Gate
 
 `design-reviewer` sobre la estructura del modulo de datos.
+
+---
+
+## Fase M — Motor (2a + 3a + 4)
+
+El motor de backtest definitivo: el `TradingLoop` de la Fase 4 con un venue
+simulado y un libro contable en memoria, detras de las mismas interfaces que
+despues usan Binance y el ledger persistente. Con el se hace el research. Nada
+de esta fase habla con el exchange ni maneja claves.
+
+### Que entra de cada fase
+
+| De | Entra ahora | Se difiere (2b, 3b, 5) |
+|---|---|---|
+| Fase 2 | F2.1 (la interfaz completa, implementada por el venue simulado), F2.3, F2.4 (el borde es la vela: los precios del store son enteros exactos y pasan a `Decimal` sin `float`), F2.5, F2.6, F2.7 (sobre lo que devuelve el venue simulado) | F2.2 (`clientOrderId`; la interfaz ya lo lleva en la firma), F2.8, F2.9, F2.10, `binance_spot.py`, `binance_usdm.py` |
+| Fase 3 | F3.1 y F3.3 en memoria (diario append-only como lista y estado como proyeccion), F3.2, F3.4, F3.5, F3.6 (la comision viene del fill simulado, con su activo), F3.7, F3.11, F3.12 | Persistencia del diario en SQLite, F3.8 a F3.10 (conciliacion contra el exchange, halt y recuperacion) |
+| Fase 4 | Todo, del lado de backtest: `HistoricalClock`, `SimulatedVenue`, F4.1 a F4.13 | `WallClock` (va con la Fase 5) |
+
+### Requerimientos propios (los que pide el research)
+
+Salen de la propuesta del exploratorio 2 (`research/PROPUESTA_EXPLORATORIO_2.md`,
+v0.2) y de las correcciones de Santi del 2026-10-09. Se numeran `FM.<n>`.
+
+- **FM.1 Salidas como catalogo** (F4.13), combinables: stop; take profit en
+  porcentaje; señal del arbol; **"lo primero que llegue"** entre take profit y
+  señal; **stop que sube al take profit** cuando el precio lo toca, y sigue
+  esperando la señal; y **señal con ganancia → stop en ese precio** (con una
+  distancia parametrizable debajo), esperando a ver si sigue subiendo. Cada una
+  con su espejo en corto.
+- **FM.2 Apalancamiento con liquidacion** (F4.8): nocional, margen, comision y
+  funding sobre el nocional, precio de liquidacion aproximado del perpetuo
+  USD-M con margen de mantenimiento, y la regla de distancia a liquidacion del
+  roadmap. El stop se puede expresar sobre el precio o sobre el margen (a `L`
+  veces, `s` sobre el margen es `s / L` sobre el precio: la convencion de
+  Santi, A10 del exploratorio 1).
+- **FM.3 Varias posiciones e instrumentos a la vez** en una cuenta, con el tope
+  de exposicion de F4.6.
+- **FM.4 Estrategias de cartera:** una estrategia puede pedir **pesos
+  objetivo** (por ejemplo 40% BTC, 40% oro, 20% caja) en vez de señales de
+  entrada y salida, y el loop los traduce a ordenes. Rebalanceo por calendario
+  y **reserva de liquidez** que se gasta por reglas (caida desde el maximo,
+  señal fuerte, goteo, recuperacion) y se repone al rebalancear.
+- **FM.5 Aportes:** monto inicial mas depositos periodicos programados, como
+  eventos de deposito del libro (F3.2). Retorno y caida se miden por unidad de
+  cartera (valor cuota), no sobre el saldo, que sube con cada aporte.
+- **FM.6 Spot y perpetuo** como dos tipos de venue simulado: spot sin funding,
+  sin corto y sin apalancamiento; perpetuo con funding real (F4.9).
+- **FM.7 Dinero en `Decimal`, cuantizado por activo:** cada activo con su
+  precision (la cantidad de BTC no se redondea como un saldo en USDT; los pasos
+  salen de las specs del instrumento, F2.5). Indicadores, señales y metricas
+  que no son dinero (Sharpe, porcentajes) siguen en `float`. Es la invariante 2
+  sin excepcion: el motor semilla la exceptuaba, este no.
+- **FM.8 Equity mark-to-market por vela** (F4.12) y resultados partidos **por
+  periodo** (por año) y **por regimen de mercado**, para que un solo tramo
+  excepcional no domine el resultado (el trade del oro de 1976 a 1980 del
+  exploratorio 1).
+- **FM.9 Datos solo por el sello del holdout:** en research el motor carga velas
+  y funding solo con `research/holdout.py`.
+- **FM.10 Velocidad medida:** una corrida de 5 años en velas de 1h tiene un
+  tiempo objetivo que fija el diseño, y miles de corridas se reparten entre
+  procesos sin estado global. Las opciones de la Fase 6 ("Rendimiento") valen
+  aca.
+
+### Restricciones duras
+
+1. Las de la Fase 4, enteras: cero duplicacion de decision entre backtest y
+   vivo, sin ramas por modo adentro del loop, el loop no conoce el venue ni el
+   reloj concretos.
+2. Ningun `float` en caja, posiciones, comisiones, funding ni PnL.
+3. **Las interfaces de venue y de libro son las definitivas.** Binance (2b) y el
+   ledger persistente (3b) se enchufan despues sin tocar el loop.
+4. `backtest/simple.py`, `backtest/position.py` y `backtest/metrics.py` no se
+   borran: son la referencia contra la que se comprueba el motor (criterios de
+   aceptacion).
+
+### Decisiones a tomar en el diseño
+
+Las de la Fase 4, mas:
+
+- Politica de cuantizacion (decision abierta de `CLAUDE.md`, seccion 10):
+  `Decimal` con `quantize` a la precision de cada activo, o enteros en unidades
+  minimas. Medicion de referencia del PM (2026-10-09, 100.000 operaciones):
+  `Decimal` cuantizado cierra la invariante exacta a 5,6 veces el tiempo de
+  `float`, enteros a 1,8 veces; `float` y `float` redondeado no la cierran.
+- De donde salen las specs historicas de cada instrumento (pasos de cantidad y
+  precio, nocional minimo, margen de mantenimiento): `exchangeInfo` publico de
+  hoy, o una tabla versionada con fechas si cambiaron.
+- Como se expresa una estrategia de cartera en la config YAML junto a las de
+  señales.
+- Como conviven el sizing por riesgo (F4.4) y la exposicion fija del
+  exploratorio 1.
+
+### Criterios de aceptacion
+
+- **Reproduce el exploratorio 1:** con la configuracion equivalente (1x, sin
+  take profit, costos del exploratorio), el motor da la misma lista de trades
+  que `backtest/simple.py` en las corridas del registro, salvo diferencias
+  declaradas y explicadas una por una (cuantizacion, nocional minimo).
+- La invariante del libro se asierta despues de cada evento y se cumple al
+  final de todo backtest; property tests con hypothesis sobre el libro.
+- Fill optimista y pesimista corren y dan resultados distintos (F4.10).
+- La cartera de pesos fijos 50/50 da lo mismo que
+  `research/benchmarks.rebalanced_portfolio`, salvo cuantizacion.
+- Guard de look-ahead: ninguna decision cambia al agregar velas posteriores.
+- El tiempo de una corrida cumple el objetivo del diseño.
+
+### Gate
+
+`design-reviewer` (duplicacion entre backtest y vivo, catalogos), y
+`ledger-auditor` sobre el libro contable y todo lo que calcula cantidades,
+precios y balances. `mutation-tester` despues de los pasos del libro y de las
+salidas.
 
 ---
 
@@ -529,11 +658,18 @@ la superficie de parametros es plana, y el holdout es consistente con el resto.
 ## Dependencias entre fases
 
 ```
+1 Datos ──► M Motor (2a + 3a + 4) ──► 6 Research ──► [si rinde] 2b Venue Binance ──► 3b Ledger persistente ──► 5 Live + canario
+```
+
+Research necesita el motor completo porque sus resultados tienen que salir del
+mismo codigo que va a operar. Desde el 2026-10-09 el canario va despues del
+research y no en paralelo (decision de Santi): primero se averigua si hay algo
+que gane plata, y recien entonces se construye lo que toca el exchange.
+
+Orden anterior, para la historia:
+
+```
 1 Datos ──┬──► 2 Venue ──► 3 Ledger ──► 4 TradingLoop ──┬──► 5 Live + canario
           │                                             │
           └─────────────────────────────────────────────┴──► 6 Research
 ```
-
-Research necesita el motor completo porque sus resultados tienen que salir del
-mismo codigo que va a operar. Live y research corren en paralelo: el canario son
-seis semanas de calendario que pasan igual, el research es trabajo.

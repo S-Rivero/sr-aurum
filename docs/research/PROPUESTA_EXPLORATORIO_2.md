@@ -1,5 +1,17 @@
 # Propuesta: exploratorio 2, ¿puede este proyecto ganar plata?
 
+> **2026-10-09: superada como plan propio.** Santi decidio construir primero el
+> motor definitivo (`docs/FASES.md`, "Fase M") y hacer el research con el. Lo
+> que esta propuesta pide que el motor sepa hacer quedo en los requerimientos
+> FM.1 a FM.10; el resto (candidatas, grillas, regimen, varas, test con precios
+> inventados, holdout) es insumo del diseño del research, despues del motor.
+> Correcciones de Santi posteriores a la v0.2: la reserva es 20% en dos tramos
+> de 10% (el segundo por si sigue cayendo); los porcentajes de take profit se
+> prueban en todos los contextos; las salidas combinadas de FM.1; aportes como
+> monto inicial mas incrementos periodicos; la serie larga de BTC solo sirve si
+> el resultado se parte por periodo; si el proyecto se cae lo decide Santi mas
+> adelante.
+
 Estado: **propuesta v0.2, sin aprobar.** Escrita por el PM el 2026-10-09,
 despues del cierre del exploratorio 1 (`docs/research/RESULTADO_EXPLORATORIO.md`).
 La v0.1 se rehizo con las correcciones de Santi del mismo dia (seccion 13). No

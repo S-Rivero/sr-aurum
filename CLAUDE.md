@@ -30,7 +30,7 @@ bien planteado.
 | Mediciones de PAXG: premio, spread, USDT/USDC, fin de semana (`docs/research/RESULTADO_PAXG.md`) | |
 | Indicadores verificados contra TA-Lib, warmups medidos con el store real y margen 1,5x (`docs/research/REFERENCIA_INDICADORES.md`) | |
 | CLI `python -m sr_aurum.data` (`sync`, `funding`, `gaps`, `external`, `paxg-aggtrades`, `paxg-report`) | |
-| Research exploratorio 1, cerrado (GO reducido, `docs/research/RESULTADO_EXPLORATORIO.md`): sello del holdout (`research/holdout.py`, corte 2023-10-01), `backtest/position.py`, `backtest/metrics.py`, `research/plateau.py`, `research/decision.py`, `research/benchmarks.py`, el pre-registro (`config/research/exploratorio.yaml`, `research/preregistro.py`: siete familias en dos variantes) y los scripts de `scripts/exploratorio/` (runner, registro, benchmarks, reporte y calibracion sintetica), con el registro de las corridas en `docs/research/exploratorio/` | Exploratorio 2 (solo la propuesta) |
+| Research exploratorio 1, cerrado (GO reducido, `docs/research/RESULTADO_EXPLORATORIO.md`): sello del holdout (`research/holdout.py`, corte 2023-10-01), `backtest/position.py`, `backtest/metrics.py`, `research/plateau.py`, `research/decision.py`, `research/benchmarks.py`, el pre-registro (`config/research/exploratorio.yaml`, `research/preregistro.py`: siete familias en dos variantes) y los scripts de `scripts/exploratorio/` (runner, registro, benchmarks, reporte y calibracion sintetica), con el registro de las corridas en `docs/research/exploratorio/` | El motor de la Fase M (en diseño) |
 
 Varias invariantes de la seccion 1 hablan de modulos que todavia no se
 escribieron. **Estan ahi como contrato para cuando se escriban, no como
@@ -47,12 +47,13 @@ cartera mitad BTC y mitad oro. Ese GO reducido **no sostiene** el recorte
 "solo spot" de las Fases 2 a 5 (seccion 8 del resultado y los reportes del
 `strategy-validator`, v0.1 y v0.2). El registro y los trades no se tocan mas.
 
-En curso: la propuesta del **exploratorio 2** (sin aprobar; se commitea
-cuando Santi la apruebe): que forma de tener
-BTC y oro deja mas retorno para el tope de caida de cada sleeve. Nada se
-construye hasta que Santi la apruebe. Despues: diseñar la Fase 2 (Venue) con
-`docs/PLANTILLA_DISENO_FASE.md`, incluidos los pendientes heredados de la
-Fase 1 que lista `docs/FASES.md`. Ver seccion 6.
+En curso (2026-10-09): **el diseño de la Fase M, el motor** (`docs/FASES.md`,
+"Fase M"). Santi cambio el orden: primero el motor definitivo (la parte de las
+Fases 2 y 3 que no toca el exchange, mas la Fase 4 del lado de backtest),
+despues el research con ese motor (la propuesta del exploratorio 2,
+`docs/research/PROPUESTA_EXPLORATORIO_2.md`, pasa a ser insumo del research), y
+solo si algo gana plata, Binance, el ledger persistente, el vivo y el canario.
+Nada se construye hasta que Santi apruebe el diseño. Ver seccion 6.
 
 ---
 
@@ -318,19 +319,20 @@ en `docs/fases/FASE_1_DISENO.md`.
 con `docs/PLANTILLA_DISENO_FASE.md` antes de escribir codigo, y el diseño queda
 en `docs/fases/FASE_N_DISENO.md`.
 
-Dos cosas que no son negociables en el orden:
+Lo que no es negociable, y lo que cambio:
 
 **Backtest y live son el mismo `TradingLoop(clock, venue)`.**
 Backtest es `HistoricalClock + SimulatedVenue(CostModel)`. Live es
 `WallClock + BinanceVenue`. Mismo ledger, mismo riesgo, misma decision.
 `backtest/simple.py` es la semilla del SimulatedVenue, no un motor paralelo.
 
-**El canario corre EN PARALELO al research, no despues.** Valida plomeria (que
-las ordenes salen, que el ledger cierra, que la reconciliacion da cero, que se
-recupera de un crash), no economia. Con USD 100 y minimos de notional no hay
-muestra ni fills representativos. Son dos validaciones distintas y tardan
-distinto: el canario son 6 semanas de calendario, el research es trabajo. Por
-eso se solapan.
+**Orden vigente desde el 2026-10-09 (Santi):**
+`1 Datos -> M Motor (2a + 3a + 4) -> 6 Research -> [si rinde] 2b Venue Binance -> 3b Ledger persistente -> 5 Live + canario`.
+El canario valida plomeria (que las ordenes salen, que el ledger cierra, que la
+reconciliacion da cero, que se recupera de un crash), no economia. Antes corria
+en paralelo al research; ahora va despues, y solo si el research encuentra algo
+que gane plata: no se construye la conexion al exchange para una estrategia que
+no existe.
 
 ---
 

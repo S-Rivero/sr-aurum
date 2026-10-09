@@ -343,6 +343,24 @@ durante.
 
 Seis etapas. Cada una se diseña antes de construirse.
 
+**Orden vigente desde el 2026-10-09 (Santi).** El exploratorio 1 no encontro
+nada que le ganara a tener los activos, y para la siguiente pregunta (¿hay algo
+que gane plata?) hace falta un motor que pueda probar salidas combinadas, take
+profit, apalancamiento, carteras con reserva y aportes. En vez de un tercer
+motor provisorio, se construye **ahora el motor definitivo** (Fase M: la parte
+de las Fases 2 y 3 que no toca el exchange, mas la Fase 4 entera del lado de
+backtest), se hace el research con el, y **solo si algo gana plata** se
+construye lo que habla con Binance, el ledger persistente, el vivo y el
+canario. El canario deja de correr en paralelo al research. Detalle y
+requisitos en `FASES.md`, "Fase M".
+
+```
+1 Datos ──► M Motor (2a + 3a + 4) ──► 6 Research ──► [si rinde] 2b Venue Binance ──► 3b Ledger persistente ──► 5 Live + canario
+```
+
+Las descripciones de abajo siguen valiendo para cada pieza; lo que cambio es el
+orden.
+
 ### Fase 1 — Datos
 
 **En criollo: conseguir los precios historicos y guardarlos bien.**
@@ -454,7 +472,8 @@ Esta fase es probar reglas en serio, con todas las trampas estadisticas tapadas:
 - Compararse contra no hacer nada: mitad Bitcoin, mitad oro, rebalanceado cada
   trimestre. Si no le gana ajustado por riesgo, el sistema es un hobby caro.
 
-Corre **en paralelo al canario**, no despues.
+Corria **en paralelo al canario**; desde el 2026-10-09 va antes (ver el
+orden vigente al principio de esta seccion).
 
 Gate: `strategy-validator`.
 
