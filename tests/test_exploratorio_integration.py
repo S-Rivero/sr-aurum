@@ -303,17 +303,6 @@ def _metrics(result, base: pd.DataFrame, events: pd.Series, cost, candle_hours: 
     return m
 
 
-def _neighborhood(grid, values: dict, center: tuple, inert: set[str]) -> list[float]:
-    """Valores de las vecinas que cuentan: sin las de un eje inerte (seccion 5)."""
-    names = list(grid)
-    out = []
-    for n in plateau.neighbors(grid, center):
-        (axis,) = [names[i] for i in range(len(names)) if n[i] != center[i]]
-        if axis not in inert:
-            out.append(values[n])
-    return out
-
-
 def _light(result, cost, opens, closes, events) -> dict:
     """Lo que la meseta y la decision leen de cada celda."""
     index = result.equity.index
@@ -397,6 +386,8 @@ def test_engine_output_feeds_metrics_plateau_and_decision(prereg):
     def median(n: str, values: dict) -> float:
         return plateau.neighborhood_median(grid, values, center, inert=inert[n])
 
+    # Lo que corre la verificacion real: el centro y sus vecinas (aca corrio la grilla entera).
+    vicinity = [center, *plateau.neighbors(grid, center)]
     inputs = {"familia": familia, "variante": variante, "instrumentos": {}}
     for n in instruments:
         disc, ver = discovery[n], verification[n]
@@ -408,12 +399,15 @@ def test_engine_output_feeds_metrics_plateau_and_decision(prereg):
                 "timing": median(n, {c: m["timing_excess"] for c, m in disc.items()}),
             },
             "center_calmar": calmar[n][center],
-            "neighbor_calmars": _neighborhood(grid, calmar[n], center, inert[n]),
+            # Las vecinas que cuentan (sin las de un eje inerte, seccion 5): la lista de plateau.py.
+            "neighbor_calmars": [
+                calmar[n][c] for c in plateau.counting_neighbors(grid, center, inert=inert[n])
+            ],
             "n_trades": disc[center]["n"],
             "verification": {
                 "timing_center": ver[center]["timing_excess"],
-                # Aca la verificacion corre la grilla entera: neighborhood_median pide todas las celdas.
-                "timing_median": median(n, {c: m["timing_excess"] for c, m in ver.items()}),
+                # Con valores parciales: neighborhood_median solo pide el centro y las vecinas que cuentan.
+                "timing_median": median(n, {c: ver[c]["timing_excess"] for c in vicinity}),
                 "n_trades": ver[center]["n"],
             },
             "breakeven": disc[center]["breakeven"],

@@ -368,34 +368,11 @@ def _axis_of(grid, center: Cell, neighbor: Cell) -> str:
     return axis
 
 
-def _active_neighbors(grid, center: Cell, inert: set[str]) -> list[Cell]:
-    return [n for n in plateau.neighbors(grid, center) if _axis_of(grid, center, n) not in inert]
-
-
 def _finite(values: dict[Cell, float], what: str) -> dict[Cell, float]:
     for cell, value in values.items():
         if math.isnan(value):
             raise ValueError(f"{what}: NaN en la celda {cell!r}")
     return values
-
-
-def _partial_median(
-    prereg: Preregistro, familia: str, partial: dict[Cell, float], center: Cell, inert
-) -> float:
-    """
-    Mediana de la vecindad cuando solo se corrieron el centro y sus vecinas (la
-    verificacion). `plateau.neighborhood_median` pide un valor por celda de la
-    grilla y solo lee el centro y sus vecinas: el resto se rellena con un valor
-    que no se lee, y se prueba corriendola con dos rellenos distintos.
-    """
-    grid = prereg.grid(familia)
-    results = []
-    for filler in (0.0, 1.0):
-        full = {cell: partial.get(cell, filler) for cell in prereg.cells(familia)}
-        results.append(plateau.neighborhood_median(grid, full, center, inert=inert))
-    if results[0] != results[1]:
-        raise ValueError(f"{familia}: la mediana de la vecindad lee celdas fuera de la vecindad: {results}")
-    return results[0]
 
 
 def _discovery(idx: _Index, familia: str, variante: str) -> dict[str, dict[Cell, dict]]:
@@ -512,12 +489,15 @@ def variant_inputs(
                 for campo, key in (("sharpe", "sharpe"), ("calmar", "calmar"), ("timing", "timing_excess"))
             },
             "center_calmar": calmar[center],
-            "neighbor_calmars": [calmar[n] for n in _active_neighbors(grid, center, inert[inst])],
+            "neighbor_calmars": [
+                calmar[n] for n in plateau.counting_neighbors(grid, center, inert=inert[inst])
+            ],
             "n_trades": count(d[center], bloque),
             "verification": {
                 "timing_center": metric(v[center], bloque, "timing_excess"),
-                "timing_median": _partial_median(
-                    prereg, familia, values(v, "timing_excess"), center, inert[inst]
+                # La verificacion corre el centro y sus vecinas: la mediana acepta esos valores solos.
+                "timing_median": plateau.neighborhood_median(
+                    grid, values(v, "timing_excess"), center, inert=inert[inst]
                 ),
                 "n_trades": count(v[center], bloque),
             },
