@@ -1,0 +1,16 @@
+{"side":"long","entry_time":"2020-10-26T19:00:00Z","exit_time":"2020-10-27T12:00:00Z","entry_price":388.83,"exit_price":402.36,"reason":"signal"}
+{"side":"long","entry_time":"2020-11-26T06:00:00Z","exit_time":"2020-11-26T08:00:00Z","entry_price":529.39,"exit_price":502.92049999999995,"reason":"sl"}
+{"side":"long","entry_time":"2020-11-26T10:00:00Z","exit_time":"2020-11-28T14:00:00Z","entry_price":504.59,"exit_price":528.08,"reason":"signal"}
+{"side":"long","entry_time":"2020-12-21T12:00:00Z","exit_time":"2020-12-22T16:00:00Z","entry_price":607.0,"exit_price":627.09,"reason":"signal"}
+{"side":"long","entry_time":"2021-01-11T05:00:00Z","exit_time":"2021-01-11T06:00:00Z","entry_price":1114.27,"exit_price":1058.5565,"reason":"sl"}
+{"side":"long","entry_time":"2021-03-22T22:00:00Z","exit_time":"2021-03-24T13:00:00Z","entry_price":1679.57,"exit_price":1733.51,"reason":"signal"}
+{"side":"long","entry_time":"2021-04-07T13:00:00Z","exit_time":"2021-04-08T16:00:00Z","entry_price":1983.32,"exit_price":2061.47,"reason":"signal"}
+{"side":"long","entry_time":"2021-04-18T06:00:00Z","exit_time":"2021-04-18T11:00:00Z","entry_price":2177.67,"exit_price":2068.7865,"reason":"sl"}
+{"side":"long","entry_time":"2021-05-19T14:00:00Z","exit_time":"2021-05-19T14:00:00Z","entry_price":2485.74,"exit_price":2361.4529999999995,"reason":"sl"}
+{"side":"long","entry_time":"2021-09-07T16:00:00Z","exit_time":"2021-09-08T07:00:00Z","entry_price":3451.65,"exit_price":3279.0675,"reason":"sl"}
+{"side":"long","entry_time":"2021-11-16T05:00:00Z","exit_time":"2021-11-16T10:00:00Z","entry_price":4344.37,"exit_price":4127.1515,"reason":"sl"}
+{"side":"long","entry_time":"2021-11-16T11:00:00Z","exit_time":"2021-11-18T01:00:00Z","entry_price":4251.73,"exit_price":4320.94,"reason":"signal"}
+{"side":"long","entry_time":"2021-12-03T22:00:00Z","exit_time":"2021-12-04T04:00:00Z","entry_price":4211.77,"exit_price":4001.1815,"reason":"sl"}
+{"side":"long","entry_time":"2022-04-06T15:00:00Z","exit_time":"2022-04-08T08:00:00Z","entry_price":3255.88,"exit_price":3284.46,"reason":"signal"}
+{"side":"long","entry_time":"2022-04-11T13:00:00Z","exit_time":"2022-04-13T16:00:00Z","entry_price":3052.5,"exit_price":3092.22,"reason":"signal"}
+{"side":"long","entry_time":"2022-04-18T06:00:00Z","exit_time":"2022-04-18T19:00:00Z","entry_price":2913.46,"exit_price":3013.18,"reason":"signal"}
