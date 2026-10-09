@@ -55,6 +55,9 @@ LO QUE ESTE SCRIPT ASUME DEL REGISTRO (el contrato de 2.1 no lo fija)
   cada (familia, instrumento, tramo), seccion 4); la de solo el filtro puede
   traer `variante`.
 - `metricas.<bloque>.n` cuenta los trades cerrados (sin los `end`) de ese bloque.
+- `metricas.<bloque>.cagr_real` (retorno real, paso 11d) es opcional: una linea
+  sin la clave (registros anteriores) o con null se muestra con "-". El reporte
+  no lo calcula ni lo usa para decidir: lo muestra al lado de `cagr`.
 """
 
 from __future__ import annotations
@@ -108,6 +111,10 @@ APROBADAS_ETAPAS = ("crossval", "chicas")
 BENCH_ORDER = ("50_50", "bh_oro", "bh_btc", "cripto_eq", "sp500", "letras", "trivial", "solo_filtro")
 EQUITY_BLOCKS = ("total", "long", "short", "long_sin_funding")
 FUNDING_FREE = "long_sin_funding"
+# Retorno real (D1): la clave que escribe el runner al lado de `cagr`. Solo se muestra (columna
+# "CAGR real", junto a "CAGR"); si la linea no la trae o es null, "-".
+REAL_CAGR = "cagr_real"
+REAL_CAGR_NOTE = '"CAGR real" es el CAGR deflactado con `CPIAUCSL`; "-" donde el registro no lo trae'
 LABELS = {
     1: ("sharpe", "calmar", "timing"),
     2: ("calmar de la vecina exigida",),
@@ -1212,18 +1219,20 @@ def section_familias(
 
         # Set completo del centro contra cada benchmark
         head = [
-            "Fila", "CAGR", "Max DD", "DD adverso", "Calmar", "Sharpe", "Plano (dias)", "Exceso timing", "n",
-            "Expectativa", "PF", "Acierto", "Payoff", "Racha perdidas", "Funding",
+            "Fila", "CAGR", "CAGR real", "Max DD", "DD adverso", "Calmar", "Sharpe", "Plano (dias)",
+            "Exceso timing", "n", "Expectativa", "PF", "Acierto", "Payoff", "Racha perdidas", "Funding",
         ]  # fmt: skip
         keys = [
-            "cagr", "max_dd", "adverse_dd", "calmar", "sharpe", "longest_flat_days", "timing_excess", "n",
-            "expectancy", "profit_factor", "win_rate", "payoff", "max_losing_streak", "funding_pct",
+            "cagr", REAL_CAGR, "max_dd", "adverse_dd", "calmar", "sharpe", "longest_flat_days",
+            "timing_excess", "n", "expectancy", "profit_factor", "win_rate", "payoff", "max_losing_streak",
+            "funding_pct",
         ]  # fmt: skip
         for stage in ("descubrimiento", "verificacion"):
             for inst in insts:
                 ln = idx.get(stage, st.familia, st.variante, st.center, inst)
                 out += [
-                    f"**Set completo del centro, {stage}, {inst}** (a exposicion 1, con costos y funding).",
+                    f"**Set completo del centro, {stage}, {inst}** (a exposicion 1, con costos y funding; "
+                    f"{REAL_CAGR_NOTE}).",
                     "",
                 ]
                 if ln is None:
@@ -1315,14 +1324,14 @@ def section_familias(
             rows.append(
                 [short(inst), "ruptura"]
                 + [bps(opt(ln, "total", k)) for k in ("breakeven_cost", "breakeven_cost_log")]
-                + [None] * 5
+                + [None] * 6
             )
             if sens is not None:
                 rows.append(
                     [short(inst), f"sensibilidad {json.dumps(sens.get('costo'))}", None, None]
                     + [
                         opt(sens, "total", k)
-                        for k in ("cagr", "calmar", "sharpe", "timing_excess", "expectancy")
+                        for k in ("cagr", REAL_CAGR, "calmar", "sharpe", "timing_excess", "expectancy")
                     ]
                 )
         out += table(
@@ -1332,6 +1341,7 @@ def section_familias(
                 "Ruptura (bps)",
                 "Ruptura log (bps)",
                 "CAGR",
+                "CAGR real",
                 "Calmar",
                 "Sharpe",
                 "Exceso timing",
@@ -1414,13 +1424,23 @@ def section_familias(
                                 [short(inst), stage, b.get("variante") or "-"]
                                 + [
                                     opt(b, "total", k)
-                                    for k in ("cagr", "calmar", "sharpe", "timing_excess", "n")
+                                    for k in ("cagr", REAL_CAGR, "calmar", "sharpe", "timing_excess", "n")
                                 ]
                             )
             out += ["**Solo el filtro** (benchmark informativo en la misma ventana).", ""]
             out += (
                 table(
-                    ["Instrumento", "Etapa", "Variante", "CAGR", "Calmar", "Sharpe", "Exceso timing", "n"],
+                    [
+                        "Instrumento",
+                        "Etapa",
+                        "Variante",
+                        "CAGR",
+                        "CAGR real",
+                        "Calmar",
+                        "Sharpe",
+                        "Exceso timing",
+                        "n",
+                    ],
                     rows,
                 )
                 if rows
