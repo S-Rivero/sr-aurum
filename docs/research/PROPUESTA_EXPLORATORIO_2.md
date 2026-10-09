@@ -1,296 +1,284 @@
-# Propuesta: exploratorio 2, como tener BTC y oro
+# Propuesta: exploratorio 2, ¿puede este proyecto ganar plata?
 
-Estado: **propuesta, sin aprobar.** Escrita por el PM el 2026-10-09, despues
-del cierre del exploratorio 1 (`docs/research/RESULTADO_EXPLORATORIO.md`). No
+Estado: **propuesta v0.2, sin aprobar.** Escrita por el PM el 2026-10-09,
+despues del cierre del exploratorio 1 (`docs/research/RESULTADO_EXPLORATORIO.md`).
+La v0.1 se rehizo con las correcciones de Santi del mismo dia (seccion 13). No
 construye nada ni cambia el roadmap hasta que Santi la apruebe y responda la
-seccion 12. Aprobada, es el insumo del plan detallado (como
-`EXPLORATORIO_DISENO.md` lo fue del primero).
+seccion 12.
 
 ---
 
 ## 1. Por que existe
 
 El exploratorio 1 pregunto "¿alguna regla le gana a tener mitad BTC y mitad
-oro?". La respuesta fue casi no: pasaron 1 de 14 variantes (el cruce de medias
-del oro, por poco y sin ganarle al oro despues de 2007) y ninguna de cripto.
-Lo que si dejo:
+oro?" y la respuesta fue casi no. Santi pide una pregunta mas amplia y mas
+directa:
 
-- Tener los activos rindio mas que operarlos con velas de 1h y 4h.
-- Lo que mejor anduvo fue lento: la regla trivial (BTC sobre su media de 200
-  dias) y el filtro de tendencia del oro.
-- Las reglas de tendencia sirvieron para caer menos, no para ganar mas.
-- Comprar caidas de corto plazo (RSI, Bollinger) perdio antes de costos; el
-  corto destruyo en el segundo periodo.
+> **¿Hay alguna forma, de las que este proyecto puede operar, que gane plata de
+> manera demostrable, fuera de la muestra en la que se armo? Si no la hay, el
+> proyecto se cae.**
 
-El exploratorio 2 cambia la pregunta por la del objetivo formal del proyecto
-(`CLAUDE.md`: maximizar CAGR sujeto a un drawdown maximo):
+Para contestarla se prueban tres cosas a la vez:
 
-> **Para la caida maxima que se acepta, ¿que forma de tener BTC y oro deja mas
-> retorno anual?** Y, de paso: **¿alguna necesita apalancamiento para usar todo
-> el tope?**
+- **A. Carteras de BTC y oro con reserva de liquidez** (seccion 3).
+- **B. Las reglas de trading del exploratorio 1, ahora con take profit en
+  porcentaje**, y si alguna gana, **cuanto apalancamiento aguanta** (seccion 4).
+- **C. Todo, separado por regimen de mercado** (alcista, bajista, lateral),
+  para ver que hace cada cosa en una epoca bajista como 2022 (seccion 5).
 
-Tener los activos deja de ser el rival y pasa a ser la candidata base.
+**Sin tope de caida y sin sleeves en esta etapa** (decision de Santi): no se
+filtra nada por drawdown. Cada estrategia se reporta con su retorno y su
+caida, y la caida se mira al decidir, no antes.
 
 ## 2. Lo que NO es
 
-- **No busca parametros.** Cada candidata tiene reglas y numeros fijos de
-  antemano. Hay vecinos de cada numero, pero solo para comprobar que no es un
-  pico (invariante 7), nunca para elegir.
-- **No es la Fase 6** ni un motor paralelo al `TradingLoop` (ver 11).
-- **No opera ni manda ordenes.** No toca claves ni exchange.
-- **No vuelve sobre las familias del exploratorio 1** (seccion 10).
+- **No elige parametros por el maximo.** Las grillas son chicas, fijas antes de
+  correr, y se mira la meseta (invariante 7).
+- **No es la Fase 6** ni un motor paralelo al `TradingLoop` (seccion 10).
+- **No opera ni manda ordenes.**
 
-## 3. La pregunta, en numeros
-
-Cada candidata se escala hasta que su peor caida (mark-to-market, de pico a
-valle, sobre el valor de la cartera) sea exactamente el tope. Se compara el
-CAGR que queda. Escalar es cambiar que fraccion de la plata esta invertida:
-0,7 es 70% invertido y 30% en caja; 2 es apalancado al doble.
-
-Los topes salen del roadmap, que ya los fijo por sleeve (`ROADMAP.md`,
-"Drawdown maximo" y "Apalancamiento"):
-
-| Medicion | Tope de caida (backtest) | Escala permitida | Por que |
-|---|---|---|---|
-| **Conservador** | 20% | hasta 1x | El conservador va sin apalancar |
-| **Agresivo** | 33% | hasta 5x, con costo del apalancamiento | Maximo del roadmap |
-| Informativo | 50% y sin tope | hasta 1x | Para que Santi vea el precio de cada punto de caida |
-
-Asi el exploratorio responde para los dos sleeves sin cambiar ninguna decision
-tomada. Si Santi quiere otros topes, se cambian aca, antes de correr
-(seccion 12).
-
-Ejemplo grueso con la base (numeros del exploratorio 1, ventana 2020 a 2022):
-la mitad BTC y mitad oro cayo 44%. Para un tope de 20% se invierte cerca de
-45% y el resto queda en caja; para 33%, cerca de 75%. Ninguno de los dos pide
-apalancar. **Es probable que el apalancamiento solo aparezca si una candidata
-cae mucho menos que la base** (seccion 8).
-
-## 4. Candidatas
+## 3. Bloque A: carteras con reserva
 
 Todas solo compradas, en spot, con decision diaria al cierre y ejecucion en la
-apertura siguiente (el motor ya lo hace asi). BTC con la vela diaria de spot y
-el oro con XAUUSD (un dia de demora de publicacion, como en el exploratorio 1),
-con el costo de PAXG.
+apertura siguiente. BTC con la vela diaria de spot y el oro con XAUUSD (un dia
+de demora de publicacion), con el costo de PAXG.
 
-| # | Candidata | Regla | Numeros fijos | Vecinos (solo robustez) |
-|---|---|---|---|---|
-| C0 | **Base: mitad y mitad** | 50% BTC, 50% oro, rebalanceo trimestral | - | Rebalanceo mensual y anual |
-| C1 | **40/40/20 quieta** (control) | 40% BTC, 40% oro, 20% caja, rebalanceo trimestral, la caja no se usa | - | - |
-| C2 | **40/40/20 con reserva** (idea de Santi) | Como C1, pero la caja compra cuando un activo cae fuerte desde su maximo y se rearma cuando se recupera (detalle abajo) | BTC: tramos a -30% y -50%. Oro: -15% y -25% | ±5 puntos en cada umbral |
-| C3 | **Filtro lento** | Mitad y mitad, pero cada pata esta en el activo solo si su cierre esta sobre su media de 200 dias; si no, esa mitad va a caja | Media de 200 dias | 150 y 250 dias |
-| C4 | **Filtro con reserva** (combinacion) | C3 con la reserva de C2, que solo compra cuando el activo esta abajo de su maximo **y** volvio a estar sobre su media de 200 | Los de C2 y C3 | Los de C2 y C3 |
+**La reserva** (idea de Santi): una parte en caja (USDT) que no esta para
+quedarse quieta. Se usa para comprar en momentos bajistas o con una señal de
+compra fuerte, y vuelve a su tamaño cuando se rebalancea.
 
-Referencias (no compiten): solo BTC, solo oro, y caja en letras del Tesoro.
+| Eje | Valores |
+|---|---|
+| Tamaño de la reserva | **10% y 20%** (el resto, mitad BTC y mitad oro) |
+| Rebalanceo | Trimestral: devuelve la cartera a sus pesos, reserva incluida |
 
-**Por que C1 existe.** Una reserva que nunca se usa equivale a invertir el 80%:
-escalada al tope, C1 da lo mismo que C0. Si C2 le gana a C1, lo que suma es la
-regla que gasta la reserva; si no, la reserva no hace nada que no haga invertir
-menos.
+| # | Candidata | Cuando gasta la reserva |
+|---|---|---|
+| C0 | **Base: mitad y mitad**, sin reserva | Nunca: no hay reserva |
+| C1 | **Reserva quieta** (control) | Nunca. Sirve para ver si usar la reserva agrega algo, o si da lo mismo que invertir menos |
+| C2 | **Compra en la caida** | Un tramo (la mitad de la reserva del activo) cuando el activo cae un umbral desde su maximo de 365 dias, y otro tramo en un umbral mas hondo. BTC -30% y -50%; oro -15% y -25% |
+| C3 | **Compra con señal fuerte** | Un tramo cuando el RSI diario de 14 del activo baja de 30 (sobreventa) |
+| C4 | **Goteo** | Mientras el activo este mas de 20% abajo de su maximo, la reserva entra de a poco: un octavo por semana |
+| C5 | **Compra la recuperacion** | Un tramo cuando el activo, estando mas de 20% abajo de su maximo, vuelve a cerrar sobre su media de 200 dias |
+| C6 | **Filtro lento** (sin reserva) | No tiene reserva: cada mitad esta en el activo si su cierre esta sobre su media de 200 dias, y si no, en caja |
 
-**Detalle de C2** (propuesta; los numeros se fijan al aprobar):
+Cada umbral tiene vecinos (±5 puntos en las caidas, RSI 25 y 35, media de 150
+y 250 dias) para ver que no es un pico.
 
-- La reserva (20%) se divide en dos mitades, una por activo. Cada mitad tiene
-  dos tramos iguales (5% de la cartera cada uno).
-- Un tramo se compra cuando el activo cae el umbral desde su maximo de cierre
-  de los ultimos 365 dias (BTC 30% y 50%, oro 15% y 25%; el oro cae menos, por
-  eso umbrales mas chicos). Compra el activo que cayo.
-- Se rearma cuando el activo hace un maximo nuevo de 365 dias: en el siguiente
-  rebalanceo trimestral, la cartera vuelve a 40/40/20.
-- El rebalanceo trimestral mantiene los pesos que corresponden al estado de la
-  reserva (por ejemplo, con el primer tramo de BTC usado: 45/40/15).
+Referencias, que no compiten: solo BTC, solo oro y caja en letras del Tesoro.
 
-**La tension de C4, y como se resuelve.** El filtro vende cuando el precio cae;
-la reserva compra cuando el precio cae. Son apuestas opuestas. En C4 manda el
-filtro: la reserva compra "la recuperacion" (el activo sigue lejos de su
-maximo, pero ya volvio sobre su media), no "el cuchillo cayendo".
+**Como se mide.** Una cartera diaria: pesos objetivo por dia, que salen de una
+funcion pura de los precios cerrados hasta ese dia, y un equity con costos
+sobre lo que rota. Es la generalizacion de `research/benchmarks.py`
+(`rebalanced_portfolio`, que ya hace la base).
 
-**Los umbrales no son ciegos.** BTC -30% y -50% o la media de 200 dias se
-eligieron sabiendo como fue 2018 a 2023. Por eso: vecinos para ver que no es
-un pico, y el holdout como prueba final (seccion 6). Se declara en el
-resultado.
+## 4. Bloque B: reglas de trading con take profit, y apalancamiento
 
-## 5. Como se mide
+### 4.1 Take profit en porcentaje
 
-**Motor.** Una cartera diaria: pesos objetivo por dia, que salen de una funcion
-pura de los precios cerrados hasta ese dia, y un equity con costos sobre lo que
-rota. Es la generalizacion de `research/benchmarks.py` (`rebalanced_portfolio`,
-que ya hace la base); no se reusa `backtest/simple.py`, que es de una posicion
-por instrumento. Ver 11 por la invariante 6.
+En el exploratorio 1 ninguna familia tenia take profit en porcentaje: salian
+por la señal contraria o por el stop. Santi propone sumar un take profit fijo
+para asegurar ganancia.
 
-**Metrica principal.** CAGR a cada tope (seccion 3). `metrics.cagr_at_target_dd`
-existe pero escala trades y corta en 1x; para carteras hace falta la version
-con escala hasta 5x y costo de financiamiento.
+**Que puede cambiar** (con los numeros del exploratorio 1):
 
-**Ademas, por candidata:** CAGR y caida a 1x, Sharpe, Calmar, tramo plano mas
-largo, cantidad de operaciones, rotacion, cuanto tiempo estuvo en caja, CAGR
-real (con el IPC) y el peor año.
+- Las salidas por señal ya ganaban casi siempre. En el rebote de RSI, solo
+  largo, en BTC: 48 salidas por señal, 43 con ganancia y +2,6% de media.
+- Las perdidas venian todas del stop: 36 stops con -5,4%.
+- Un take profit al X% hace dos cosas. **Salva** los trades que subieron X% y
+  despues cayeron hasta el stop: esos pasan de perder 5,4% a ganar X%.
+  **Recorta** los que iban a salir por señal con mas de X%.
+- Cual de las dos pesa mas depende de cuantos stops primero subieron X%. No
+  esta en los trades guardados; sale de las velas, y por eso se corre.
 
-**Costos.** Los del exploratorio 1: 10 bps de comision + 5 de deslizamiento
-por lado, sobre lo que rota; sensibilidad al doble. La caja rinde 0%;
-sensibilidad con la tasa de las letras (`DTB3`) como techo de lo que daria
-tener USDT o USDC rindiendo, con su riesgo de contraparte declarado.
+**Grilla** (fija antes de correr; "sin TP" es la corrida que ya existe):
 
-**Costo del apalancamiento** (solo en la medicion del agresivo, para la parte
-por encima de 1x): en BTC, el funding real del perpetuo donde existe; antes,
-la tasa de las letras mas un margen fijo declarado. En oro no habia oro
-apalancado en Binance antes de 2025: misma tasa mas margen, y el resultado
-dice que esa pata apalancada no era operable. Con escala mayor a 1, una caida
-diaria que deja el equity en cero es ruina y se reporta. La regla de distancia
-a liquidacion del roadmap se aplica al resultado.
+| Velas de la familia | Familias | Take profit |
+|---|---|---|
+| 1h | Rebote de RSI, Bollinger, tendencia con dos medias | sin TP, 1,5%, 3%, 5% |
+| 4h | Tendencia con ADX, MACD, cruce de medias en cripto | sin TP, 3%, 6%, 12% |
+| Diaria | Cruce de medias del oro | sin TP, 5%, 10%, 20% |
 
-**Dos mitades.** La ventana se parte en dos mitades iguales y cada candidata
-se mide en las dos, ademas de la ventana completa. No hay "descubrimiento" que
-elegir: las mitades estan para ver si el orden se sostiene.
+Todas las familias, en sus dos variantes (solo largo, y largo y corto), con su
+grilla del exploratorio 1 por el take profit. Son unas 1.500 corridas nuevas
+de descubrimiento.
 
-## 6. Datos, ventanas y holdout
+**Lo que hay que saber antes.** Cuatro familias no tienen stop (MACD, las dos
+de cruce de medias y tendencia con dos medias). Ahi un take profit corta las
+ganancias y deja correr las perdidas: lo mas probable es que empeore. Se corre
+igual, porque es barato, y el resultado lo dice.
 
-- **BTC:** spot de Binance desde 2018-09-01. Es año y medio de ciclo: la caida
-  de 2022 (-77%) esta, la de 2018 (-84%) casi no. **Para medir caidas eso es
-  poco.** Propuesta: sumar una serie diaria larga de BTC como serie externa,
-  por ejemplo la de Coinbase en FRED (`CBBTCUSD`, desde fines de 2014
-  [VERIFICAR] que siga publicada y desde cuando), con la misma demora y el
-  mismo trato que el resto de `external.db`. Eso agrega 2014-2015 y la caida
-  completa de 2018. La baja Santi en su PC (seccion 12).
-- **Oro:** XAUUSD diario desde 1969 para la pata de oro; las carteras arrancan
-  cuando arranca la serie de BTC.
-- **Corte:** el mismo holdout (`config/research/holdout.yaml`, 2023-10-01).
-  Antes del corte se mide todo. Despues, una sola vez y al final.
-- **Holdout, dicho claro.** Despues de 2023-10 el oro casi se duplico y BTC
-  subio fuerte, y eso es publico: cualquier candidata comprada va a dar bien
-  ahi. **No es una prueba ciega del nivel de retorno**; lo que si informa es el
-  orden entre candidatas y si la caida real quedo dentro del tope con la escala
-  fijada antes del corte. En el holdout la escala no se recalcula.
-- La unica prueba ciega de verdad es hacia adelante: registrar desde ahora que
-  haria cada candidata cada semana. Es barato y se puede sumar (seccion 12).
+### 4.2 Apalancamiento
 
-## 7. Regla de decision (se escribe antes de correr)
+Solo para las reglas que ganan plata a 1x antes del corte (seccion 6), con su
+centro:
 
-Para cada tope (conservador y agresivo):
+- Se corren a **2x, 3x y 5x** con el motor, no multiplicando la corrida a 1x.
+  El stop es porcentual a la posicion, como lo entiende Santi: a L veces, un
+  stop de s es s/L en precio, asi que cambian los trades.
+- Comision y funding sobre el nocional apalancado; liquidacion simulada con el
+  precio de liquidacion aproximado del perpetuo.
+- **Apalancable** quiere decir que el retorno sube con el apalancamiento sin
+  liquidaciones y cumpliendo la regla de distancia a liquidacion del roadmap
+  (el stop, tres veces mas cerca que la liquidacion). Se reporta el CAGR, la
+  caida y las liquidaciones en cada nivel.
 
-1. Se ordenan las candidatas por CAGR al tope en la ventana completa.
-2. Una candidata **le gana a la base** si su CAGR al tope supera al de C0 en la
-   ventana completa **y** en las dos mitades, **y** al menos 3 de sus 4 vecinos
-   tambien le ganan a C0 en la ventana completa.
-3. La elegida para ese tope es la de mayor CAGR entre las que le ganan a la
-   base. Si ninguna le gana, **la elegida es la base**: con tan poca historia,
-   lo simple gana los empates.
-4. Holdout, una vez, con la escala fijada antes del corte: se reporta el CAGR
-   y la caida de la elegida y de la base. Si la elegida rinde menos que la base
-   o su caida pasa el tope por mas de la mitad (por ejemplo 30% contra un tope
-   de 20%), queda la base.
+El motor semilla hoy rechaza el apalancamiento (`NotImplementedError`): hay
+que construirlo (seccion 10).
 
-**Diferencias chicas son ruido.** Con 5 a 9 años de BTC, unos pocos puntos de
-CAGR entre candidatas no significan nada. El resultado lo dice con numeros
-(error de la estimacion por bloques, informativo) y no cambia la regla.
+## 5. Bloque C: regimen de mercado
 
-## 8. Apalancamiento e instrumentos
+2022 y 2023 fueron bajistas, y una estrategia con sesgo comprador ahi pierde.
+No se ajusta nada a ese periodo; se mide que hace cada estrategia en cada tipo
+de mercado, con una definicion fijada antes de correr:
 
-Lo que se sabe hoy, para no repetir el debate:
+- **Alcista:** cierre diario sobre su media de 200 dias y la media subiendo
+  (mas alta que 20 dias antes).
+- **Bajista:** cierre bajo la media y la media bajando.
+- **Lateral:** el resto.
 
-- **A 1x el spot es mejor que cualquier futuro:** no paga diferencia de precio
-  con el spot, no hay vencimientos que renovar y no se liquida.
-- **COIN-M usa la moneda como garantia.** Un largo "a 1x" con BTC de garantia
-  es cerca de 2x de exposicion en dolares y se liquida con una caida de
-  alrededor de 50%. Si alguna vez se apalanca, va en USD-M (garantia en USDT).
-- **El trimestral no paga funding, pero paga la diferencia con el spot**, que
-  en mercado alcista fue del orden de lo que se paga en funding o mas. Se
-  conoce de entrada, no es gratis.
-- **No hay trimestral de oro en Binance** hasta donde se sabe [VERIFICAR]; hay
-  perpetuo de PAXG desde 2025-03.
+Se calcula sobre BTC para cripto y sobre el oro para el oro. Cada estrategia
+reporta retorno y caida por regimen.
 
-Por eso el estudio de instrumentos (spot, perpetuo, trimestral USD-M y COIN-M:
-diferencia historica con el spot, costo de renovar, liquidacion, oro
-disponible, minimos) **es condicional**: se hace solo si la medicion del
-agresivo elige una escala mayor a 1. Si ninguna candidata la pide, se archiva
-y queda anotado para la Fase 6.
+**Para adaptarse:** las familias que no tienen filtro diario (tendencia con
+ADX, Bollinger, tendencia con dos medias, cruce de medias en cripto y el del
+oro) se corren tambien **con filtro de regimen**: en regimen bajista no abren
+compras (en "largo y corto", solo abren cortos). Es un eje mas, con y sin
+filtro, y suma al N.
 
-## 9. Aportes y DCA
+## 6. Cuando algo "gana plata" (se escribe antes de correr)
 
-Depende de una respuesta de Santi (seccion 12, pregunta 1).
+Dos varas, y se reportan las dos para todo:
 
-- **Si la plata entra de una vez:** el DCA no entra. Repartir la entrada en
-  semanas es solo entrar mas tarde, y eso se puede medir aparte, como una
-  linea informativa sobre la base.
-- **Si hay aportes periodicos:** todas las candidatas corren con los mismos
-  aportes, y se suman dos formas de meter cada aporte en la base: **DCA
-  semanal** (cada semana, a mitad y mitad) y **DCA por caida** (el aporte
-  espera en caja y entra cuando el RSI diario de 14 del activo baja de 30, o
-  a las 8 semanas si no pasa). Con aportes, la caida y el retorno se miden
-  sobre el valor de cada unidad de la cartera (como un fondo), no sobre el
-  saldo: el saldo sube con cada aporte y esconde las caidas.
+1. **Gana plata:** el CAGR neto, despues de comisiones, deslizamiento y
+   funding y descontada la inflacion, supera al de las letras del Tesoro
+   (lo que rinde la plata quieta).
+2. **Vale mas que tener:** supera a la cartera mitad y mitad en retorno y en
+   retorno por unidad de caida (Calmar).
 
-## 10. Lo que no entra, y por que
+**Antes del corte**, una estrategia pasa si cumple la vara 1 en la ventana
+completa y en sus dos mitades, en una meseta (al menos 3 de sus 4 vecinos
+tambien la cumplen en la ventana completa) y con la muestra minima de trades
+del exploratorio 1.
 
-- **RSI y Bollinger con take profit.** Las salidas de esas dos familias ya
-  funcionaban como toma de ganancia (salir cuando el RSI se normaliza o el
-  precio vuelve a la media), y ganaban casi siempre. Las perdidas venian todas
-  del stop. En el centro de "rebote de RSI", solo largo, en BTC
-  (descubrimiento): 48 salidas por señal con ganancia media de +2,6% y 36
-  stops con -5,4% (con costos). Para no perder hacia falta acertar 68% y se
-  acerto 57%. Un take profit achica las ganancias, no salva los stops. Ademas
-  es trading de 1h, y el tema de este exploratorio es otro. Queda para la
-  Fase 6 (A10 del primer plan).
-- **Apalancar lo mas volatil.** El apalancamiento multiplica lo que hay; en
-  una regla que pierde, pierde mas rapido. Lo que admite apalancar es lo que
-  cae poco para lo que rinde, y eso lo mide la seccion 3.
-- **ETH, SOL, XRP.** Las carteras son de BTC y oro, como el gate del
-  exploratorio 1. Sumar cripto es otra pregunta.
-- **Corto.** Afuera: en el exploratorio 1 destruyo en el segundo periodo.
+**Prueba definitiva:** las que pasan se corren **una sola vez** desde el corte
+del holdout (2023-10-01) hasta hoy, con los parametros congelados. Pasa si
+cumple la vara 1 ahi tambien.
 
-## 11. Construccion
+**El proyecto:**
 
-Estimacion gruesa: menos que el exploratorio 1. Un paso por commit, suite
-verde en cada uno, tests en el mismo commit.
+- Si nada pasa la prueba definitiva, **se cae** (Santi).
+- Si pasa algo que gana plata pero no vale mas que tener, lo que se gana es
+  por estar comprado, no por el sistema. El proyecto sigue, pero lo que hace
+  falta construir es mucho menos (un rebalanceador, no las Fases 2 a 5 enteras).
+  Es decision de Santi con el resultado en la mano.
+- Si pasa algo que gana plata y vale mas que tener, las Fases 2 a 5 tienen
+  sentido.
 
-| Paso | Que | Donde | Lo cubre |
-|---|---|---|---|
-| 1 | Plan detallado (como `EXPLORATORIO_DISENO.md`) y gate `strategy-validator` sobre el plan | Nube | - |
-| 2 | Motor de cartera diaria: pesos por dia → equity, costos sobre lo que rota, caja con tasa, escala con costo, ruina; aportes si entran | `research/` o `backtest/` | Con pesos fijos da lo mismo que `rebalanced_portfolio`; identidad contable de la cartera; invariancia de truncamiento |
-| 3 | Las reglas de pesos de C0 a C4 (y DCA si entra), como funciones puras de velas cerradas | Mismo modulo | Guard de look-ahead; casos a mano |
-| 4 | CAGR al tope con escala hasta 5x | `backtest/metrics.py` | Casos cerrados a mano |
-| 5 | Pre-registro versionado (`config/research/exploratorio2.yaml`) y su cargador | `research/` | Test de que dice lo que dice el plan |
-| 6 | Runner, registro encadenado y reporte (reusando los del exploratorio 1) | `scripts/exploratorio2/` | Corrida punta a punta con datos sinteticos |
-| 7 | Serie larga de BTC en `external.yaml`, si se aprueba | Config + PC de Santi | El sync y su reporte |
-| 8 | Corridas y resultado, con Santi; holdout al final | PC de Santi | `strategy-validator` sobre el resultado |
+**El holdout.** Santi decidio usarlo ahora como prueba definitiva, como si no
+lo conocieramos, porque lo que se prueba es general y no ajustado a ese
+periodo. Queda escrito una vez: despues de 2023-10 BTC y el oro subieron
+mucho, asi que la vara 1 (ganar plata) se la favorece a cualquier estrategia
+compradora; la vara 2 es la que separa al sistema de tener los activos. Se
+mira una sola vez (invariante 8) y queda gastado para estas ideas.
 
-**Invariante 6.** Las reglas de pesos se escriben como funciones de velas
-cerradas que el `TradingLoop` de la Fase 4 pueda llamar tal cual; el motor de
-cartera es una herramienta de research, como `simple.py`. El plan detallado lo
-dice y el `design-reviewer` lo mira despues del paso 3.
+## 7. El test con precios inventados
 
-**Implicancia para el roadmap.** Si gana una cartera con rebalanceo y reglas
-lentas, lo que hay que construir es mucho menos que las Fases 2 a 5 tal como
-estan (un rebalanceador spot con ledger y reconciliacion). Ese recorte es una
-decision de Santi escrita en `ROADMAP.md`, con el resultado en la mano.
+Como en el paso 11c del exploratorio 1: se corre todo el bloque de decision
+sobre precios sinteticos, para medir dos cosas antes de mirar los reales:
+
+- **Falso pase:** con precios sin ningun edge, ¿cuantas veces alguna
+  estrategia "gana plata" antes del corte y en el holdout simulado?
+- **Potencia:** con un edge sembrado, ¿cuantas veces la encuentra?
+
+Importa mas que en el primero, porque hay mas intentos (take profit, filtro de
+regimen, reservas): con mas intentos, mas chance de que algo pase de casualidad.
+
+## 8. Datos y ventanas
+
+- **Reglas de trading:** las mismas series y ventanas del exploratorio 1
+  (perpetuos de BTC y ETH con funding real, PAXG, XAUUSD), partidas en dos
+  mitades.
+- **Carteras:** BTC spot de Binance desde 2018-09-01 y XAUUSD. Es poca historia
+  para BTC: la caida de 2018 (-84%) casi no esta. Propuesta: sumar una serie
+  diaria larga de BTC como serie externa, por ejemplo la de Coinbase en FRED
+  (`CBBTCUSD`, desde fines de 2014; [VERIFICAR] que siga publicada). La baja
+  Santi en su PC.
+- **Holdout:** 2023-10-01 hasta la ultima vela bajada, una vez, al final.
+
+## 9. Costos y supuestos
+
+- 10 bps de comision + 5 de deslizamiento por lado, sensibilidad al doble
+  (como el exploratorio 1).
+- La reserva y la caja rinden 0%; sensibilidad con la tasa de las letras
+  (`DTB3`) como techo de lo que daria tenerlas rindiendo, con su riesgo de
+  contraparte declarado.
+- Futuros trimestrales y COIN-M: no entran a esta medicion. A 1x el spot es
+  mejor; si algo resulta apalancable, se estudia el instrumento despues
+  (COIN-M con garantia en la moneda es cerca de 2x en dolares y se liquida con
+  una caida de ~50%; el trimestral paga la diferencia con el spot en vez de
+  funding; no hay trimestral de oro en Binance [VERIFICAR]).
+
+## 10. Construccion
+
+Un paso por commit, suite verde en cada uno, tests en el mismo commit.
+
+| Paso | Que | Lo cubre |
+|---|---|---|
+| 1 | Plan detallado y gate `strategy-validator` sobre el plan | - |
+| 2 | Motor de cartera diaria (pesos por dia → equity, costos sobre lo que rota, reserva, caja con tasa) | Con pesos fijos da lo mismo que `rebalanced_portfolio`; invariancia de truncamiento |
+| 3 | Reglas de pesos de C0 a C6 como funciones puras de velas cerradas | Guard de look-ahead; casos a mano |
+| 4 | Clasificador de regimen y metricas por regimen | Guard de look-ahead; casos a mano |
+| 5 | Apalancamiento en el motor semilla: nocional, stop s/L, comision y funding sobre el nocional, liquidacion | Casos a mano; la invariante de que a 1x da lo mismo que hoy |
+| 6 | Filtro de regimen como regla del arbol (si no alcanza con `sma_above`) | Truncamiento y paridad, segun `registrar-indicador` |
+| 7 | Pre-registro versionado (`config/research/exploratorio2.yaml`) y su cargador | Test de que dice lo que dice el plan |
+| 8 | Runner, registro encadenado y reporte, reusando los del exploratorio 1 | Corrida punta a punta con datos sinteticos |
+| 9 | Test con precios inventados (seccion 7) | Reproducible por camino |
+| 10 | Serie larga de BTC, si se aprueba | El sync y su reporte (PC de Santi) |
+| 11 | Corridas, prueba definitiva y resultado, con Santi | `strategy-validator` sobre el resultado |
+
+**Invariante 6.** Las reglas de pesos y el filtro de regimen se escriben como
+funciones de velas cerradas que el `TradingLoop` de la Fase 4 pueda usar tal
+cual. El `design-reviewer` lo mira despues del paso 5.
+
+Es mas trabajo que la v0.1 (sobre todo el apalancamiento y el regimen), y menos
+que el exploratorio 1, porque el registro, el runner y el reporte ya existen.
+
+## 11. Riesgos y limites
+
+- **Mas intentos, mas casualidad.** Take profit, filtro y reservas multiplican
+  el N. El test con precios inventados (seccion 7) mide cuanto, y el resultado
+  lo dice.
+- **Pocos ciclos de BTC.** La caida medida es una muestra; la proxima puede ser
+  peor.
+- **Umbrales conocidos.** Los de las reservas (-30%, -50%, media de 200) se
+  pensaron sabiendo como fue 2018 a 2023. Los vecinos y la prueba definitiva
+  lo mitigan, no lo eliminan.
+- **Take profit en velas de 1h:** si en una misma vela se tocan el take profit
+  y el stop, el motor no sabe cual fue primero. Se toma el stop (lo
+  pesimista) y se cuenta cuantas veces pasa.
+- **`float`.** Fracciones de una cartera normalizada, sin dinero ni ledger. No
+  se hereda a la Fase 3.
 
 ## 12. Lo que tiene que decidir Santi
 
-1. **¿La plata entra de una vez o con aportes periodicos?** Si hay aportes,
-   ¿cada cuanto y cuanto, aproximadamente? Define la seccion 9.
-2. **Topes:** ¿conservador a 20% sin apalancar y agresivo a 33% hasta 5x, con
-   50% y sin tope como informativos? (Recomendado: si, son los del roadmap.)
-3. **Candidatas:** ¿C0 a C4 como estan? ¿Los umbrales de C2 (BTC -30% y -50%,
-   oro -15% y -25%)? ¿Sumas o sacas alguna?
-4. **Serie larga de BTC** (2014 en adelante): ¿la sumamos? Recomendado: si; sin
-   ella la caida de 2018 casi no esta y la escala sale optimista. La descarga
-   la corres vos.
-5. **Holdout:** ¿se usa al final de este exploratorio (recomendado, con la
-   salvedad de la seccion 6) o se guarda para la Fase 6?
-6. **Registro hacia adelante:** ¿anotamos desde ahora, cada semana, que haria
-   cada candidata? Es la unica prueba ciega posible.
+1. **La reserva:** ¿10%, 20% o las dos? (La propuesta prueba las dos.)
+2. **Los usos de la reserva (C2 a C5) y la grilla de take profit:** ¿asi, o
+   cambias algun numero?
+3. **La vara del proyecto:** ¿"se cae" si nada gana plata (vara 1), como
+   propone la seccion 6, o tambien si nada vale mas que tener (vara 2)?
+4. **Serie larga de BTC (desde 2014):** ¿la sumamos? La descarga la corres vos.
+5. **¿La plata entra de una vez o con aportes periodicos?** Si hay aportes
+   periodicos se suman las formas de meterlos (DCA semanal y por caida); si
+   no, no.
 
-## 13. Riesgos y limites
+## 13. Que cambio contra la v0.1
 
-- **Pocos ciclos.** Con BTC la muestra son 1 o 2 ciclos. La peor caida medida
-  es una muestra: la proxima puede ser peor. El tope en vivo (30% y 50%) ya
-  tiene el margen de 1,5 veces por eso.
-- **Umbrales conocidos.** Las reglas se pensaron mirando 2018 a 2023 (seccion
-  4). Los vecinos y el holdout lo mitigan, no lo eliminan.
-- **El oro sin costo de PAXG en la serie larga**, y el premio de PAXG contra el
-  oro sin modelar, como en el exploratorio 1.
-- **Escalar no es apalancar en la practica.** La escala fija se rebalancea
-  sola cada dia; un futuro real deriva entre rebalanceos. Si el agresivo pide
-  escala mayor a 1, el estudio de la seccion 8 mide esa diferencia.
-- **`float`.** Como en el exploratorio 1: fracciones de una cartera
-  normalizada, sin dinero ni ledger. No se hereda a la Fase 3.
+- Sin tope de caida y sin conservador ni agresivo: todo se evalua y se reporta
+  con su caida.
+- Entran las reglas de trading de vuelta, con take profit en porcentaje y
+  apalancamiento.
+- Reserva de 10% y 20%, con cuatro formas de usarla, y rebalanceo que la
+  repone.
+- Regimen de mercado, como medicion y como filtro.
+- Test con precios inventados y prueba definitiva en el holdout, decididos.
