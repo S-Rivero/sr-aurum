@@ -504,6 +504,7 @@ neighborhood_median(grid, values, cell, *, inert=frozenset()) -> float
 | 11e | D3 en el reporte y en el test de integracion | T: `scripts/exploratorio/report.py`, `tests/test_exploratorio_integration.py` | `test_exploratorio_integration.py`; a mano contra un registro sintetico |
 | 11f | D2: subcomando `aprobadas` | T: `scripts/exploratorio/report.py` | a mano contra un registro sintetico |
 | 11g | D1: columna "CAGR real" | T: `scripts/exploratorio/report.py` | a mano contra un registro sintetico |
+| 11h | Declaraciones de la enmienda de 0.1 en el resultado: junto a la conclusion, que H6 y H7 son parientes de H2, y que la calibracion del 11c midio solo H2 y H3 (con siete familias hay mas chances de un pase sin edge, sin medir) | T: `scripts/exploratorio/report.py` | a mano contra un registro sintetico |
 
 P no comparte archivos con nadie y puede ir junto con 10c y 10d. R y T van
 despues de 10d (tocan `run.py` y `report.py`, igual que las familias nuevas),
