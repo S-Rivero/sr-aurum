@@ -30,7 +30,8 @@ bien planteado.
 | Mediciones de PAXG: premio, spread, USDT/USDC, fin de semana (`docs/research/RESULTADO_PAXG.md`) | |
 | Indicadores verificados contra TA-Lib, warmups medidos con el store real y margen 1,5x (`docs/research/REFERENCIA_INDICADORES.md`) | |
 | CLI `python -m sr_aurum.data` (`sync`, `funding`, `gaps`, `external`, `paxg-aggtrades`, `paxg-report`) | |
-| Research exploratorio 1, cerrado (GO reducido, `docs/research/RESULTADO_EXPLORATORIO.md`): sello del holdout (`research/holdout.py`, corte 2023-10-01), `backtest/position.py`, `backtest/metrics.py`, `research/plateau.py`, `research/decision.py`, `research/benchmarks.py`, el pre-registro (`config/research/exploratorio.yaml`, `research/preregistro.py`: siete familias en dos variantes) y los scripts de `scripts/exploratorio/` (runner, registro, benchmarks, reporte y calibracion sintetica), con el registro de las corridas en `docs/research/exploratorio/` | El motor de la Fase M (en diseño) |
+| Research exploratorio, tandas 0 a 3: sello del holdout (`research/holdout.py`, corte 2023-10-01), `backtest/position.py`, `backtest/metrics.py`, `research/plateau.py`, `research/decision.py`, `research/benchmarks.py`, el pre-registro (`config/research/exploratorio.yaml`, `research/preregistro.py`: siete familias en dos variantes) y los scripts de `scripts/exploratorio/` (runner, registro, benchmarks, reporte y calibracion sintetica) | El motor de la Fase M (diseño escrito, sin aprobar) |
+| Research exploratorio, corrido y cerrado (2026-10-09): el registro de las 892 corridas (`docs/research/exploratorio/corridas.jsonl`, `trades/`, `centros.json`), `docs/research/RESULTADO_EXPLORATORIO.md` y los reportes del `strategy-validator` sobre el resultado (v0.1, v0.2 y la pasada paralela v0.2b) | Una estrategia validada: el exploratorio no la dio |
 
 Varias invariantes de la seccion 1 hablan de modulos que todavia no se
 escribieron. **Estan ahi como contrato para cuando se escriban, no como
@@ -40,17 +41,30 @@ idempotentes de datos (`data/download.py`, `data/funding.py`,
 `data/external.py`); la capa de ordenes no los reusa (docstring de
 `download.py`).
 
-Cerrado (2026-10-09): el research exploratorio 1. Dio **GO reducido**: paso
-1 de 14 variantes (el cruce de medias del oro, solo largo), por poco y sin
-ganarle a tener oro despues de 2007; ninguna familia de cripto le gano a la
-cartera mitad BTC y mitad oro. Ese GO reducido **no sostiene** el recorte
-"solo spot" de las Fases 2 a 5 (seccion 8 del resultado y los reportes del
-`strategy-validator`, v0.1 y v0.2). El registro y los trades no se tocan mas.
+**El research exploratorio esta cerrado (2026-10-09).** Iba entre la Fase 1 y
+la Fase 2; plan y pre-registro en `docs/research/EXPLORATORIO_DISENO.md`
+(v0.6), resultado en `docs/research/RESULTADO_EXPLORATORIO.md`. Como leerlo:
 
-En curso (2026-10-09): **el diseño de la Fase M, el motor** (`docs/FASES.md`,
-"Fase M"). Santi cambio el orden: primero el motor definitivo (la parte de las
-Fases 2 y 3 que no toca el exchange, mas la Fase 4 del lado de backtest),
-despues el research con ese motor (la propuesta del exploratorio 2,
+- **Conclusion formal: GO reducido.** Ninguna de las doce variantes cripto
+  paso. Paso una sola de catorce: el cruce de EMAs diario del oro, solo largo
+  (F=10, S=200).
+- **Ese GO no alcanza por si solo para recortar las Fases 2 a 5** a "solo spot,
+  sin perps ni funding" (REDISEÑO acotado del `strategy-validator`, reportes
+  `REPORTE_VALIDACION_EXPLORATORIO_RESULTADO_v0.1.md`, `v0.2` y `v0.2b`): en
+  verificacion la regla rinde menos que tener oro, un solo trade explica el 78%
+  del retorno de descubrimiento y el pase depende del umbral de meseta de un
+  cuarto. Un recorte es una decision de Santi escrita en `docs/ROADMAP.md`.
+- **No se re-corre ni se ajusta nada de ese exploratorio.** El pre-registro
+  (`config/research/exploratorio.yaml`, `holdout.yaml`) y el registro quedan
+  como estan. El holdout sigue sin tocar.
+- En `RESULTADO_EXPLORATORIO.md` hay bloques escritos a mano (secciones 1, 3 y
+  8) que `report.py reporte` pisa si se vuelve a correr sobre ese archivo.
+
+**En curso (2026-10-09): el diseño de la Fase M, el motor** (`docs/FASES.md`,
+"Fase M"; diseño escrito y sin aprobar en `docs/fases/FASE_M_DISENO.md`). Santi
+cambio el orden: primero el motor definitivo (la parte de las Fases 2 y 3 que
+no toca el exchange, mas la Fase 4 del lado de backtest), despues el research
+con ese motor (la propuesta del exploratorio 2,
 `docs/research/PROPUESTA_EXPLORATORIO_2.md`, pasa a ser insumo del research), y
 solo si algo gana plata, Binance, el ledger persistente, el vivo y el canario.
 Nada se construye hasta que Santi apruebe el diseño. Ver seccion 6.
@@ -138,7 +152,7 @@ src/sr_aurum/
     cli.py, __main__.py      `python -m sr_aurum.data <subcomando>`.
 data/                      Estado local, FUERA de git (/data/ en .gitignore):
                              market.db, external.db, raw/ con los zips.
-tests/                     1237 al cerrar Fase 1. Ver seccion 4.
+tests/                     1237 al cerrar Fase 1; 2076 al cerrar el exploratorio. Ver seccion 4.
   fixtures/indicators/       Paridad: salida congelada de cada _calc_ (regresion).
   fixtures/reference/        Referencia externa: TA-Lib, con generate.py y meta.json.
   fixtures/binance/          Recortes reales de Binance: resampleo y peores
@@ -276,6 +290,20 @@ Evidencia: `tests/test_indicator_reference.py` (con `XFAIL` vacia) y
   decidio no arreglarlo en el motor semilla (2026-10-07): es despreciable y el
   motor de la Fase 4 no lo va a tener. Detalle en
   `docs/research/exploratorio/PLAN_ARREGLOS_TANDA1.md`, seccion 2.
+- **Tres pendientes chicos del gate del paso 2c**
+  (`sync --completar-mensuales`), sin hacer; ninguno es de seguridad.
+  D1: con la opcion, el sync lista 41 "faltantes" de PAXG que no son huecos
+  (dias anteriores al listado). D2: un diario de completado sin `.CHECKSUM` no
+  se vuelve a verificar. D3: faltan dos tests de propagacion de errores.
+  Detalle en
+  `docs/reportes_agentes/security-reviewer/REPORTE_SEGURIDAD_EXPLORATORIO_PASO2C_v0.1.md`.
+- **Lo que el exploratorio dejo anotado para la Fase 6** esta en
+  `RESULTADO_EXPLORATORIO.md`, seccion 8, y en el reporte v0.1 del
+  `strategy-validator` sobre el resultado: una familia de un solo instrumento
+  necesita calibracion propia, el criterio fuera de muestra tiene que comparar
+  contra el gate, y la mediana de una vecindad no deberia incluir al centro.
+  `Preregistro.runs("chicas")` no arma la etapa si una chica no tiene ventana
+  operable (el caso mixto no esta cubierto).
 
 Los pendientes de seguridad de la Fase 1 estan en `docs/FASES.md`, Fase 2,
 "Pendientes heredados de la Fase 1".
@@ -412,6 +440,13 @@ sleeves se definen por perfil, no por activo: conservador prioriza acierto,
 agresivo prioriza profit. Universo y profundidad de historia, y hosting en VPS
 pago con IPv4 estatica. Ver `docs/ROADMAP.md`.
 
+- **Tope de drawdown por sleeve, a revisar.** Santi dijo el 2026-10-09, con el
+  resultado del exploratorio a la vista, que va a tener que aceptar caidas
+  mayores (antes del corte, la cartera mitad BTC y mitad oro cayo 44% y BTC
+  solo 72%). No dio un numero: hasta que lo de, siguen valiendo 30% y 50%.
+  Para el research con el motor de la Fase M decidio no filtrar por caida:
+  cada estrategia se reporta con su retorno y su caida
+  (`docs/research/PROPUESTA_EXPLORATORIO_2.md`, nota de arriba).
 - Estrategia concreta del sleeve agresivo (sale del research).
 - Como se formaliza el objetivo de cada sleeve: que significa "priorizar
   acierto" sin mirar la tasa de acierto sola (ROADMAP seccion 3), y si el

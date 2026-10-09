@@ -29,8 +29,12 @@ autoriza Santi en el chat, cada vez.
   `--no-ff`, y rama nueva desde `main` para el motor (propuesta:
   `fase_m-motor`). Preguntale en qué punto de eso está.
 - Suite: **no se corrió en esta sesión de nube** (solo cambiaron docs desde
-  `9168f68`). Última cifra conocida: 2055 verdes. Corréla en la PC antes de
-  tocar nada.
+  `9168f68`). Última cifra conocida: 2076 verdes al cerrar el exploratorio
+  (`CLAUDE.md`, sección 2). Corréla en la PC antes de tocar nada.
+- Los dos cierres del exploratorio (el de la PC, `cf15ca1` y `71c91b2`, y el
+  de la nube) ya están juntos en la rama de la nube, con un merge. Hubo dos
+  segundas pasadas del validador sobre el mismo commit: la oficial es la v0.2
+  (PC); la de la nube quedó como v0.2b.
 - Sin agentes corriendo ni reportes de gates sin transcribir.
 
 ## Qué leer antes de hacer nada
