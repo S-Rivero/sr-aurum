@@ -246,10 +246,19 @@ contrato, para y lo eleva antes de lanzar la tanda.
 
 ### CPU
 
-La regla general es un solo `pytest` a la vez y `-n 4` como máximo. En una
-tanda en paralelo, y solo ahí, pueden correr a la vez los tests livianos de
-cada agente (un archivo, sin `-n`). La suite completa sigue siendo una sola
-a la vez y la corre únicamente el PM.
+La regla general es un solo `pytest` a la vez. En una tanda en paralelo, y
+solo ahí, pueden correr a la vez los tests livianos de cada agente (un
+archivo, sin `-n`). La suite completa sigue siendo una sola a la vez y la
+corre únicamente el PM.
+
+**Cuántos núcleos (Santi, 2026-10-08).** Por defecto, 4 (`pytest -n 4`,
+`--procesos 4`): es lo que deja la PC usable para otra cosa. **El PM le
+pregunta a Santi cuántos asigna** al empezar un bloque de trabajo y antes de
+un cómputo largo (una calibración, las corridas, un `mutation-tester`); si no
+contesta o no está, 4. El tope son los hilos de la máquina menos dos (10 de
+12 en la PC de Santi): con todos ocupados la PC se frena, y por encima de los
+6 núcleos físicos la ganancia ya es chica. Los scripts con `--procesos` traen
+ese default y ese tope; no preguntan ellos, para poder correr desatendidos.
 
 ### Cuándo para el PM
 

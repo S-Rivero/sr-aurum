@@ -497,6 +497,22 @@ Donde se decide que se opera. Corre en paralelo al canario.
 - Tamano del tramo de evaluacion del walk-forward.
 - Como se paraleliza el sweep sin globals de proceso.
 - Umbral de aceptacion del Deflated Sharpe.
+- **Rendimiento: CPU, compilar o GPU** (nota del 2026-10-08, pedida por Santi
+  para tenerla en cuenta). Hoy todo corre en CPU y alcanza: un backtest del
+  exploratorio tarda del orden de un segundo y se reparten corridas entre
+  procesos. Medido sobre una corrida (4h, 5.800 velas, 250 trades): cerca de
+  tres cuartos del tiempo se van en las metricas (la curva de equity se rearma
+  muchas veces, sobre todo en el "CAGR al DD objetivo") y un cuarto en la
+  simulacion; son miles de operaciones chicas de pandas, no cuentas grandes.
+  Orden en que conviene buscar velocidad, si hace falta: (1) mas procesos;
+  (2) no recalcular (reusar la curva de equity, numpy en lugar de pandas para
+  piezas chicas); (3) compilar el recorrido vela por vela (por ejemplo con
+  numba), sin escribir un segundo motor; (4) GPU. La GPU recien tiene sentido
+  si los barridos pasan a cientos de miles de combinaciones evaluadas como
+  operaciones sobre matrices, o si entra un modelo de aprendizaje automatico;
+  la PC de Santi tiene una Radeon RX 6600 (AMD), y casi todas las librerias de
+  GPU de Python piden NVIDIA. Un motor aparte para GPU chocaria con la
+  invariante 6 (backtest y live comparten el codigo de decision).
 
 ### Criterios de aceptacion
 

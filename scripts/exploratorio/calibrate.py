@@ -46,7 +46,7 @@ largos sean los reales.
 USO
 ---
     python scripts/exploratorio/calibrate.py correr --crudo RUTA.json [--salida MD]
-        [--caminos 100] [--procesos 4] [--sin-cagr-dd]
+        [--caminos 100] [--procesos 4] [--sin-cagr-dd]     (procesos: 4 por defecto; tope, hilos - 2)
     python scripts/exploratorio/calibrate.py reporte --crudo RUTA.json [--salida MD]
     python scripts/exploratorio/calibrate.py alternativas --crudo RUTA.json [--salida MD]
 
@@ -67,6 +67,7 @@ import hashlib
 import json
 import math
 import multiprocessing as mp
+import os
 import statistics
 import sys
 import time
@@ -134,6 +135,11 @@ CELDA_REFERENCIA: Final = {"H2": (60, 25, 0.08), "H3": ((12, 26, 9), 50)}
 VARIANTE_REFERENCIA: Final = "both"
 K_CANDIDATOS: Final = (0.0, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 5.0)
 CAMINOS_CALIBRACION: Final = 40
+
+# Procesos: 4 por defecto (la PC sigue usable para otra cosa). El tope deja dos hilos libres para
+# el sistema; cuantos usar lo decide Santi en cada corrida (ORQUESTADOR_FASES.md, seccion 8, CPU).
+PROCESOS_DEFAULT: Final = 4
+PROCESOS_MAX: Final = max(1, (os.cpu_count() or 1) - 2)
 
 # Candidato de "eje casi inerte" (seccion 5): se reporta, no se aplica.
 CASI_INERTE: Final = 0.9
@@ -1216,7 +1222,12 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("--salida", type=Path, default=DEFAULT_SALIDA)
     c.add_argument("--caminos", type=int, default=CAMINOS)
     c.add_argument("--caminos-calibracion", type=int, default=CAMINOS_CALIBRACION)
-    c.add_argument("--procesos", type=int, default=4)
+    c.add_argument(
+        "--procesos",
+        type=int,
+        default=min(PROCESOS_DEFAULT, PROCESOS_MAX),
+        help=f"procesos en paralelo, de 1 a {PROCESOS_MAX} (los hilos de esta maquina menos dos)",
+    )
     c.add_argument("--mundos", nargs="+", choices=MUNDOS, default=list(MUNDOS))
     c.add_argument("--sin-cagr-dd", action="store_true", help="saltea el CAGR al DD objetivo")
     c.add_argument("--reanudar", action="store_true", help="sigue desde <crudo>.parcial.jsonl")
@@ -1238,8 +1249,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"reporte escrito en {args.salida}")
         return 0
     if args.cmd == "correr":
-        if not 1 <= args.procesos <= 4:
-            print("calibrate.py: --procesos entre 1 y 4", file=sys.stderr)
+        if not 1 <= args.procesos <= PROCESOS_MAX:
+            print(f"calibrate.py: --procesos entre 1 y {PROCESOS_MAX}", file=sys.stderr)
             return 2
         crudo = correr(args)
         args.crudo.write_text(json.dumps(crudo, ensure_ascii=True, allow_nan=False), encoding="utf-8")
