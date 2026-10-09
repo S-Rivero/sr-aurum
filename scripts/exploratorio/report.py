@@ -25,6 +25,18 @@ SUBCOMANDOS
     reporte   Paso 16. Escribe `docs/research/RESULTADO_EXPLORATORIO.md`.
               Recalcula los centros y falla si difieren de `centros.json`
               (que se commitea antes de correr la verificacion).
+    aprobadas --etapa {crossval,chicas}
+              Paso 15. Escribe `aprobadas_<etapa>.json`, con la forma de
+              `centros.json`: el centro de cada variante que sigue a esa etapa
+              y null en las demas. Es lo que `run.py` recibe en `--centros`
+              para la validacion cruzada y para las chicas. Sale del mismo
+              estado de cada variante con el que `reporte` arma el tablero
+              (`evaluate_states`): `crossval`, las de la familia del oro cuyo
+              tablero cumple los otros cinco criterios; `chicas`, las que
+              pasaron en las grandes (`decision.variant_passes`). Una variante
+              todavia pendiente (le falta la validacion cruzada u otra
+              corrida) es error: no se la da por aprobada ni por caida. Falla,
+              como `reporte`, si los centros difieren de `centros.json`.
 
 Las rutas son argumentos; los defaults son los de `docs/`. Lo que todavia no
 existe (verificacion, chicas, validacion cruzada) figura en el reporte como "no
@@ -91,6 +103,8 @@ ZERO_HASH = "0" * 64
 
 STAGES = ("descubrimiento", "verificacion", "sensibilidad", "chicas", "crossval")
 COUNTED_STAGES = ("descubrimiento", "verificacion", "chicas", "crossval")
+# Las etapas que corren solo para las variantes aprobadas (paso 15), en ese orden.
+APROBADAS_ETAPAS = ("crossval", "chicas")
 BENCH_ORDER = ("50_50", "bh_oro", "bh_btc", "cripto_eq", "sp500", "letras", "trivial", "solo_filtro")
 EQUITY_BLOCKS = ("total", "long", "short", "long_sin_funding")
 FUNDING_FREE = "long_sin_funding"
@@ -630,14 +644,28 @@ def small_instruments(prereg_path: Path) -> list[str]:
     return list(yaml.safe_load(prereg_path.read_text(encoding="utf-8"))["chicas"]["instrumentos"])
 
 
+def _crossval_rows(board: list[CriterionResult]) -> list[CriterionResult]:
+    return [r for r in board if r.criterio == 5 and r.instrumento in (CROSSVAL_SERIES, CROSSVAL_VOTES)]
+
+
+def holds_other_five(board: list[CriterionResult]) -> bool:
+    """
+    El tablero es de la familia del oro (trae las filas de la validacion cruzada)
+    y cumple los otros cinco criterios en el oro: pasan todas las filas que no
+    son de la validacion cruzada. Es lo que habilita a correrla (seccion 5,
+    "Tablero completo").
+    """
+    cross = _crossval_rows(board)
+    rest = [r for r in board if r not in cross]
+    return bool(cross) and all(r.estado == PASA for r in rest)
+
+
 def awaiting_crossval(board: list[CriterionResult]) -> bool:
     """
     H1 cumple los otros cinco criterios en el oro y la validacion cruzada todavia
     no se corrio: el tablero no dice "no pasa", dice que falta (pendiente).
     """
-    cross = [r for r in board if r.criterio == 5 and r.instrumento in (CROSSVAL_SERIES, CROSSVAL_VOTES)]
-    rest = [r for r in board if r not in cross]
-    return bool(cross) and all(r.estado == NO_CORRIDO for r in cross) and all(r.estado == PASA for r in rest)
+    return holds_other_five(board) and all(r.estado == NO_CORRIDO for r in _crossval_rows(board))
 
 
 def evaluate_states(
@@ -1616,13 +1644,29 @@ def centers_payload(centers: dict) -> dict:
     return {f"{f}/{v}": (None if c is None else json.loads(json.dumps(c))) for (f, v), c in centers.items()}
 
 
+def write_centers(path: Path, payload: dict) -> None:
+    """La forma de `centros.json`, una entrada por linea: {"H2/long": [30, 25, 0.08], ...}."""
+    body = ",\n".join(f"  {json.dumps(k)}: {json.dumps(v)}" for k, v in payload.items())
+    path.write_bytes(("{\n" + body + "\n}\n").encode("utf-8"))
+
+
+def checked_centers(lines: list[dict], prereg: Preregistro, centros: Path) -> dict:
+    """Los centros recalculados; `ValueError` si difieren de los commiteados en `centros`."""
+    centers = choose_centers(lines, prereg)
+    if centros.is_file():
+        committed = json.loads(centros.read_text(encoding="utf-8"))
+        if committed != centers_payload(centers):
+            raise ValueError(f"los centros recalculados no coinciden con {centros}")
+    else:
+        print(f"aviso: no existe {centros}; los centros se recalcularon sin compararlos", file=sys.stderr)
+    return centers
+
+
 def cmd_centros(args: argparse.Namespace) -> None:
     prereg = load_preregistro(args.prereg)
     lines, _ = read_registro(args.registro)
     payload = centers_payload(choose_centers(lines, prereg))
-    # Una entrada por linea: {"H2/long": [30, 25, 0.08], ...}.
-    body = ",\n".join(f"  {json.dumps(k)}: {json.dumps(v)}" for k, v in payload.items())
-    args.salida.write_bytes(("{\n" + body + "\n}\n").encode("utf-8"))
+    write_centers(args.salida, payload)
     print(f"centros escritos en {args.salida}")
     for key, center in payload.items():
         print(f"  {key}: {center}")
@@ -1631,18 +1675,61 @@ def cmd_centros(args: argparse.Namespace) -> None:
 def cmd_reporte(args: argparse.Namespace) -> None:
     prereg = load_preregistro(args.prereg)
     lines, meta = read_registro(args.registro)
-    centers = choose_centers(lines, prereg)
-    if args.centros.is_file():
-        committed = json.loads(args.centros.read_text(encoding="utf-8"))
-        if committed != centers_payload(centers):
-            raise ValueError(f"los centros recalculados no coinciden con {args.centros}")
-    else:
-        print(
-            f"aviso: no existe {args.centros}; los centros se recalcularon sin compararlos", file=sys.stderr
-        )
+    centers = checked_centers(lines, prereg, args.centros)
     text = build_report(lines, meta, prereg, args.prereg, Trades(args.trades), centers)
     args.salida.write_bytes(text.encode("utf-8"))
     print(f"reporte escrito en {args.salida} ({len(text.splitlines())} lineas)")
+
+
+def approved(states: list[VariantState], prereg: Preregistro, etapa: str) -> dict:
+    """
+    Paso 15: el centro de cada variante que sigue a `etapa` y `None` en las demas.
+
+    No decide nada: lee el estado que `evaluate_states` arma para el tablero.
+    `crossval`: las variantes de `prereg.crossval_family` con centro cuyo tablero
+    cumple los otros cinco criterios en el oro (`holds_other_five`, lo mismo que
+    las marca "pendiente" mientras la validacion cruzada no se corrio). `chicas`:
+    las que pasaron en las grandes (`VariantState.passes`, de
+    `decision.variant_passes`). Una variante con centro cuyo estado todavia no
+    se puede decir (en `chicas`, cualquier pendiente; en `crossval`, una de la
+    familia del oro sin tablero) es `ValueError`: no se la da por aprobada ni
+    por caida.
+    """
+    if etapa not in APROBADAS_ETAPAS:
+        raise ValueError(f"etapa {etapa!r} no es una de {APROBADAS_ETAPAS}")
+    out: dict[tuple[str, str], Cell | None] = {}
+    pending = []
+    for st in states:
+        follows: bool | None = False
+        if st.center is not None:
+            if etapa == "chicas":
+                follows = st.passes
+            elif st.familia == prereg.crossval_family:
+                follows = None if st.board is None else holds_other_five(st.board)
+        if follows is None:
+            pending.append(f"{st.familia}/{st.variante} ({st.error})")
+        out[(st.familia, st.variante)] = st.center if follows else None
+    if pending:
+        raise ValueError(
+            f"aprobadas --etapa {etapa}: hay variantes pendientes, que no se dan por aprobadas ni por "
+            f"caidas: {'; '.join(pending)}. Hay que correr lo que falta y volver a pedirlas"
+        )
+    return out
+
+
+def cmd_aprobadas(args: argparse.Namespace) -> None:
+    prereg = load_preregistro(args.prereg)
+    lines, _ = read_registro(args.registro)
+    centers = checked_centers(lines, prereg, args.centros)
+    states = evaluate_states(lines, prereg, centers, small_instruments(args.prereg))
+    payload = centers_payload(approved(states, prereg, args.etapa))
+    salida = args.salida or EXPLORATORIO / f"aprobadas_{args.etapa}.json"
+    write_centers(salida, payload)
+    print(f"aprobadas para {args.etapa} escritas en {salida}")
+    for key, center in payload.items():
+        print(f"  {key}: {center}")
+    if not any(center is not None for center in payload.values()):
+        print(f"aviso: ninguna variante sigue a {args.etapa}", file=sys.stderr)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1651,6 +1738,7 @@ def main(argv: list[str] | None = None) -> int:
     for name, default_out, fn in (
         ("centros", DEFAULT_CENTROS, cmd_centros),
         ("reporte", DEFAULT_SALIDA, cmd_reporte),
+        ("aprobadas", None, cmd_aprobadas),  # por defecto, aprobadas_<etapa>.json
     ):
         p = sub.add_parser(name)
         p.add_argument("--registro", type=Path, default=DEFAULT_REGISTRO)
@@ -1658,7 +1746,10 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument("--salida", type=Path, default=default_out)
         if name == "reporte":
             p.add_argument("--trades", type=Path, default=DEFAULT_TRADES)
+        if name in ("reporte", "aprobadas"):
             p.add_argument("--centros", type=Path, default=DEFAULT_CENTROS)
+        if name == "aprobadas":
+            p.add_argument("--etapa", required=True, choices=APROBADAS_ETAPAS)
         p.set_defaults(fn=fn)
     args = parser.parse_args(argv)
     try:
