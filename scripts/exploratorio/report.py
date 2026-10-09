@@ -798,6 +798,20 @@ def failing(board: list[CriterionResult]) -> list[tuple[int, str, str, float | N
 # ---------------------------------------------------------------------------
 
 
+# Lo que la enmienda v0.6 (seccion 0.1 del plan) pide declarar junto a la conclusion. Texto fijo:
+# no depende del resultado ni cambia ninguna regla.
+AMENDMENT_DECLARATIONS = (
+    "Declaraciones de la enmienda v0.6 (seccion 0.1 del plan: familias H6 y H7), que acompañan a la "
+    "conclusion cualquiera sea:",
+    "",
+    "- **Parentesco.** H6 y H7 son de tendencia sobre BTC y ETH, como H2: si una pasa es probable que las "
+    "otras tambien.",
+    "- **Lo que la calibracion no cubre.** La calibracion sintetica del paso 11c midio solo H2 y H3. Con "
+    "siete familias en lugar de cinco hay mas chances de que alguna pase sin edge, y cuanto mas no esta "
+    "medido.",
+)
+
+
 def section_conclusion(states: list[VariantState], prereg: Preregistro) -> list[str]:
     passed = {f: [s.variante for s in states if s.familia == f and s.passes is True] for f in FAMILIAS}
     result = decision.conclusion(passed)
@@ -848,7 +862,7 @@ def section_conclusion(states: list[VariantState], prereg: Preregistro) -> list[
         prios = {s.variante: s.prioridad for s in states if s.familia == f}
         families.append(f"{f}: " + (decision.family_priority(prios) if all(prios.values()) else "pendiente"))
     out.append("- Prioridad por familia (la de su mejor variante): " + "; ".join(families) + ".")
-    return [*out, ""]
+    return [*out, "", *AMENDMENT_DECLARATIONS, ""]
 
 
 def section_tablero(states: list[VariantState], prereg: Preregistro) -> list[str]:
