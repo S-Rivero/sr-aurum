@@ -134,7 +134,10 @@ los agentes implementadores. Corto: la memoria del proyecto ya lo tiene.>
 ## Donde se guarda
 
 `PROMPT_RELEVO.md`, en la raiz del repo. Local: no se commitea ni se stagea
-nunca (los `PROMPT_*.md` de la raiz son de Santi y quedan fuera de git).
+nunca (los `PROMPT_*.md` de la raiz son de Santi y quedan fuera de git). Esta
+en `.gitignore` a proposito: el runner del exploratorio se niega a correr con
+cualquier archivo sin trackear, y un relevo suelto lo frenaba. Si aparece otro
+`PROMPT_*.md` sin trackear en la raiz, avisale a Santi antes de una corrida.
 
 Si ya existe uno, leelo antes de pisarlo: puede tener algo que seguia pendiente
 y que esta conversacion no menciono. Lo que siga vigente pasa al nuevo; despues

@@ -32,7 +32,7 @@ la enmienda v0.6 y de D1 a D3. El HEAD es el commit de este archivo.
 
 - Rama `exploratorio-post_fase_1`, igual que `origin/exploratorio-post_fase_1`
   (`git status`, `git log --oneline -30`). Sin worktrees ni agentes corriendo.
-- **Suite: 2033 verdes, sin rojos** (1977 al cerrar la tanda 3). `ruff` limpio (con worktrees en
+- **Suite: 2055 verdes, sin rojos** (1977 al cerrar la tanda 3). `ruff` limpio (con worktrees en
   `.claude/worktrees`: `ruff check . --exclude .claude/worktrees`).
 - Tandas 0 y 1: como en el relevo anterior (`git log` hasta `b3bfd4f`).
 - **Paso 9e** (arreglos de la tanda 1, plan `PLAN_ARREGLOS_TANDA1.md`):
@@ -69,7 +69,15 @@ la enmienda v0.6 y de D1 a D3. El HEAD es el commit de este archivo.
   octubre de 2025).
 - **Protocolo:** `31bd066`, `ORQUESTADOR_FASES.md` sección 8 con el modo de
   trabajo sin frenar por paso y las lecciones de las tandas.
-- **Suite: 2033 verdes.** Comprobación punta a punta del PM: el camino 7 de
+- **Núcleos:** `c1229e5` (`calibrate.py --procesos` de 1 a los hilos menos
+  dos, 4 por defecto; la regla del PM, en `ORQUESTADOR_FASES.md`, sección 8).
+- **Ventanas de SOL y XRP:** `16b0bf3` (`chicas.inicio`: SOL 2021-03-01, XRP
+  2020-09-01). El pre-registro está completo.
+- **Paso 2c** (`1bfd873`, `61cd788`, `f5507bc`): `sync --completar-mensuales`
+  completa con los diarios los dumps mensuales incompletos (SOL y XRP perp,
+  2022-02 y 2022-04). Gate `security-reviewer` sobre `f5507bc`: ver
+  `docs/reportes_agentes/security-reviewer/`. Lo corre Santi, después del gate.
+- **Suite: 2055 verdes** al integrar `f5507bc`. Comprobación punta a punta del PM: el camino 7 de
   `edge_10` de la calibración, corrido de cero en la PC con el código de hoy,
   da lo guardado en el crudo de la nube (76 filas del tablero, diferencia
   máxima 4e-15) salvo el umbral del criterio 2, que es la mitad.
@@ -94,7 +102,7 @@ ruff check . && ruff format --check .
 pytest -p no:cacheprovider
 ```
 
-Tienen que dar **2033 verdes, sin rojos**, y `ruff` limpio **antes de tocar
+Tienen que dar **2055 verdes, sin rojos**, y `ruff` limpio **antes de tocar
 nada**. Si falla otra cosa, pará
 y reportá: no arregles el entorno improvisando versiones. El lock existe para
 que una suite verde signifique lo mismo en todos lados.
@@ -188,13 +196,13 @@ con dos medias" y H7 "cruce de medias en cripto".
 
 ## Pendientes para la PC de Santi (checklist)
 
-1. **Paso 3**: Santi corre `python -m sr_aurum.data sync`, `funding` y
-   `external` (el 2026-10-08 tenía el `sync` corriendo). Un hueco sin explicar
-   en lo nuevo de SOL y XRP se explica antes de seguir. Las revisiones del IPC
-   pueden dar `ExternalConflict`: esperable (V2). **Toda etapa del runner
-   necesita `fred:CPIAUCSL` en `external.db`**: sin `external`, no corre nada.
-2. **Ventanas de SOL y XRP** (segundo commit del paso 10): `chicas.inicio` en
-   `config/research/exploratorio.yaml`, con la regla de 1.3 sobre lo bajado.
+1. **Paso 3**: hecho el 2026-10-08 (`sync`, `funding`, `external`). Falta que
+   Santi corra `python -m sr_aurum.data sync --completar-mensuales` (después
+   del gate del paso 2c) para cerrar los cinco días de SOL y XRP perp. **Toda
+   etapa del runner necesita `fred:CPIAUCSL` en `external.db`** (ya está).
+2. **El runner exige el árbol limpio**, sin archivos sin trackear:
+   `PROMPT_RELEVO.md` está en `.gitignore`; cualquier otro `PROMPT_*.md` suelto
+   en la raíz lo frena.
 3. Las corridas, pasos 12 a 16, con Santi presente. El runner tiene sus reglas
    (`DECISIONES_TANDA2.md`, sección 2): el paso 12 es una sola invocación de
    `benchmark` sin `--familia`, y conviene anotar el último hash del registro

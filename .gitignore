@@ -46,3 +46,9 @@ htmlcov/
 Thumbs.db
 .vscode/
 .idea/
+
+# === Relevo local del orquestador ===
+# Lo escribe el skill relevo-orquestador y no se commitea. Ignorado para que el
+# runner del exploratorio, que exige el arbol limpio, no lo vea como suciedad.
+# PROMPT_RELEVO_NUBE.md si esta versionado: no lo alcanza esta regla.
+/PROMPT_RELEVO.md
