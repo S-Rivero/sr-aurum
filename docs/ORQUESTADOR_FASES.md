@@ -269,6 +269,54 @@ se invoca sobre la rama de la fase, con el rango de commits ya integrado.
 Si el diseño pide un gate para un frente (por ejemplo `security-reviewer`
 para uno que toca red), corre apenas ese frente quedó integrado.
 
+### Avanzar sin frenar por paso (Santi, 2026-10-08)
+
+Vale en la nube y en la PC de Santi, **solo con un plan aprobado**: "que haga
+todo lo que pueda mientras no haya bloqueantes o rediseños".
+
+- **El PM no espera un OK después de cada paso ni de cada tanda.** Lanza los
+  frentes que no comparten archivos, integra lo verde, lanza la tanda
+  siguiente y reporta lo integrado con la tabla de siempre. Santi puede estar
+  haciendo otra cosa (por ejemplo, las descargas del paso de datos).
+- **Lo que sigue frenando:** una decisión que es de Santi (las de `CLAUDE.md`
+  sección 10 y las consultas que un diseño o un frente dejan abiertas), un
+  REDISEÑO o BLOQUEANTE de un gate, un fallo o una consulta (frena ese frente,
+  no los demás), el holdout, PR, merge, instalar y bajar archivos. El PM junta
+  las decisiones pendientes y las pregunta cortas, con su recomendación, sin
+  parar lo que no depende de ellas.
+- **Los `git push` los hace Santi.** Es su control de qué quedó commiteado. El
+  PM commitea local y lo dice una vez, al reportar; no lo repite en cada
+  mensaje y pushea solo si Santi se lo pide.
+- **Las descargas a `data/` las corre Santi**, con los comandos que le pasa el
+  PM. Pueden correr mientras los agentes trabajan: los worktrees no tienen
+  `data/` y ningún frente de construcción toca el código de datos.
+- **Modelo y exigencia por agente.** El PM los elige por frente para bajar
+  costo: el modelo más capaz donde se decide el resultado (motor, métricas,
+  decisión, pre-registro, runner, calibración) y uno más liviano donde el
+  procedimiento ya está escrito (un arreglo puntual, un indicador con su
+  skill, un reporte que solo muestra). Los gates, en el más capaz. El PM dice
+  en su reporte qué usó en cada frente.
+
+### Lecciones de las tandas del exploratorio
+
+- **Los worktrees que crea la herramienta de agentes arrancan parados en
+  `main`.** El PM los crea él, con `git worktree add` desde la punta de la
+  rama de la fase, en `.claude/worktrees/<frente>`, y le da la ruta al agente.
+- **Con worktrees ahí adentro, `ruff` se corre con
+  `--exclude .claude/worktrees`.**
+- **Un contrato que el diseño no fija lo escribe el PM en el diseño antes de
+  lanzar los frentes que lo comparten**, y lo reporta. Son nombres y formas,
+  no decisiones.
+- **Los agentes reportan "consultas" que a veces son lecturas del contrato.**
+  El PM las separa antes de elevarlas: frena lo que es duda, informa lo demás.
+- **Un reinicio del proceso del PM pierde los reportes de agentes en vuelo:**
+  el trabajo se verifica contra el worktree. Un reinicio de la máquina mata
+  los procesos largos: el cómputo largo guarda a medida que avanza y se
+  retoma (skill `planificar-tramos`).
+- **Los resultados crudos de un cómputo largo se guardan donde sobrevivan a la
+  sesión** y se anota su sha256. El crudo de la calibración del exploratorio
+  quedó solo en la máquina de nube y hubo que recuperarlo a mano.
+
 ### Riesgos conocidos
 
 - **Contrato mal congelado:** obliga a retrabajo en los dos frentes que lo
