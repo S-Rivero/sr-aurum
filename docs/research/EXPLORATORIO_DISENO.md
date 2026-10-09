@@ -711,6 +711,21 @@ construye.
 | Paso 10 en dos commits | En la nube, G hace todo el paso 10 menos las ventanas de SOL y XRP (chicas). Las completa un commit chico en la PC, despues del paso 3, con la regla de 1.3. Solo las usa el paso 15 |
 | Modelo por agente | El PM elige modelo y exigencia por frente para bajar costo: Opus alta en lo que decide el resultado (motor, metricas, decision, pre-registro, runner, calibracion), Sonnet donde el procedimiento ya esta escrito (V1, SMA, benchmarks, reporte). Los gates, en Opus |
 
+**Ajuste de datos (Santi, 2026-10-08, despues de bajar la historia del paso 3).**
+El `sync` dejo cuatro huecos de dias enteros en lo nuevo: en `usdm_perp`
+SOLUSDT y XRPUSDT faltan 2022-02-26 a 2022-02-28 y 2022-04-01 a 2022-04-02.
+Causa: los dumps mensuales de esos dos meses estan incompletos; los cinco dias
+existen como dumps diarios con su `.CHECKSUM` (comprobado en el listado de Data
+Vision). Santi eligio completarlos (opcion A) en vez de declararlos.
+
+| Paso | Contenido | Archivos | Test que lo cubre | Gate |
+|---|---|---|---|---|
+| 2c | **`sync` completa un mensual incompleto con los diarios.** Para cada mes cuyo dump mensual esta ingerido, si la serie no tiene ninguna vela en un dia UTC entero de ese mes (dentro de `[since, fin)`), se pide el dump diario de ese dia por el mismo camino de siempre (`fetch_dump` con checksum, `parse_klines`, `insert_candles`, `ingest_log`, cuarentena). Solo dias enteros: un hueco parcial (las paradas del spot) no pide nada. Un diario que no existe (404) queda en `missing_404` y el hueco sigue; un conflicto de vela o un checksum que no coincide siguen siendo error. Es idempotente: un diario ya ingerido no se vuelve a pedir. El reporte suma que dias se completaron | `src/sr_aurum/data/download.py`, `src/sr_aurum/data/candles.py` (la consulta de dias con velas), `src/sr_aurum/data/cli.py` (la linea del reporte), y sus tests | `tests/test_data_download.py` y `tests/test_data_candles.py`, contra el servidor de loopback | `security-reviewer` sobre el commit integrado, **antes** de que Santi vuelva a correr `sync` |
+
+Despues del 2c Santi corre `sync` otra vez y el reporte de huecos no puede
+mostrar ninguno sin explicar anterior al corte. Solo lo usa el paso 15
+(chicas); los pasos 12 a 14b no dependen de SOL ni de XRP.
+
 ## 7. Formato de `RESULTADO_EXPLORATORIO.md`
 
 | # | Seccion | Contenido |
