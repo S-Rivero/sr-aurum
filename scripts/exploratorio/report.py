@@ -768,15 +768,26 @@ def labelled(board: list[CriterionResult]) -> list[tuple[CriterionResult, str]]:
     return out
 
 
+def shown(st: VariantState, row: CriterionResult) -> tuple[float | None, float | None, float | None]:
+    """
+    Valor, umbral y margen de una fila como los muestra el reporte, en la tabla
+    del tablero y en la linea "No pasa:". El criterio 6 va en bps por lado (el
+    tablero lo trae como fraccion), sin valor ni margen si el instrumento no
+    tuvo trades.
+    """
+    valor, umbral, margen = row.valor, row.umbral, row.margen
+    if row.criterio == 6:
+        valor, umbral, margen = bps(valor), bps(umbral), bps(margen)
+        instruments = (st.inputs or {}).get("instrumentos", {})
+        if row.instrumento in instruments and instruments[row.instrumento]["n_trades"] == 0:
+            valor = margen = None
+    return valor, umbral, margen
+
+
 def board_rows(st: VariantState, board: list[CriterionResult]) -> list[list]:
     rows = []
-    zero_trades = {n for n, m in (st.inputs or {}).get("instrumentos", {}).items() if m["n_trades"] == 0}
     for row, label in labelled(board):
-        valor, umbral, margen = row.valor, row.umbral, row.margen
-        if row.criterio == 6:
-            valor, umbral, margen = (None if v is None else v * 1e4 for v in (valor, umbral, margen))
-            if row.instrumento in zero_trades:
-                valor = margen = None
+        valor, umbral, margen = shown(st, row)
         rows.append(
             [
                 f"{st.familia}/{st.variante}",
@@ -795,9 +806,10 @@ def board_rows(st: VariantState, board: list[CriterionResult]) -> list[list]:
 BOARD_HEADERS = ["Variante", "Crit", "Instrumento", "Comparacion", "Valor", "Umbral", "Margen", "Estado"]
 
 
-def failing(board: list[CriterionResult]) -> list[tuple[int, str, str, float | None]]:
+def failing(st: VariantState, board: list[CriterionResult]) -> list[tuple[int, str, str, float | None]]:
+    """Las filas que no pasan: criterio, instrumento, comparacion y margen, el de la tabla (`shown`)."""
     return [
-        (r.criterio, r.instrumento or "-", label, r.margen)
+        (r.criterio, r.instrumento or "-", label, shown(st, r)[2])
         for r, label in labelled(board)
         if r.estado == NO_PASA
     ]
@@ -839,7 +851,7 @@ def section_conclusion(states: list[VariantState], prereg: Preregistro) -> list[
     tumban: Counter = Counter()
     for s in evaluated:
         if not s.passes:
-            tumban.update({c for c, *_ in failing(s.board)})
+            tumban.update({c for c, *_ in failing(s, s.board)})
     out.append(
         f"- Por que: pasan {len(winners)} de {len(states)} variantes en las grandes; "
         f"{len(sin_centro)} sin centro ({', '.join(sin_centro) or 'ninguna'}); "
@@ -920,7 +932,7 @@ def section_tablero(states: list[VariantState], prereg: Preregistro) -> list[str
         out += table(BOARD_HEADERS, board_rows(s, s.board))
         if s.error:
             out += [f"**Pendiente:** {s.error}.", ""]
-        lost = failing(s.board)
+        lost = failing(s, s.board)
         if lost:
             out.append(
                 "No pasa: "
