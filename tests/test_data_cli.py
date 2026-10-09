@@ -20,7 +20,7 @@ from sr_aurum.data.download import DumpRef
 from sr_aurum.data.schema import open_external_db, open_market_db
 
 from .conftest import EXTERNAL_FIXTURES
-from .test_data_download import FakeHttp, _checksum, _serve
+from .test_data_download import FakeHttp, _checksum, _serve, _serve_month
 from .test_data_funding import FakeFapi, _payload
 
 _CLOCK = lambda: datetime(2024, 3, 1, 10, 0, tzinfo=UTC)  # noqa: E731  hoy UTC = 2024-03-01
@@ -289,6 +289,69 @@ def test_default_raw_dirs():
     parser = build_parser()
     assert parser.parse_args(["sync"]).raw == DEFAULT_RAW == "data/raw"
     assert parser.parse_args(["external"]).raw == DEFAULT_EXTERNAL_RAW == "data/external/raw"
+
+
+# ---------------------------------------------------------------------------
+# sync --completar-mensuales (paso 2c)
+# ---------------------------------------------------------------------------
+
+
+def _january_with_a_hole() -> tuple[dict, str]:
+    """Enero sin el dia 5 (con su diario publicado) y un febrero entero, ambos realistas."""
+    routes: dict = {}
+    _serve_month(routes, "2024-01", absent=(5,))
+    _serve_month(routes, "2024-02")
+    _serve(routes, DumpRef("spot", "PAXGUSDT", "klines", "1m", "2024-01-05", "daily"))
+    return routes, "PAXGUSDT-1m-2024-01-05.zip"
+
+
+def test_cli_sync_has_the_completar_mensuales_option_off_by_default():
+    parser = build_parser()
+    assert parser.parse_args(["sync"]).completar_mensuales is False
+    assert parser.parse_args(["sync", "--completar-mensuales"]).completar_mensuales is True
+
+
+def test_cli_sync_with_completar_mensuales_fills_the_day_and_names_it(files):
+    routes, daily = _january_with_a_hole()
+    out = io.StringIO()
+    code = main(_sync_args(files, "--completar-mensuales"), http=FakeHttp(routes), clock=_CLOCK, out=out)
+    text = out.getvalue()
+    assert code == 0
+    assert "3 archivos nuevos" in text and ", 1 dias completados con diarios; serie" in text
+    assert f"    completado con diario: {daily}" in text
+    conn = open_market_db(files["db"], read_only=True)
+    try:
+        # enero: 30 dias de 2 velas del mensual + 3 del diario; febrero: 29 dias de 2 velas
+        assert conn.execute("SELECT count(*) FROM candles").fetchone()[0] == 60 + 3 + 58
+    finally:
+        conn.close()
+
+
+def test_cli_sync_without_the_option_changes_nothing(files):
+    """Sin la opcion: ni un diario pedido, ni una linea nueva, y la linea principal de siempre."""
+    routes, daily = _january_with_a_hole()
+    http = FakeHttp(routes)
+    out = io.StringIO()
+    assert main(_sync_args(files), http=http, clock=_CLOCK, out=out) == 0
+    text = out.getvalue()
+    assert not any("2024-01-05" in url for url in http.calls)
+    assert "completado" not in text and daily not in text
+    assert "2 archivos nuevos, 0 ya ingeridos" in text
+    assert "0 velas en cuarentena; serie" in text
+    conn = open_market_db(files["db"], read_only=True)
+    try:
+        assert conn.execute("SELECT count(*) FROM candles").fetchone()[0] == 60 + 58
+    finally:
+        conn.close()
+
+
+def test_cli_sync_with_the_option_but_nothing_to_complete_prints_the_usual_line(files):
+    routes: dict = {}
+    _serve_month(routes, "2024-01")
+    _serve_month(routes, "2024-02")
+    out = io.StringIO()
+    assert main(_sync_args(files, "--completar-mensuales"), http=FakeHttp(routes), clock=_CLOCK, out=out) == 0
+    assert "completado" not in out.getvalue() and "dias completados" not in out.getvalue()
 
 
 # ---------------------------------------------------------------------------

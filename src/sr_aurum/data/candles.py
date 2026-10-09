@@ -18,6 +18,7 @@ import re
 import sqlite3
 from collections.abc import Iterator, Sequence
 from dataclasses import astuple, dataclass, fields
+from datetime import date
 from decimal import ROUND_HALF_EVEN, Context, Decimal, Inexact, InvalidOperation
 from typing import Final
 
@@ -339,3 +340,35 @@ def series_bounds(conn: sqlite3.Connection, venue: str, symbol: str) -> tuple[in
         (venue, symbol, BASE_TF),
     ).fetchone()
     return None if row[0] is None else (row[0], row[1])
+
+
+_EPOCH: Final = date(1970, 1, 1)
+_DAY_MS: Final = 86_400_000
+_DAY_PROBE_SQL: Final = (
+    f"SELECT 1 FROM candles WHERE venue = ? AND symbol = ? AND timeframe = '{BASE_TF}' "
+    "AND ts_ms >= ? AND ts_ms < ? LIMIT 1"
+)
+
+
+def days_with_candles(
+    conn: sqlite3.Connection, venue: str, symbol: str, start_day: date, end_day: date
+) -> set[date]:
+    """
+    Los dias UTC de `[start_day, end_day)` en que la serie tiene AL MENOS una vela.
+
+    Un dia por consulta, con `LIMIT 1` sobre la clave (venue, symbol, timeframe,
+    ts_ms): cada una es una busqueda en el indice, no un recorrido de las 1440
+    velas del dia. Un mes cuesta ~30 busquedas aunque la tabla tenga decenas de
+    millones de filas. Esta pensada para rangos de un mes; un rango de anios
+    hace una consulta por dia.
+    """
+    if start_day > end_day:
+        raise ValueError(f"start_day {start_day} posterior a end_day {end_day}")
+    found: set[date] = set()
+    n_days = (end_day - start_day).days
+    for offset in range(n_days):
+        day = date.fromordinal(start_day.toordinal() + offset)
+        lo = (day - _EPOCH).days * _DAY_MS
+        if conn.execute(_DAY_PROBE_SQL, (venue, symbol, lo, lo + _DAY_MS)).fetchone() is not None:
+            found.add(day)
+    return found

@@ -5,6 +5,7 @@ por un Fetcher falso, y `urlopen_fetcher` se prueba con `urlopen` reemplazado.
 
 from __future__ import annotations
 
+import calendar
 import hashlib
 import io
 import urllib.error
@@ -16,7 +17,7 @@ from pathlib import Path
 import pytest
 
 import sr_aurum.data.download as dl
-from sr_aurum.data.candles import SCALE
+from sr_aurum.data.candles import SCALE, CandleConflict, days_with_candles
 from sr_aurum.data.download import (
     ChecksumMismatch,
     DumpFormatError,
@@ -2351,3 +2352,206 @@ def test_agg_trades_without_published_checksum_is_listed_unverified(tmp_path):
     rep = _fetch_agg(raw, http, today=date(2024, 2, 1))
     assert http.calls == [_agg("2024-01").checksum_url]
     assert (rep.downloaded, rep.cached, rep.unverified) == ([], 1, [_agg("2024-01").filename])
+
+
+# ---------------------------------------------------------------------------
+# Paso 2c: `complete_months` completa un mensual incompleto con los diarios
+# ---------------------------------------------------------------------------
+
+_JAN = date(2024, 1, 1)
+_PER_DAY = 2  # velas por dia "presente" en el mensual realista
+
+
+def _day_start_ms(day: date) -> int:
+    return (day - date(1970, 1, 1)).days * 86_400_000
+
+
+def _serve_month(
+    routes: dict, period: str = "2024-01", *, absent: tuple[int, ...] = (), at_close: tuple[int, ...] = ()
+) -> DumpRef:
+    """
+    Mensual realista: `_PER_DAY` velas a medianoche en cada dia del mes, SALVO
+    los de `absent`, que no traen ninguna (el dump incompleto de Data Vision), y
+    los de `at_close`, que traen solo la vela de las 23:59 (un hueco parcial, no
+    un dia entero). El `_serve` de siempre da 3 velas del dia 1 y nada mas.
+    """
+    ref = _m(period)
+    first = date.fromisoformat(period + "-01")
+    lines: list[str] = []
+    for n in range(1, calendar.monthrange(first.year, first.month)[1] + 1):
+        t = _day_start_ms(first.replace(day=n))
+        if n in absent:
+            continue
+        if n in at_close:
+            lines.append(_row_at(t + 1439 * 60_000))
+        else:
+            lines.extend(_row_at(t + i * 60_000) for i in range(_PER_DAY))
+    data = _zip(ref.filename, lines)
+    routes[ref.url], routes[ref.checksum_url] = data, _checksum(data, ref.filename)
+    return ref
+
+
+def _sync_c(conn, raw, http, *, complete_months=True, today=date(2024, 2, 1), progress=None):
+    """Enero de 2024 (un solo mensual en el plan), con la reparacion encendida salvo que se apague."""
+    return sync_symbol(
+        conn,
+        venue="spot",
+        symbol="PAXGUSDT",
+        since=_JAN,
+        until=None,
+        raw_dir=raw,
+        http=http,
+        today=today,
+        progress=progress,
+        complete_months=complete_months,
+    )
+
+
+def _january_days(conn) -> set[date]:
+    return days_with_candles(conn, "spot", "PAXGUSDT", _JAN, date(2024, 2, 1))
+
+
+def _gap_routes(absent: tuple[int, ...] = (5, 6, 7), served: tuple[int, ...] | None = None) -> dict:
+    """Enero sin los dias `absent` y, de ellos, los diarios `served` publicados (todos por defecto)."""
+    routes: dict = {}
+    _serve_month(routes, absent=absent)
+    for n in absent if served is None else served:
+        _serve(routes, _d(f"2024-01-{n:02d}"))
+    return routes
+
+
+def test_complete_months_fills_the_whole_days_a_monthly_lacks(market, tmp_path):
+    lines: list[str] = []
+    rep = _sync_c(market, tmp_path / "raw", FakeHttp(_gap_routes()), progress=lines.append)
+    names = [f"PAXGUSDT-1m-2024-01-0{n}.zip" for n in (5, 6, 7)]
+    assert rep.completed_days == names
+    assert rep.missing_404 == []
+    assert (rep.fetched, rep.skipped_cached) == (4, 0)
+    assert rep.inserted == 28 * _PER_DAY + 3 * 3  # el mensual con 28 dias, mas 3 velas por diario
+    assert _january_days(market) == {_JAN.replace(day=n) for n in range(1, 32)}
+    logged = [r[0] for r in market.execute("SELECT filename FROM ingest_log ORDER BY id")]
+    assert logged == ["PAXGUSDT-1m-2024-01.zip", *names]
+    # los diarios de completado llevan el numero del mes en el progreso y el estado de siempre
+    head = "  spot PAXGUSDT [1/1]"
+    assert lines[1] == f"{head} {names[0]}: nuevo, 3 velas insertadas, 0 identicas"
+
+
+def test_complete_months_second_run_asks_for_nothing_and_names_nothing(market, tmp_path):
+    routes = _gap_routes()
+    _sync_c(market, tmp_path / "raw", FakeHttp(routes))
+    http = FakeHttp(routes)
+    rep = _sync_c(market, tmp_path / "raw", http)
+    assert http.calls == []
+    assert (rep.completed_days, rep.missing_404) == ([], [])
+    assert (rep.fetched, rep.inserted, rep.skipped_cached) == (0, 0, 1)
+
+
+def test_complete_months_a_daily_in_404_stays_missing_and_is_asked_again(market, tmp_path):
+    routes = _gap_routes(served=(5, 7))  # el 6 no existe como diario
+    rep = _sync_c(market, tmp_path / "raw", FakeHttp(routes))
+    assert rep.missing_404 == ["PAXGUSDT-1m-2024-01-06.zip"]
+    assert rep.completed_days == ["PAXGUSDT-1m-2024-01-05.zip", "PAXGUSDT-1m-2024-01-07.zip"]
+    assert date(2024, 1, 6) not in _january_days(market)
+    assert {date(2024, 1, 5), date(2024, 1, 7)} <= _january_days(market)
+    # corrida siguiente: solo se vuelve a intentar el que dio 404
+    http = FakeHttp(routes)
+    rep = _sync_c(market, tmp_path / "raw", http)
+    six = _d("2024-01-06")
+    assert http.calls == [six.checksum_url, six.url]
+    assert (rep.missing_404, rep.completed_days) == (["PAXGUSDT-1m-2024-01-06.zip"], [])
+    # ... y cuando aparece, se completa
+    _serve(routes, six)
+    rep = _sync_c(market, tmp_path / "raw", FakeHttp(routes))
+    assert (rep.missing_404, rep.completed_days) == ([], ["PAXGUSDT-1m-2024-01-06.zip"])
+    assert date(2024, 1, 6) in _january_days(market)
+
+
+def test_complete_months_an_ingested_daily_is_not_asked_nor_named_again_even_if_its_day_stays_empty(
+    market, tmp_path
+):
+    """Un diario vacio queda en ingest_log: su dia sigue sin velas, pero no es nuevo ni se vuelve a pedir."""
+    routes = _gap_routes(absent=(5,), served=())
+    ref = _d("2024-01-05")
+    data = _zip(ref.filename, [])
+    routes[ref.url], routes[ref.checksum_url] = data, _checksum(data, ref.filename)
+    rep = _sync_c(market, tmp_path / "raw", FakeHttp(routes))
+    assert (rep.completed_days, rep.missing_404) == ([ref.filename], [])
+    assert date(2024, 1, 5) not in _january_days(market)
+    http = FakeHttp(routes)
+    rep = _sync_c(market, tmp_path / "raw", http)
+    assert http.calls == []
+    assert (rep.completed_days, rep.missing_404, rep.fetched) == ([], [], 0)
+
+
+def test_complete_months_never_asks_for_a_day_that_has_some_candle(market, tmp_path):
+    """Un hueco parcial (las paradas del spot) no pide nada: el diario traeria el mismo hueco."""
+    routes: dict = {}
+    _serve_month(routes, at_close=(5,))  # el 5 solo con la vela de las 23:59; el resto, con la de medianoche
+    for n in (5, 6):  # si se pidieran, estarian disponibles
+        _serve(routes, _d(f"2024-01-{n:02d}"))
+    http = FakeHttp(routes)
+    rep = _sync_c(market, tmp_path / "raw", http)
+    assert http.calls == [_m("2024-01").checksum_url, _m("2024-01").url]
+    assert (rep.completed_days, rep.missing_404, rep.fetched) == ([], [], 1)
+
+
+def test_complete_months_off_by_default_leaves_the_gap_and_asks_for_nothing_extra(market, tmp_path):
+    routes = _gap_routes()  # los tres diarios existen
+    http = FakeHttp(routes)
+    rep = _sync(market, tmp_path / "raw", http, since=_JAN, today=date(2024, 2, 1))  # sin complete_months
+    assert http.calls == [_m("2024-01").checksum_url, _m("2024-01").url]
+    assert (rep.completed_days, rep.missing_404, rep.fetched) == ([], [], 1)
+    assert {date(2024, 1, n) for n in (5, 6, 7)}.isdisjoint(_january_days(market))
+
+
+def test_complete_months_bad_checksum_on_a_daily_is_the_usual_error_and_is_not_ingested(market, tmp_path):
+    routes = _gap_routes()
+    bad = _d("2024-01-06")
+    _corrupt(routes, bad)
+    raw = tmp_path / "raw"
+    with pytest.raises(ChecksumMismatch, match="2024-01-06"):
+        _sync_c(market, raw, FakeHttp(routes))
+    assert not dump_path(bad, raw).exists()
+    logged = {r[0] for r in market.execute("SELECT filename FROM ingest_log")}
+    assert bad.filename not in logged
+    assert date(2024, 1, 6) not in _january_days(market)
+    assert "PAXGUSDT-1m-2024-01-05.zip" in logged  # lo anterior queda, como en cualquier corte a mitad
+
+
+def test_complete_months_a_daily_that_clashes_with_a_stored_candle_is_a_conflict(market, tmp_path):
+    routes = _gap_routes(absent=(5,))
+    ref = _d("2024-01-05")
+    t5, t6 = _day_start_ms(date(2024, 1, 5)), _day_start_ms(date(2024, 1, 6))
+    clash = _row_at(t6).replace("1.00000000", "2.00000000", 1)  # la vela del 6 que el mensual ya trajo
+    data = _zip(ref.filename, [_row_at(t5), clash])
+    routes[ref.url], routes[ref.checksum_url] = data, _checksum(data, ref.filename)
+    with pytest.raises(CandleConflict, match="PAXGUSDT-1m-2024-01-05.zip"):
+        _sync_c(market, tmp_path / "raw", FakeHttp(routes))
+    assert [r[0] for r in market.execute("SELECT filename FROM ingest_log")] == ["PAXGUSDT-1m-2024-01.zip"]
+    assert market.execute("SELECT count(*) FROM candles").fetchone()[0] == 30 * _PER_DAY  # solo el mensual
+
+
+@pytest.mark.parametrize("complete", [True, False])
+def test_sync_universe_passes_complete_months_down(market, tmp_path, complete):
+    result = sync_universe(
+        market,
+        [UniverseEntry(venue="spot", symbol="PAXGUSDT", since=_JAN)],
+        raw_dir=tmp_path / "raw",
+        http=FakeHttp(_gap_routes()),
+        today=date(2024, 2, 1),
+        complete_months=complete,
+    )
+    (rep,) = result.reports
+    assert len(rep.completed_days) == (3 if complete else 0)
+
+
+def test_sync_universe_does_not_complete_by_default(market, tmp_path):
+    result = sync_universe(
+        market,
+        [UniverseEntry(venue="spot", symbol="PAXGUSDT", since=_JAN)],
+        raw_dir=tmp_path / "raw",
+        http=FakeHttp(_gap_routes()),
+        today=date(2024, 2, 1),
+    )
+    assert result.reports[0].completed_days == []
+    assert date(2024, 1, 5) not in _january_days(market)
