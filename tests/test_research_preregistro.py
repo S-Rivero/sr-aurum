@@ -468,9 +468,21 @@ def test_unknown_stage_is_rejected(prereg):
         prereg.runs("holdout")
 
 
-def test_small_caps_fail_while_their_windows_are_missing(prereg):
+def test_small_caps_fail_while_their_windows_are_missing(tmp_path, raw):
+    data = copy.deepcopy(raw)
+    data["chicas"]["inicio"] = {"SOLUSDT": None, "XRPUSDT": None}
+    prereg = load_preregistro(_write(tmp_path, data))
     with pytest.raises(ValueError, match="chicas"):
         prereg.runs("chicas", {("H5", "long"): [(40, 2.5, 0.05)]})
+
+
+def test_versioned_small_caps_windows_follow_rule_1_3(prereg):
+    # max(since, primera vela, primer evento de funding), con lo bajado el 2026-10-08 (paso 3).
+    runs = prereg.runs("chicas", {("H5", "long"): [(40, 2.5, 0.05)]})
+    assert {r.instrumento: r.ventana for r in runs} == {
+        "SOLUSDT": (_ts("2021-03-01"), CUTOFF),
+        "XRPUSDT": (_ts("2020-09-01"), CUTOFF),
+    }
 
 
 def test_crossval_is_only_for_its_family(prereg):
