@@ -79,6 +79,9 @@ CHICAS, PRIORIDAD Y ETIQUETAS (paso 9e, B3)
   pasa si es cero o negativa, no medible si ninguna llega (suma `None`). Las no
   medibles no entran a la suma. Un exceso de `-inf` (equity en cero) cuenta
   como negativo. Sin ninguna chica es error: "no se corrieron" no es "no medible".
+  Una chica con `None` en lugar de su par (paso 15b) no tiene ventana operable
+  segun el pre-registro (`Preregistro.small_windows`: no se pudo correr): no es
+  medible y no entra a la suma. Si todas son `None`, la variante es no medible.
 - `priority`: la tabla de la seccion 5. Pasar en las grandes y no traer chicas
   es error (las chicas corren para toda variante que paso), y no pasar y traer
   chicas tambien (no se corren). "No medible en las grandes" llega como
@@ -591,7 +594,7 @@ class SmallResult:
             raise ValueError(f"chicas en {self.estado!r} con suma {suma!r}: pasa si y solo si es positiva")
 
 
-def evaluate_small(results: dict[str, tuple[float, int]], familia: str, th: Thresholds) -> SmallResult:
+def evaluate_small(results: dict[str, tuple[float, int] | None], familia: str, th: Thresholds) -> SmallResult:
     """
     Las chicas de una variante, con su centro (seccion 5).
 
@@ -600,6 +603,11 @@ def evaluate_small(results: dict[str, tuple[float, int]], familia: str, th: Thre
     variante pasa si la suma del exceso de las medibles es positiva, no pasa si
     es cero o negativa, y es no medible (suma `None`) si ninguna llega. Las no
     medibles no entran a la suma.
+
+    Un valor `None` (paso 15b) es una chica sin ventana operable segun el
+    pre-registro: no se pudo correr, tiene cero trades, no es medible y no
+    entra a la suma. Con todas en `None` la variante es no medible. `{}` sigue
+    siendo error: "no se corrio" no es "no medible".
     """
     if not isinstance(th, Thresholds):
         raise ValueError(f"th tiene que ser un Thresholds: {th!r}")
@@ -613,8 +621,10 @@ def evaluate_small(results: dict[str, tuple[float, int]], familia: str, th: Thre
     for chica, pair in results.items():
         if not isinstance(chica, str) or not chica:
             raise ValueError(f"las chicas se nombran con un str no vacio: {chica!r}")
+        if pair is None:  # sin ventana operable: no es medible ni suma
+            continue
         if not isinstance(pair, tuple) or len(pair) != 2:
-            raise ValueError(f"results[{chica!r}] tiene que ser (exceso, trades): {pair!r}")
+            raise ValueError(f"results[{chica!r}] tiene que ser (exceso, trades) o None: {pair!r}")
         excess = _real(f"results[{chica!r}] exceso", pair[0])
         trades = _count(f"results[{chica!r}] trades", pair[1])
         if trades >= minimum:

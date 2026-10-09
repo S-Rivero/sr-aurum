@@ -640,6 +640,45 @@ def test_small_rejects_malformed_inputs(results, familia):
         evaluate_small(results, familia, TH)
 
 
+# Paso 15b: `None` es una chica sin ventana operable segun el pre-registro (no se pudo correr).
+
+
+@pytest.mark.parametrize(
+    ("measurable", "expected"),
+    [
+        ({"XRP": (0.5, 40)}, SmallResult(PASA, 0.5, ("XRP",))),
+        ({"XRP": (-0.25, 40)}, SmallResult(NO_PASA, -0.25, ("XRP",))),
+        ({"XRP": (0.0, 40)}, SmallResult(NO_PASA, 0.0, ("XRP",))),
+        ({"XRP": (1.0, 29)}, SmallResult(NO_MEDIBLE, None, ())),  # la que corrio no llega al minimo
+    ],
+)
+def test_small_without_an_operable_window_is_not_measurable_and_does_not_add(measurable, expected):
+    """Mezclada con una chica que corrio, el resultado es el de esa chica sola."""
+    assert evaluate_small({"SOL": None, **measurable}, "H3", TH) == expected
+    assert evaluate_small({**measurable, "SOL": None}, "H3", TH) == expected
+    assert evaluate_small(measurable, "H3", TH) == expected
+
+
+@pytest.mark.parametrize("familia", FAMILIES)
+def test_small_with_no_operable_window_at_all_is_not_measurable(familia):
+    r = evaluate_small({"SOL": None, "XRP": None}, familia, TH)
+    assert r == SmallResult(NO_MEDIBLE, None, ())
+    assert evaluate_small({"SOL": None}, familia, TH) == r
+    # Tabla de la seccion 5: pasa en las grandes y no medible en las chicas es prioridad media.
+    assert priority(True, r) == PRIORIDAD_MEDIA
+
+
+def test_small_never_run_is_still_an_error():
+    """`{}` es "no se corrio", no "no medible"; y `None` no afloja el resto de la validacion."""
+    with pytest.raises(ValueError, match="no vacio"):
+        evaluate_small({}, "H1", TH)
+    for bad in ({"": None}, {"SOL": None, "XRP": 0.25}, {"SOL": None, "XRP": ()}, {"SOL": None, 7: None}):
+        with pytest.raises(ValueError):
+            evaluate_small(bad, "H1", TH)
+    with pytest.raises(ValueError):
+        evaluate_small({"SOL": None}, "H9", TH)
+
+
 @pytest.mark.parametrize(
     ("estado", "suma", "medibles"),
     [

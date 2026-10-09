@@ -485,6 +485,68 @@ def test_versioned_small_caps_windows_follow_rule_1_3(prereg):
     }
 
 
+# Paso 15b: una chica tiene ventana operable si `inicio + warmup del centro < fin` (queda al menos
+# una vela que puede abrir). `small_windows` lo dice por chica; `runs("chicas")` no cambia.
+
+
+def test_small_windows_of_the_h1_center_are_not_operable(prereg):
+    # H1 con S=200 pide 1.600 velas de 1d: desde 2021-03-01 (SOL) y 2020-09-01 (XRP) cae en 2025.
+    windows = prereg.small_windows("H1", "long", (10, 200))
+    assert windows == {"SOLUSDT": False, "XRPUSDT": False}
+    assert list(windows) == ["SOLUSDT", "XRPUSDT"]  # el orden de chicas.instrumentos
+    # El runner no decide nada: el pre-registro se sigue negando a armar esa corrida.
+    with pytest.raises(ValueError, match="trade_start"):
+        prereg.runs("chicas", {("H1", "long"): [(10, 200)]})
+
+
+def test_small_windows_of_an_h5_cell_are_operable(prereg):
+    assert prereg.small_windows("H5", "long", (40, 3.0, 0.03)) == {"SOLUSDT": True, "XRPUSDT": True}
+    # Una celda que llega de JSON (listas) vale igual, como en `runs`.
+    assert prereg.small_windows("H5", "both", [40, 3.0, 0.03]) == {"SOLUSDT": True, "XRPUSDT": True}
+    # Con S=100, H1 pide 800 dias y entra en las dos chicas: depende de la celda, no de la familia.
+    assert prereg.small_windows("H1", "long", (10, 100)) == {"SOLUSDT": True, "XRPUSDT": True}
+    assert len(prereg.runs("chicas", {("H5", "long"): [(40, 3.0, 0.03)]})) == 2
+
+
+@pytest.mark.parametrize(
+    ("familia", "variante", "cell"),
+    [
+        ("H1", "long", (10, 250)),  # no es de la grilla
+        ("H5", "long", (40, 3.0)),  # le falta un parametro
+        ("H5", "long", 40),  # no es una celda
+        ("H1", "short", (10, 200)),  # variante desconocida
+        ("H9", "long", (10, 200)),  # familia desconocida
+    ],
+)
+def test_small_windows_reject_what_runs_rejects(prereg, familia, variante, cell):
+    with pytest.raises(ValueError):
+        prereg.small_windows(familia, variante, cell)
+    with pytest.raises(ValueError):
+        prereg.runs("chicas", {(familia, variante): [cell]})
+
+
+def test_small_windows_fail_while_the_windows_are_missing(tmp_path, raw):
+    data = copy.deepcopy(raw)
+    data["chicas"]["inicio"] = {"SOLUSDT": None, "XRPUSDT": None}
+    prereg = load_preregistro(_write(tmp_path, data))
+    with pytest.raises(ValueError, match="chicas"):
+        prereg.small_windows("H5", "long", (40, 3.0, 0.03))
+
+
+def test_small_windows_border_is_strict(tmp_path, raw):
+    """H5 con B=40 pide 41 velas de 1h. Si el warmup termina justo en `fin` no queda ninguna vela."""
+    data = copy.deepcopy(raw)
+    data["chicas"]["inicio"] = {
+        "SOLUSDT": (CUTOFF - pd.Timedelta(hours=41)).to_pydatetime(),  # inicio + warmup == fin
+        "XRPUSDT": (CUTOFF - pd.Timedelta(hours=42)).to_pydatetime(),  # queda la ultima vela
+    }
+    prereg = load_preregistro(_write(tmp_path, data))
+    assert prereg.small_windows("H5", "long", (40, 3.0, 0.03)) == {"SOLUSDT": False, "XRPUSDT": True}
+    # Caso mixto: `runs("chicas")` se niega igual (arma la etapa entera o nada).
+    with pytest.raises(ValueError, match="trade_start"):
+        prereg.runs("chicas", {("H5", "long"): [(40, 3.0, 0.03)]})
+
+
 def test_crossval_is_only_for_its_family(prereg):
     assert prereg.crossval_family == "H1"
     assert prereg.crossval_currencies == CURRENCIES

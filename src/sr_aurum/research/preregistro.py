@@ -35,6 +35,9 @@ VENTANAS
 - chicas: `[inicio, fin)`, trades desde `inicio` mas el warmup del centro, en
   velas (el perpetuo no tiene huecos). Mientras falte `inicio` en el YAML
   (paso 10, segundo commit, en la PC), `runs("chicas", ...)` es `ValueError`.
+  Una chica tiene ventana operable si `inicio + warmup del centro < fin` (queda
+  al menos una vela que puede abrir); `small_windows` lo dice por chica (paso
+  15b). `runs("chicas", ...)` se niega a armar la etapa si alguna no la tiene.
 - crossval: `[carga, fin)`, con `carga` (`validacion_cruzada.carga`) anterior a
   toda serie: se carga la serie entera hasta el corte. El pre-registro fija la
   regla, no la fecha (opcion A de Santi, paso 10b): en estas series diarias de
@@ -50,8 +53,9 @@ el warmup de la peor celda de las dos variantes (en barras de calendario: en las
 series diarias de dias habiles es una condicion necesaria, no la cuenta exacta).
 
 Fuera de 2.1 (aditivo, lo necesita el reporte): `crossval_family`,
-`crossval_series`, `currencies` (alias `crossval_currencies`) y
-`crossval_min_trades`; en `Run`, `warmup_bars`.
+`crossval_series`, `currencies` (alias `crossval_currencies`),
+`crossval_min_trades` y `small_windows` (paso 15b, seccion 6 del plan); en
+`Run`, `warmup_bars`.
 """
 
 from __future__ import annotations
@@ -501,6 +505,35 @@ class Preregistro:
             )
         return int(t.warmup_reqs[t.base_tf])
 
+    def _small_starts(self) -> dict[str, pd.Timestamp]:
+        """El inicio de cada chica, en el orden de `chicas.instrumentos`. `ValueError` si falta alguno."""
+        chicas = self._raw.chicas
+        missing = [i for i in chicas.instrumentos if chicas.inicio[i] is None]
+        if missing:
+            raise ValueError(
+                f"faltan las ventanas de las chicas {missing}: se completan en la PC despues del paso 3 "
+                f"(regla de 1.3, chicas.inicio en exploratorio.yaml)"
+            )
+        return {i: pd.Timestamp(chicas.inicio[i]) for i in chicas.instrumentos}
+
+    def small_windows(self, familia: str, variante: str, cell: Cell) -> dict[str, bool]:
+        """
+        Que chicas tienen ventana operable para una celda (paso 15b).
+
+        Por chica, en el orden de `chicas.instrumentos`: True si `inicio +
+        warmup de la celda < fin` (queda al menos una vela que puede abrir),
+        False si no. Es la misma cuenta con la que `runs("chicas", ...)` arma
+        `trade_start`, y valida lo mismo y por el mismo camino: `ValueError` si
+        la familia, la variante o la celda no son del pre-registro, o si faltan
+        las ventanas de las chicas. No arma corridas ni decide nada:
+        `runs("chicas", ...)` se sigue negando si una chica no tiene ventana
+        operable.
+        """
+        # El camino de `runs("chicas")`: valida familia, variante y celda, y normaliza la celda.
+        ((_, (cell,)),) = self._selected("chicas", {(familia, variante): [cell]})
+        warmup = self._template(familia, variante, cell).warmup
+        return {inst: inicio + warmup < self._fin for inst, inicio in self._small_starts().items()}
+
     def _run(
         self,
         etapa: str,
@@ -606,19 +639,12 @@ class Preregistro:
                         )
             return out
         if etapa == "chicas":
-            chicas = self._raw.chicas
-            missing = [i for i in chicas.instrumentos if chicas.inicio[i] is None]
-            if missing:
-                raise ValueError(
-                    f"faltan las ventanas de las chicas {missing}: se completan en la PC despues del paso 3 "
-                    f"(regla de 1.3, chicas.inicio en exploratorio.yaml)"
-                )
+            starts = self._small_starts()
             out = []
             for (familia, variante), chosen in selected:
                 for cell in chosen:
                     warmup = self._template(familia, variante, cell).warmup
-                    for inst in chicas.instrumentos:
-                        inicio = pd.Timestamp(chicas.inicio[inst])
+                    for inst, inicio in starts.items():
                         ventana = (inicio, self._fin)
                         out.append(self._run(etapa, familia, variante, cell, inst, ventana, inicio + warmup))
             return out

@@ -13,8 +13,10 @@ SIN LOGICA DE DECISION
 El centro, las vecinas, los ejes inertes y la mediana de la vecindad salen de
 `research/plateau.py`; los criterios y el tablero, de `evaluate_variant`; el
 pase, de `variant_passes`; la prioridad, de `priority` y `family_priority`; las
-chicas, de `evaluate_small`; "lado no medible", de `side_measurable`; "pasaria
-sin funding", de `would_pass_without_funding`; la conclusion, de `conclusion`.
+chicas, de `evaluate_small`, y cuales tienen ventana operable, de
+`Preregistro.small_windows` (paso 15b); "lado no medible", de `side_measurable`;
+"pasaria sin funding", de `would_pass_without_funding`; la conclusion, de
+`conclusion`.
 El gate de cada ventana es la linea de benchmark con `gate: true`. Aca solo se
 leen lineas, se arman los `inputs` de esas funciones y se escribe el resultado.
 
@@ -41,7 +43,10 @@ SUBCOMANDOS
 Las rutas son argumentos; los defaults son los de `docs/`. Lo que todavia no
 existe (verificacion, chicas, validacion cruzada) figura en el reporte como "no
 corrido" o "incompleto" en lugar de fallar; una conclusion con variantes sin
-evaluar sale marcada como provisoria.
+evaluar sale marcada como provisoria. Una chica sin ventana operable para el
+centro de la variante (`Preregistro.small_windows`) no se puede correr y no
+espera ninguna linea: va a `evaluate_small` como `None` y figura "no medible",
+con su motivo (paso 15b).
 
 LO QUE ESTE SCRIPT ASUME DEL REGISTRO (el contrato de 2.1 no lo fija)
 ---------------------------------------------------------------------
@@ -71,8 +76,6 @@ import sys
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
-
-import yaml
 
 from sr_aurum.backtest.metrics import shared_trades_fraction, trades_hash
 from sr_aurum.research import decision, plateau
@@ -642,13 +645,10 @@ class VariantState:
     error: str | None = None
     sin_funding: bool = False
     chicas: SmallResult | None = None
-    chicas_filas: dict = field(default_factory=dict)
+    chicas_ventanas: dict = field(default_factory=dict)  # {chica: tiene ventana operable}
+    chicas_filas: dict = field(default_factory=dict)  # {chica con ventana: su linea del registro}
     chicas_nota: str = ""
     prioridad: str | None = None
-
-
-def small_instruments(prereg_path: Path) -> list[str]:
-    return list(yaml.safe_load(prereg_path.read_text(encoding="utf-8"))["chicas"]["instrumentos"])
 
 
 def _crossval_rows(board: list[CriterionResult]) -> list[CriterionResult]:
@@ -675,9 +675,7 @@ def awaiting_crossval(board: list[CriterionResult]) -> bool:
     return holds_other_five(board) and all(r.estado == NO_CORRIDO for r in _crossval_rows(board))
 
 
-def evaluate_states(
-    lines: list[dict], prereg: Preregistro, centers: dict, chicas_instruments: list[str]
-) -> list[VariantState]:
+def evaluate_states(lines: list[dict], prereg: Preregistro, centers: dict) -> list[VariantState]:
     th = prereg.thresholds
     idx = _Index(lines, prereg)
     states = []
@@ -709,20 +707,32 @@ def evaluate_states(
             if not st.passes:
                 st.prioridad = decision.priority(False, None)
                 continue
+            # Chicas (paso 15b): las que tienen ventana operable para este centro necesitan su linea;
+            # las que no, no se pueden correr y van a `evaluate_small` como None.
+            st.chicas_ventanas = prereg.small_windows(familia, variante, st.center)
             found = {
-                inst: idx.get("chicas", familia, variante, st.center, inst) for inst in chicas_instruments
+                inst: idx.get("chicas", familia, variante, st.center, inst) for inst in st.chicas_ventanas
             }
-            present = {inst: ln for inst, ln in found.items() if ln is not None}
-            if not present:
+            unexpected = [i for i, ok in st.chicas_ventanas.items() if not ok and found[i] is not None]
+            if unexpected:
+                raise ValueError(
+                    f"{familia}/{variante}: el registro trae corridas de chicas para {unexpected}, que "
+                    f"segun el pre-registro no tienen ventana operable con ese centro"
+                )
+            expected = [i for i, ok in st.chicas_ventanas.items() if ok]
+            present = {i: found[i] for i in expected if found[i] is not None}
+            if expected and not present:
                 st.chicas_nota = "no corrido"
-            elif len(present) < len(found):
-                st.chicas_nota = f"incompleto (faltan {sorted(set(found) - set(present))})"
+            elif len(present) < len(expected):
+                st.chicas_nota = f"incompleto (faltan {sorted(set(expected) - set(present))})"
             else:
                 st.chicas_filas = present
                 st.chicas = decision.evaluate_small(
                     {
-                        i: (metric(ln, "total", "timing_excess"), count(ln, "total"))
-                        for i, ln in present.items()
+                        i: (metric(found[i], "total", "timing_excess"), count(found[i], "total"))
+                        if ok
+                        else None
+                        for i, ok in st.chicas_ventanas.items()
                     },
                     familia,
                     th,
@@ -1483,11 +1493,27 @@ def section_chicas(lines: list[dict], states: list[VariantState], prereg: Prereg
             continue
         ran = True
         out += [f"### {name}", ""]
+        no_window = [short(inst) for inst, ok in st.chicas_ventanas.items() if not ok]
+        window_note = (
+            [
+                f"Sin ventana operable ({', '.join(no_window)}): el warmup del centro termina en el fin de "
+                "la ventana de la chica o despues, asi que no queda ninguna vela que pueda abrir y el "
+                "pre-registro no arma esa corrida (`Preregistro.small_windows`). Una chica asi no es medible "
+                "y no entra a la suma.",
+                "",
+            ]
+            if no_window
+            else []
+        )
         if st.chicas is None:
-            out += [f"Chicas: {st.chicas_nota}.", ""]
+            out += [f"Chicas: {st.chicas_nota}.", "", *window_note]
         else:
             rows = []
-            for inst, ln in st.chicas_filas.items():
+            for inst, ok in st.chicas_ventanas.items():
+                if not ok:
+                    rows.append([short(inst), "-", "-", "-", "-", "-", "no (sin ventana operable)"])
+                    continue
+                ln = st.chicas_filas[inst]
                 timing = metric(ln, "total", "timing_excess")
                 rows.append(
                     [
@@ -1505,6 +1531,7 @@ def section_chicas(lines: list[dict], states: list[VariantState], prereg: Prereg
                 ["Chica", "Ventana", "Eventos de funding", "Trades", "Exceso timing", "Signo", "Medible"],
                 rows,
             )
+            out += window_note
             out += [
                 f"Estado: **{st.chicas.estado}**; suma del exceso de las medibles: {fmt(st.chicas.suma)}. "
                 f"Prioridad de la variante: **{st.prioridad}**"
@@ -1568,7 +1595,9 @@ def section_final(lines: list[dict], states: list[VariantState], prereg: Preregi
     for st in states:
         row = [st.familia, st.variante, grandes_text(st)]
         if st.chicas is not None:
-            row.append(f"{st.chicas.estado} (suma {fmt(st.chicas.suma)})")
+            # Sin ninguna chica medible no hay suma que mostrar.
+            suma = "" if st.chicas.suma is None else f" (suma {fmt(st.chicas.suma)})"
+            row.append(st.chicas.estado + suma)
         else:
             row.append(st.chicas_nota or ("no se corre" if st.passes is False else "-"))
         row.append(st.prioridad or "pendiente")
@@ -1651,10 +1680,8 @@ def section_cierre(states: list[VariantState], meta: dict) -> list[str]:
     ]
 
 
-def build_report(
-    lines: list[dict], meta: dict, prereg: Preregistro, prereg_path: Path, trades: Trades, centers: dict
-) -> str:
-    states = evaluate_states(lines, prereg, centers, small_instruments(prereg_path))
+def build_report(lines: list[dict], meta: dict, prereg: Preregistro, trades: Trades, centers: dict) -> str:
+    states = evaluate_states(lines, prereg, centers)
     parts = [
         ["# Resultado del research exploratorio", ""],
         section_conclusion(states, prereg),
@@ -1710,7 +1737,7 @@ def cmd_reporte(args: argparse.Namespace) -> None:
     prereg = load_preregistro(args.prereg)
     lines, meta = read_registro(args.registro)
     centers = checked_centers(lines, prereg, args.centros)
-    text = build_report(lines, meta, prereg, args.prereg, Trades(args.trades), centers)
+    text = build_report(lines, meta, prereg, Trades(args.trades), centers)
     args.salida.write_bytes(text.encode("utf-8"))
     print(f"reporte escrito en {args.salida} ({len(text.splitlines())} lineas)")
 
@@ -1755,7 +1782,7 @@ def cmd_aprobadas(args: argparse.Namespace) -> None:
     prereg = load_preregistro(args.prereg)
     lines, _ = read_registro(args.registro)
     centers = checked_centers(lines, prereg, args.centros)
-    states = evaluate_states(lines, prereg, centers, small_instruments(args.prereg))
+    states = evaluate_states(lines, prereg, centers)
     payload = centers_payload(approved(states, prereg, args.etapa))
     salida = args.salida or EXPLORATORIO / f"aprobadas_{args.etapa}.json"
     write_centers(salida, payload)
