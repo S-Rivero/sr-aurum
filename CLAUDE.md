@@ -30,7 +30,7 @@ bien planteado.
 | Mediciones de PAXG: premio, spread, USDT/USDC, fin de semana (`docs/research/RESULTADO_PAXG.md`) | |
 | Indicadores verificados contra TA-Lib, warmups medidos con el store real y margen 1,5x (`docs/research/REFERENCIA_INDICADORES.md`) | |
 | CLI `python -m sr_aurum.data` (`sync`, `funding`, `gaps`, `external`, `paxg-aggtrades`, `paxg-report`) | |
-| Research exploratorio, tandas 0 a 3: sello del holdout (`research/holdout.py`, corte 2023-10-01), `backtest/position.py`, `backtest/metrics.py`, `research/plateau.py`, `research/decision.py`, `research/benchmarks.py`, el pre-registro (`config/research/exploratorio.yaml`, `research/preregistro.py`: siete familias en dos variantes) y los scripts de `scripts/exploratorio/` (runner, registro, benchmarks, reporte y calibracion sintetica) | Las corridas con datos reales del exploratorio (pasos 12 a 16) y su resultado |
+| Research exploratorio 1, cerrado (GO reducido, `docs/research/RESULTADO_EXPLORATORIO.md`): sello del holdout (`research/holdout.py`, corte 2023-10-01), `backtest/position.py`, `backtest/metrics.py`, `research/plateau.py`, `research/decision.py`, `research/benchmarks.py`, el pre-registro (`config/research/exploratorio.yaml`, `research/preregistro.py`: siete familias en dos variantes) y los scripts de `scripts/exploratorio/` (runner, registro, benchmarks, reporte y calibracion sintetica), con el registro de las corridas en `docs/research/exploratorio/` | Exploratorio 2 (solo la propuesta) |
 
 Varias invariantes de la seccion 1 hablan de modulos que todavia no se
 escribieron. **Estan ahi como contrato para cuando se escriban, no como
@@ -40,11 +40,17 @@ idempotentes de datos (`data/download.py`, `data/funding.py`,
 `data/external.py`); la capa de ordenes no los reusa (docstring de
 `download.py`).
 
-En curso: el research exploratorio, entre la Fase 1 y la Fase 2. Plan aprobado
-y pre-registro en `docs/research/EXPLORATORIO_DISENO.md` (v0.6); la
-construccion esta terminada y los umbrales, confirmados (2026-10-08): no se
-toca ningun umbral, familia, grilla ni ventana. Faltan las corridas con datos
-reales, que van de a una y con Santi. Despues: diseñar la Fase 2 (Venue) con
+Cerrado (2026-10-09): el research exploratorio 1. Dio **GO reducido**: paso
+1 de 14 variantes (el cruce de medias del oro, solo largo), por poco y sin
+ganarle a tener oro despues de 2007; ninguna familia de cripto le gano a la
+cartera mitad BTC y mitad oro. Ese GO reducido **no sostiene** el recorte
+"solo spot" de las Fases 2 a 5 (seccion 8 del resultado y los reportes del
+`strategy-validator`, v0.1 y v0.2). El registro y los trades no se tocan mas.
+
+En curso: la propuesta del **exploratorio 2** (sin aprobar; se commitea
+cuando Santi la apruebe): que forma de tener
+BTC y oro deja mas retorno para el tope de caida de cada sleeve. Nada se
+construye hasta que Santi la apruebe. Despues: diseñar la Fase 2 (Venue) con
 `docs/PLANTILLA_DISENO_FASE.md`, incluidos los pendientes heredados de la
 Fase 1 que lista `docs/FASES.md`. Ver seccion 6.
 
