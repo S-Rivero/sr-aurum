@@ -75,8 +75,9 @@ la enmienda v0.6 y de D1 a D3. El HEAD es el commit de este archivo.
   2020-09-01). El pre-registro está completo.
 - **Paso 2c** (`1bfd873`, `61cd788`, `f5507bc`): `sync --completar-mensuales`
   completa con los diarios los dumps mensuales incompletos (SOL y XRP perp,
-  2022-02 y 2022-04). Gate `security-reviewer` sobre `f5507bc`: ver
-  `docs/reportes_agentes/security-reviewer/`. Lo corre Santi, después del gate.
+  2022-02 y 2022-04). Gate `security-reviewer` sobre `f5507bc`: **sin
+  bloqueantes**, con tres pendientes chicos (D1 a D3) que decide Santi
+  (`REPORTE_SEGURIDAD_EXPLORATORIO_PASO2C_v0.1.md`). El comando lo corre Santi.
 - **Suite: 2055 verdes** al integrar `f5507bc`. Comprobación punta a punta del PM: el camino 7 de
   `edge_10` de la calibración, corrido de cero en la PC con el código de hoy,
   da lo guardado en el crudo de la nube (76 filas del tablero, diferencia
