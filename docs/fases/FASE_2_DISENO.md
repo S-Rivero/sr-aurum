@@ -30,7 +30,12 @@ Estado: **diseño, sin aprobar.** Fecha: 2026-10-12.
     `docs/fases/FASE_2_HISTORIAL.md` y los textos propuestos para otros
     documentos a `docs/fases/FASE_2_CORRECCIONES_DOCS.md`.
 - **No es decision de Santi, va como lo pide el gate:** cada estrategia decide
-  solo cuando cierra su propia vela (DR-B4).
+  solo cuando cierra su propia vela (DR-B4). Santi pregunto por las
+  estrategias con varios timeframes (un RSI de 15m con una EMA de 1h o de 4h):
+  ya se pueden, y "su propia vela" es la del **timeframe base de la
+  estrategia, el mas chico que usa** (`pipeline/warmup.get_base_tf`); los
+  indicadores de timeframes mayores entran con su ultima vela cerrada, por la
+  alineacion que ya existe. Que el diseño lo diga con esas palabras.
 - **Queda para antes de la Fase 4:** que se hace en vivo con dos sleeves en una
   misma billetera (LA-V28, DR-V22). Hoy solo se declara.
 
