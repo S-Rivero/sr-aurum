@@ -291,3 +291,21 @@ que impide aprobar decí antes de que paso o tanda hay que tenerlo.
 Queda para el orquestador de la PC, con Santi: comprimir el diseño
 (`design-writer`), incorporar lo que encuentren estos dos gates, la decision A2
 de la seccion 12.4, la aprobacion del diseño y la construccion.
+
+## Resultado
+
+2026-10-13, en la nube, sobre `d1cdedc`. Los dos gates corrieron como tipos de
+agente propios (cargaron desde `.claude/agents/`), en paralelo y sin cortes.
+El reporte del `design-reviewer` se commiteo aparte (`e091466`) mientras el
+`ledger-auditor` seguia corriendo.
+
+- `ledger-auditor` v0.3: termino. Sin REDISEÑO; no se puede aprobar todavia:
+  dos bloqueantes de texto (B9, tope de 30% medido sobre el % escrito o sobre
+  el nivel cuantizado; B10, escalones que quedan vivos sin posicion o sin
+  proteccion). Con B9 y B10 escritos, aprobable. Opina (a) en A2, con dos
+  cambios. `docs/reportes_agentes/ledger-auditor/REPORTE_LEDGER_FASE2_DISENO_v0.3.md`
+- `design-reviewer` v0.2: termino. Sin REDISEÑO; no se puede aprobar todavia:
+  dos bloqueantes de texto (B3, una sola regla para cancelar los escalones al
+  quedar plana la posicion por cualquier causa; B4, quien decide en cada tick
+  segun `Tick.closing`). Estima el diseño comprimido en 4.000 a 4.500 lineas.
+  `docs/reportes_agentes/design-reviewer/REPORTE_DISENO_FASE2_DISENO_v0.2.md`
