@@ -4,16 +4,35 @@ Estado: **diseño, sin aprobar.** Fecha: 2026-10-12.
 
 **Pendiente antes de aprobar (nota del PM, 2026-10-13):**
 
-- **Ningun gate reviso esta version.** La tercera pasada del `ledger-auditor`
-  y la segunda del `design-reviewer` se lanzaron el 2026-10-12 y se cortaron
-  sin terminar (limite de uso de la sesion). Hay que correrlas de nuevo.
-- **Antes de eso, comprimir este documento** (pedido de Santi): tiene 7.100
-  lineas y la tercera pasada saco piezas pero sumo texto. La seccion 2 sola
-  son 2.400 lineas y repite lo que despues dicen las secciones 3, 4 y 5; la
-  seccion 13 lleva siete tablas con la historia de las rondas. El historial va
-  a un archivo aparte; aca queda solo el estado vigente.
-- **Decision abierta de Santi:** A2 de la seccion 12.4 (que se exige a una
-  escalera a la baja a medio llenar). Recomendada: la opcion (a).
+- **Los dos gates revisaron esta version el 2026-10-13** (`ledger-auditor`
+  v0.3 y `design-reviewer` v0.2, en `docs/reportes_agentes/`). Ninguno pide
+  REDISEÑO y ninguno aprueba todavia: bloqueantes B9 y B10 del
+  `ledger-auditor`, B3 y B4 del `design-reviewer`, todos de texto. Este
+  documento todavia no los incorpora.
+- **Decisiones de Santi del 2026-10-13, sin pasar al cuerpo:**
+  - **Los escalones pendientes de una escalera se cancelan cuando la posicion
+    se cierra**, por cualquier causa (una pata de la lista, una salida a
+    mercado, una liquidacion por precio o por funding). Una sola regla, en el
+    venue. Tambien se cancelan si la orden inicial termina sin llenar nada
+    (LA-B10, punto 2).
+  - **Tope del stop: 30% escrito, 31% tolerado.** Una estrategia apalancada
+    escribe su stop en a lo sumo 30% de lo puesto. Al llevar el nivel al tick,
+    lo que de verdad puede perder por precio se tolera hasta 31%; por encima,
+    esa entrada se saltea con su motivo. La formula exacta de D8 sigue detras.
+    Resuelve LA-B9.
+  - **A2 (escalera a medio llenar): opcion (a) con los dos cambios del
+    `ledger-auditor`** (LA-V31): se verifica una vez, al construir la
+    estrategia (si no pasa, la corrida no arranca), y se declara la erosion por
+    funding. El principio, en palabras de Santi: el stop nunca puede quedar
+    despues de la liquidacion.
+  - **Comprimir** con el plan de la seccion "Tamaño" del `design-reviewer`
+    v0.2: de 7.122 a unas 4.000 a 4.500 lineas; el historial de las rondas a
+    `docs/fases/FASE_2_HISTORIAL.md` y los textos propuestos para otros
+    documentos a `docs/fases/FASE_2_CORRECCIONES_DOCS.md`.
+- **No es decision de Santi, va como lo pide el gate:** cada estrategia decide
+  solo cuando cierra su propia vela (DR-B4).
+- **Queda para antes de la Fase 4:** que se hace en vivo con dos sleeves en una
+  misma billetera (LA-V28, DR-V22). Hoy solo se declara.
 
 Esta version es la tercera pasada sobre el diseño reescrito. Incorpora las
 correcciones de Santi del 2026-10-11 (tarde) y del 2026-10-12, que
