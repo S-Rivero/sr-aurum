@@ -160,7 +160,10 @@ tests/                     1237 al cerrar Fase 1; 2076 al cerrar el exploratorio
   fixtures/binance/          Recortes reales de Binance: resampleo y peores
                              inicios del warmup, con su procedencia.
   fixtures/external/         Muestra de Stooq para external.py.
-.claude/agents/            Los cinco gates de revision. Ver seccion 9.
+.claude/agents/            Los cinco gates de revision (seccion 9) y dos agentes
+                             de trabajo: design-writer (escribe o corrige un
+                             diseño) y step-implementer (construye pasos). Como
+                             se invocan: docs/ORQUESTADOR_FASES.md, seccion 4.
 docs/ROADMAP.md            Escalas y decisiones del proyecto. El POR QUE.
 docs/FASES.md              Requerimientos por fase. El QUE. LEER antes de cada fase.
 docs/PLANTILLA_DISENO_FASE.md  Como se pasa de requerimiento a diseño.

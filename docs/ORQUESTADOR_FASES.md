@@ -94,6 +94,20 @@ Cuando el loop llega a ese punto:
 
 ## 4. Plantilla de prompt para el implementador
 
+**Desde el 2026-10-13 hay dos agentes de trabajo definidos en
+`.claude/agents/`**, ademas de los cinco gates. Traen escritas las reglas
+fijas, asi que el PM no las repite en cada invocacion: les pasa solo los datos
+de esa vez.
+
+| Agente | Para que | Lo que le pasa el PM |
+|---|---|---|
+| `step-implementer` | Uno o mas pasos de construccion de una fase aprobada, en serie, un commit por paso | Fase y archivo de diseño; pasos, en orden; archivos del frente; ruta del worktree y commit de partida; carpeta temporal; linea `Co-Authored-By`; el modelo (seccion 8) |
+| `design-writer` | Escribir, corregir o comprimir el diseño de una fase | Fase y archivo; la tarea; la lista definitiva de decisiones de Santi; los reportes de gates a incorporar; carpeta temporal; lo permitido de red |
+
+El PM no diseña: un cambio al diseño lo hace `design-writer`, y el PM verifica
+el resultado contra las decisiones y lo eleva. La plantilla de abajo es la
+version larga, para cuando no se usa `step-implementer`.
+
 El implementador arranca sin memoria de nada de esto. El PM le da, siempre:
 
 ```
