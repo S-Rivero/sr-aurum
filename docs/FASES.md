@@ -219,6 +219,11 @@ Las del bloque F4, mas:
   señales.
 - Como conviven el sizing por riesgo (F4.4) y la exposicion fija del
   exploratorio 1.
+- **Referencias externas** (nota del 2026-10-10, pedida por Santi): antes de
+  aprobar el diseño, mirar `research/REPOS_EXTERNOS.md`, "Fase 2". El recorrido
+  de la vela de NautilusTrader se compara contra el orden de sucesos y el fill
+  pesimista del diseño, y la idea de `recursive-analysis` de freqtrade cierra
+  la deuda del warmup del PSAR lento.
 
 ### Criterios de aceptacion
 
@@ -391,6 +396,10 @@ que toca Binance: su resultado decide si se construyen las Fases 4 a 6.
   la PC de Santi tiene una Radeon RX 6600 (AMD), y casi todas las librerias de
   GPU de Python piden NVIDIA. Un motor aparte para GPU chocaria con la
   invariante 6 (backtest y live comparten el codigo de decision).
+- **Referencias externas** (nota del 2026-10-10, pedida por Santi):
+  `research/REPOS_EXTERNOS.md`, "Fase 3". `arch` es candidata a dependencia
+  para el test con precios inventados y la comparacion multiple; `pypbo` y
+  `quantstats` sirven para contrastar el Deflated Sharpe y las metricas.
 
 ### Criterios de aceptacion
 
@@ -464,6 +473,10 @@ La capa que habla con el exchange. Es donde entra el dinero al sistema y donde
 - Politica de cuantizacion: `Decimal` con `quantize`, o enteros en unidades
   minimas.
 - Donde vive el limitador de tasa y como se comparte.
+- **Referencias externas** (nota del 2026-10-10, pedida por Santi):
+  `research/REPOS_EXTERNOS.md`, "Fase 4". Suma una tercera opcion a "ccxt o
+  cliente propio", el conector oficial de Binance, y hummingbot como lectura
+  para el `clientOrderId` y el limitador.
 
 ### Criterios de aceptacion
 
@@ -587,6 +600,9 @@ aproximada.
   de operar y avisa.
 - Cada cuanto se materializa una foto del estado para no reproyectar el diario
   entero.
+- **Referencias externas** (nota del 2026-10-10, pedida por Santi):
+  `research/REPOS_EXTERNOS.md`, "Fase 5" (beancount como lectura para el
+  diario y las aserciones de saldo).
 
 ### Criterios de aceptacion
 

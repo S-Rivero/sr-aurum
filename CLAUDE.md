@@ -170,6 +170,9 @@ docs/PLAN_FASE_0.md        Auditoria de Aurum y plan del port.
 docs/research/             Investigaciones (universo, hosting, con sus prompts)
                              y resultados de la Fase 1: HUECOS.md,
                              RESULTADO_PAXG.md, REFERENCIA_INDICADORES.md.
+                             REPOS_EXTERNOS.md: repos de terceros que sirven de
+                             referencia, por fase. LEER su seccion antes de
+                             diseñar cada fase.
 docs/reportes_agentes/     Reportes de los gates, por agente y version.
 ```
 
