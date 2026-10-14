@@ -36,6 +36,28 @@ python -m pytest -n auto --dist loadfile -q   # 2076 verdes antes del paso 1
   (sobre `96354b2`). Ninguno pide REDISEÑO. Los dos dicen: **se construye del
   paso 1 al 26; el 26b (D38, compra escalonada) esta frenado.**
 
+## Progreso de la construccion (lo actualiza el PM despues de cada paso)
+
+PM de construccion: hilo "Orquestador construccion Fase 2", arranco el
+2026-10-14 ~08:30 UTC. Worktrees en `.claude/worktrees/<tanda><frente>`
+(ramas locales `wt/*`, nunca se pushean; `.claude/worktrees/` en
+`.git/info/exclude`). Sin `.venv` en la nube: `python` del sistema con
+`PYTHONPATH=<worktree>/src`.
+
+| Paso | Commit en `fase_2-motor` | Modelo | Estado |
+|---|---|---|---|
+| 1 | `6edebf7` | Opus | integrado, suite 2234 verde |
+| 2 | `582c923` | Opus | integrado, suite 2245 verde |
+| 3-4 (A), 5-6 (B), 7 (C), 8 (D) | — | Opus | tanda 1 en curso desde `582c923` |
+| 9-10 (E) | — | — | espera a Santi (medicion y recorte en su PC) |
+| 11 (G) | — | — | espera OK de Santi para instalar quantstats aparte |
+
+Avisos del implementador de la tanda 0 sobre el contrato de `domain/`:
+`quantize(sign=None)` (signo obligatorio solo en `LEVEL_*` y `FILL_WORSE`);
+`ratio` solo con reglas sin signo; `assert_clean_flags()` solo dentro de
+`money_context()`; formato de `ExactBars.from_scaled_frame` (columnas
+`open/high/low/close[/volume]` int64, indice UTC o int64 en ms).
+
 ## Lo que esta frenado y por que (no lo construyas)
 
 **Paso 26b, compra escalonada por caida (D38).** Lo frenan:
