@@ -50,12 +50,12 @@ PM de construccion: hilo "Orquestador construccion Fase 2", arranco el
 | 2 | `582c923` | Opus | integrado, suite 2245 verde |
 | 7 | `e737c5c` | Opus | integrado |
 | 8 | `fbb9ee7` | Opus | integrado (sin `DrawdownBuySpec`) |
-| 5 | `f7c0094` | Opus | integrado (un primer intento `d7b28c2` quedo rojo y se revirtio en `ab5fdb1`) |
-| 6 | `afe1b2a` | Opus | integrado, suite 2600 verde |
-| 3 | `d93d075` | Opus | integrado |
-| 4 | `a394ba1` | Opus | integrado, suite 2704 verde |
+| 5 | `ff88fad` | Opus | integrado (un primer intento quedo rojo, se revirtio, y Santi autorizo limpiar la historia con force-push el 2026-10-14) |
+| 6 | `de67c6f` | Opus | integrado, suite 2600 verde |
+| 3 | `6737aec` | Opus | integrado |
+| 4 | `efceb2e` | Opus | integrado, suite 2704 verde |
 
-**PAUSA pedida por Santi (2026-10-14 12:43 UTC): "termina ese paso limpio y hace una pausa". No retomar hasta que Santi lo diga.** Lo siguiente, cuando retome: (1) gates tras el paso 4: `ledger-auditor` sobre `ledger/` (rango `582c923..a394ba1`, archivos de `ledger/`) y `mutation-tester` sobre `ledger/`, en alta; (2) la pasada del `design-writer` sobre D38 con A3 (N=730), A4 (dirigidos y mover), B6, B12, VALE LA PENA, contradicciones 1 a 4 de LA v0.6 (se lanzo y se freno sin cambios por la pausa); (3) tanda 2 (pasos 12 y 13). Pendiente de Santi: si los implementadores van con exigencia alta (el PM los lanzo con Opus y exigencia por defecto); OK para `quantstats` (paso 11); el recorte del PSAR (paso 9); si limpia con force-with-lease el commit rojo `d7b28c2` (y su revert `ab5fdb1`) antes del merge.
+**PAUSA pedida por Santi (2026-10-14 12:43 UTC): "termina ese paso limpio y hace una pausa". No retomar hasta que Santi lo diga.** Lo siguiente, cuando retome: (1) gates tras el paso 4: `ledger-auditor` sobre `ledger/` (rango `582c923..a394ba1`, archivos de `ledger/`) y `mutation-tester` sobre `ledger/`, en alta; (2) la pasada del `design-writer` sobre D38 con A3 (N=730), A4 (dirigidos y mover), B6, B12, VALE LA PENA, contradicciones 1 a 4 de LA v0.6 (se lanzo y se freno sin cambios por la pausa); (3) tanda 2 (pasos 12 y 13). Pendiente de Santi: si los implementadores van con exigencia alta (el PM los lanzo con Opus y exigencia por defecto); OK para `quantstats` (paso 11); el recorte del PSAR (paso 9).
 | 9-10 (E) | — | — | espera a Santi (medicion y recorte en su PC) |
 | 11 (G) | — | — | espera OK de Santi para instalar quantstats aparte |
 
