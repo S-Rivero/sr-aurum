@@ -403,6 +403,11 @@ def test_account_purchase_goes_to_holdings():
     # Vender o retirar una tenencia: LedgerError.
     with pytest.raises(LedgerError, match="solo compras"):
         led.append(spot("b2", -1, "0.01", "600", sleeve="cuenta", strat=None, inst=H.BNB_SPOT, base="BNB"))
+    # M30: una venta con rol OPEN tambien es "solo compras" (si no, la frena I1 como InvariantViolation).
+    with pytest.raises(LedgerError, match="solo compras"):
+        led.append(
+            spot("b2", -1, "0.01", "600", role=OPEN, sleeve="cuenta", strat=None, inst=H.BNB_SPOT, base="BNB")
+        )
     with pytest.raises(LedgerError, match="tenencia"):
         led.append(wd("0.01", sleeve="cuenta", asset="BNB"))
     # Una estrategia no puede operar el BNB de la cuenta (D9).
@@ -521,42 +526,174 @@ def test_usdm_realized_must_match_the_notional():
         led.append(perp("r2", -1, qty, price, role=CLOSE, rp=good, md="-1489"))
 
 
+def test_reduce_loss_bound_d_at_its_edge():
+    """M09: la perdida de un reduce puede pasar el margen liberado por una unidad, no por dos."""
+    qty = D("0.0745")  # la mitad de 0,149: libera 1.490 de margen y 4.470 de nocional
+    ok = perp_long()
+    # Precio 39.999,99999999: quote_qty = 2.979,99999999 (hacia abajo), perdida = 1.490 + 1 unidad.
+    price = D("39999.99999999")
+    reduce_ok = perp("r1", -1, qty, price, role=REDUCE, md="-1490", rp=D("2979.99999999") - D("4470"))
+    assert -reduce_ok.realized_pnl == D("1490") + U
+    ok.append(reduce_ok)
+    assert ok.book.position(PERP_BTC).margin == D("1490")
+    # Precio 39.999,9999998: perdida = 1.490 + 2 unidades.
+    led = perp_long()
+    n, state = len(led.journal), H.book_state(led.book)
+    price = D("39999.9999998")
+    reduce_bad = perp("r1", -1, qty, price, role=REDUCE, md="-1490", rp=D("2979.99999998") - D("4470"))
+    assert -reduce_bad.realized_pnl == D("1490") + 2 * U
+    with pytest.raises(LedgerError, match="cota d"):
+        led.append(reduce_bad)
+    assert (len(led.journal), H.book_state(led.book)) == (n, state)
+
+
+def test_reduce_that_raises_the_margin_is_rejected():
+    """M14: un reduce con ganancia no puede sumar margen (margin_delta > 0)."""
+    led = perp_long()
+    qty, price = D("0.0745"), D("61000")
+    good = qty * price - D("4470")  # 74,5 de ganancia
+    n, state = len(led.journal), H.book_state(led.book)
+    with pytest.raises(LedgerError, match="reduce con margin_delta 10 positivo"):
+        led.append(perp("r1", -1, qty, price, role=REDUCE, rp=good, md="10"))
+    assert (len(led.journal), H.book_state(led.book)) == (n, state)
+    assert led.book.position(PERP_BTC).margin == D("2980")
+
+
+def test_liquidation_of_a_short_uses_the_side_sign():
+    """M03: la cota c de un corto es -(quote_qty - nocional); la liquidacion de un corto es una compra."""
+
+    def short():
+        return ledger_with(
+            dep("3000", market="usdm_perp"),
+            perp("o1", -1, "0.149", "60000", role=OPEN, md="2980"),
+            fee("o1", "8.94", market="usdm_perp", strat="p1"),
+        )
+
+    led = short()
+    assert led.book.position(PERP_BTC).entry_notional == D("8940")
+    # A 79.000 compra 0,149 por 11.771: pierde 2.831 y el cargo es lo que queda del margen (149).
+    led.append(liq("0.149", "79000", "11771", "-2831", "149", "-2980"))
+    book = led.book
+    assert book.totals("default").realized == D("-2831")
+    assert book.totals("default").liquidation_fees == D("149")
+    assert book.balance("usdm_perp", "USDT") == D("3000") - D("8.94") - D("2980")
+    assert book.position(PERP_BTC).is_open is False
+    # El signo del lado al reves (como si fuera un largo) es la cota c, no otra.
+    led = short()
+    with pytest.raises(LedgerError, match="cota c"):
+        led.append(liq("0.149", "79000", "11771", "2831", "5811", "-2980"))
+
+
+def test_base_commission_rounds_up_into_commissions_and_cost():
+    """M26: amount x price que no es multiplo de la unidad se redondea CHARGE (hacia arriba), no CREDIT."""
+    led = ledger_with(
+        dep("1000"),
+        spot("t1", 1, "0.01", "60000.12345678"),
+        fee("t1", "0.00000007", "BTC"),
+    )
+    book = led.book
+    # 0,00000007 x 60.000,12345678 = 0,0042000086...: CHARGE da 0,00420001; CREDIT daria 0,0042.
+    assert book.totals("default").commissions == D("0.00420001")
+    pos = book.position(SPOT_BTC)
+    assert pos.qty == D("0.00999993") == book.balance("spot", "BTC")
+    assert pos.cost_basis == D("600.00123457") - D("0.00420001")
+    assert book.capital("default") == D("1000") - D("0.00420001")
+    assert book.balance("spot", "USDT") + pos.cost_basis == book.capital("default")
+
+
+def test_spot_partial_reduce_assigns_the_cost_with_split():
+    """M27: el costo asignado a un reduce parcial es money.split a la unidad de la quote."""
+    led = ledger_with(dep("5000"), spot("t1", 1, "0.07", "60000.12345678"), fee("t1", "0"))
+    pos = led.book.position(SPOT_BTC)
+    assert pos.cost_basis == D("4200.00864198")
+    assigned = money.split(pos.cost_basis, D("0.03"), pos.qty, U)
+    assert assigned == D("1800.00370371")  # 4200,00864198 x 3 / 7 = 1800,0037037057...
+    sell = spot("t2", -1, "0.03", "61000", role=REDUCE)
+    led.append(sell)
+    led.append(fee("t2", "0"))
+    after = led.book.position(SPOT_BTC)
+    assert after.cost_basis == pos.cost_basis - assigned == D("2400.00493827")
+    assert led.book.totals("default").realized == sell.quote_qty - assigned
+
+
 # ---------------------------------------------------------------------------
 # Rechazos de apply
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
-    "bad",
+    "bad, match",
     [
-        pytest.param(lambda: spot("t9", 1, "0", "60000", "0"), id="cantidad_cero"),
-        pytest.param(lambda: spot("t9", 1, "0.01", "60000", role=OPEN), id="open_sobre_abierta"),
-        pytest.param(lambda: spot("t9", 1, "0.01", "60000", role=REDUCE), id="reduce_que_compra"),
-        pytest.param(lambda: spot("t9", -1, "0.1", "60000", role=REDUCE), id="cruza_cero"),
-        pytest.param(lambda: spot("t9", -1, "0.01", "60000", role=REDUCE), id="reduce_que_deja_cero"),
-        pytest.param(lambda: fee("nadie", "1"), id="comision_sin_fill"),
-        pytest.param(lambda: fee("t1", "-1"), id="comision_negativa"),
-        pytest.param(lambda: spot("t9", 1, "0.01", "60000", role=INCREASE, base="ETH"), id="base_ajena"),
-        pytest.param(lambda: spot("t1", 1, "0.01", "60000", role=INCREASE), id="trade_id_repetido"),
+        pytest.param(lambda: spot("t9", 1, "0", "60000", "0"), "cantidad no positiva", id="cantidad_cero"),
+        pytest.param(
+            lambda: spot("t9", 1, "0.01", "60000", role=OPEN),
+            "OPEN sobre una posicion abierta",
+            id="open_sobre_abierta",
+        ),
+        pytest.param(
+            lambda: spot("t9", 1, "0.01", "60000", role=REDUCE), "no reduce", id="reduce_que_compra"
+        ),
+        pytest.param(lambda: spot("t9", -1, "0.1", "60000", role=REDUCE), "cruza cero", id="cruza_cero"),
+        pytest.param(
+            lambda: spot("t9", -1, "0.01", "60000", role=REDUCE),
+            "deja la cantidad en cero",
+            id="reduce_que_deja_cero",
+        ),
+        pytest.param(
+            lambda: fee("nadie", "1"), "Commission de un fill que no existe", id="comision_sin_fill"
+        ),
+        pytest.param(lambda: fee("t1", "-1"), "Commission negativa", id="comision_negativa"),
+        pytest.param(
+            lambda: spot("t9", 1, "0.01", "60000", role=INCREASE, base="ETH"),
+            "no coinciden con la posicion",
+            id="base_ajena",
+        ),
+        pytest.param(
+            lambda: spot("t1", 1, "0.01", "60000", role=INCREASE), "trade_id repetido", id="trade_id_repetido"
+        ),
         pytest.param(
             lambda: replace(spot("t9", 1, "0.01", "60000", role=INCREASE), realized_pnl=D("1")),
+            r"Fill spot t9 con realized_pnl 1 o margin_delta",
             id="pnl_en_spot",
         ),
-        pytest.param(lambda: funding("0.0001", "-1", "0", inst=SPOT_BTC), id="funding_en_spot"),
-        pytest.param(lambda: wd("1", asset="BTC"), id="retiro_de_otro_activo"),
-        pytest.param(lambda: Transfer(hd(), "USDT", D("1"), "spot", "spot"), id="transfer_misma_billetera"),
-        pytest.param(lambda: dep("0"), id="deposito_cero"),
-        pytest.param(lambda: dep("1", units="-1"), id="cuotas_negativas"),
+        pytest.param(
+            lambda: funding("0.0001", "-1", "0", inst=SPOT_BTC), "solo existe en USD-M", id="funding_en_spot"
+        ),
+        pytest.param(
+            lambda: wd("1", asset="BTC"), "solo se retira la moneda de la cuenta", id="retiro_de_otro_activo"
+        ),
+        pytest.param(
+            lambda: Transfer(hd(), "USDT", D("1"), "spot", "spot"),
+            "misma billetera",
+            id="transfer_misma_billetera",
+        ),
+        pytest.param(lambda: dep("0"), "monto no positivo", id="deposito_cero"),
+        pytest.param(lambda: dep("1", units="-1"), "Deposit con cuotas negativas", id="cuotas_negativas"),
+        pytest.param(
+            lambda: wd("1", units="-1"), "Withdrawal con cuotas negativas", id="retiro_cuotas_negativas"
+        ),
         # V3: la comision es de otra estrategia del mismo sleeve.
         pytest.param(
             lambda: [spot("t9", 1, "0.001", "60000", role=INCREASE), fee("t9", "0.06", strat="OTRA")],
+            "Commission de la estrategia 'OTRA'",
             id="comision_de_otra_estrategia",
         ),
         # V4: eventos repetidos.
-        pytest.param(lambda: fee("t1", "0.6"), id="comision_repetida"),
+        pytest.param(lambda: fee("t1", "0.6"), "Commission repetida", id="comision_repetida"),
+        # M19: la comision de un fill spot asentada en otra billetera.
+        pytest.param(
+            lambda: [
+                dep("10", market="usdm_perp"),
+                spot("t9", 1, "0.001", "60000", role=INCREASE),
+                fee("t9", "0.06", market="usdm_perp"),
+            ],
+            "Commission en usdm_perp de un fill en spot",
+            id="comision_en_otra_billetera_que_su_fill",
+        ),
         # V7: rechazos que ningun test ejercitaba.
         pytest.param(
             lambda: [spot("t9", -1, "0.005", "60000", role=REDUCE), fee("t9", "0.000005", "BTC")],
+            "activo base BTC de una venta",
             id="comision_en_base_de_una_venta",
         ),
         pytest.param(
@@ -564,6 +701,7 @@ def test_usdm_realized_must_match_the_notional():
                 dep("100", sleeve="cuenta"),
                 spot("b9", 1, "0.01", "600", sleeve="cuenta", strat="s1", inst=H.BNB_SPOT, base="BNB"),
             ],
+            "a nombre de la cuenta con estrategia",
             id="fill_de_la_cuenta_con_estrategia",
         ),
         pytest.param(
@@ -574,6 +712,7 @@ def test_usdm_realized_must_match_the_notional():
                     realized_pnl=D("1"),
                 ),
             ],
+            "con realized_pnl o margin_delta",
             id="fill_de_la_cuenta_con_realizado",
         ),
         pytest.param(
@@ -584,11 +723,14 @@ def test_usdm_realized_must_match_the_notional():
                     margin_delta=D("1"),
                 ),
             ],
+            "con realized_pnl o margin_delta",
             id="fill_de_la_cuenta_con_margen",
         ),
         # V8: lo que no corresponde al estado es LedgerError, no InvariantViolation.
         pytest.param(
-            lambda: Transfer(hd(), "BTC", D("0.01"), "spot", "usdm_perp"), id="transfer_de_otro_activo"
+            lambda: Transfer(hd(), "BTC", D("0.01"), "spot", "usdm_perp"),
+            "solo se transfiere la moneda de la cuenta",
+            id="transfer_de_otro_activo",
         ),
         pytest.param(
             lambda: [
@@ -597,6 +739,7 @@ def test_usdm_realized_must_match_the_notional():
                 fee("t9", "0"),
                 fee("t8", "0.00001", "BTC"),
             ],
+            "mayor que la posicion",
             id="comision_en_base_despues_del_cierre",
         ),
         pytest.param(
@@ -605,11 +748,12 @@ def test_usdm_realized_must_match_the_notional():
                 spot("b9", 1, "0.01", "600", sleeve="cuenta", strat=None, inst=H.BNB_SPOT, base="BNB"),
                 fee("b9", "0.02", "BNB", sleeve="cuenta", strat=None),
             ],
+            "mayor que la tenencia de la cuenta",
             id="comision_en_base_mayor_que_la_tenencia",
         ),
     ],
 )
-def test_rejected_event_leaves_journal_and_book_unchanged(bad):
+def test_rejected_event_leaves_journal_and_book_unchanged(bad, match):
     """`bad()` es el evento rechazado, o una lista de eventos validos que termina en el rechazado."""
     led = ledger_with(dep("1000"), spot("t1", 1, "0.01", "60000"), fee("t1", "0"))
     events = bad()
@@ -617,43 +761,59 @@ def test_rejected_event_leaves_journal_and_book_unchanged(bad):
     for event in prefix:
         led.append(event)
     n, state = len(led.journal), H.book_state(led.book)
-    with pytest.raises(LedgerError):
+    with pytest.raises(LedgerError, match=match):
         led.append(last)
     assert len(led.journal) == n
     assert H.book_state(led.book) == state
 
 
 def test_rejected_perp_events_leave_journal_and_book_unchanged():
+    """Cada caso viola una sola regla: el `match` es el chequeo que lo rechaza (y no uno anterior)."""
+    # Liquidacion del largo de 4.2 a 39.800: el realizado es -3.009,8 y el cargo -29,8 (suman -2.980).
+    # El `quote_qty` es exacto (0,149 x 39.800 = 5.930,2): la cota b no lo frena, solo el cargo negativo.
     cases = [
-        perp("x", 1, "0.01", "60000", role=OPEN, md="200"),  # OPEN sobre abierta
-        perp("x", -1, "0.2", "60000", role=REDUCE, md="-2980"),  # cruza cero
-        perp("x", -1, "0.149", "60000", role=REDUCE, md="-2980"),  # REDUCE que deja cero
-        perp("x", 1, "0.01", "60000", role=INCREASE, md="0"),  # aumenta sin margen
-        perp("x", 1, "0.01", "60000", role=INCREASE, md="200", rp="1"),  # aumenta con realizado
-        perp("x", -1, "0.01", "60000", role=INCREASE, md="200"),  # aumenta del otro lado
-        perp("x", 1, "0.01", "60000", role=INCREASE, md="200", base="ETH"),  # base ajena a la posicion
-        fee("o1", "0.001", "BTC", market="usdm_perp", strat="p1"),  # comision en base en USD-M
-        liq(
-            "0.149",
-            "40239",
-            D("0.149") * D("40239"),
-            D("0.149") * D("40239") - 8940,
-            D("2980") + D("0.149") * D("40239") - 8940,
-            "-2980",
-            quote="ETH",
-        ),  # quote ajeno
-        liq("0.1", "100000", "10000", "1060", "4040", "-2980"),  # cantidad que no es la posicion
-        liq("0.149", "40000", "5940", "-3000", "-20", "-2980"),  # cargo negativo: pierde mas que el margen
-        funding("0.0001", "-1", "-1", strat="otra"),  # dueño ajeno
-        funding("0.0001", "-1", "-1", inst=PERP_ETH),  # sin posicion
+        (perp("x", 1, "0.01", "60000", role=OPEN, md="200"), "OPEN sobre una posicion abierta"),
+        (perp("x", -1, "0.2", "60000", role=REDUCE, md="-2980"), "cruza cero"),
+        (perp("x", -1, "0.149", "60000", role=REDUCE, md="-2980"), "deja la cantidad en cero"),
+        (perp("x", 1, "0.01", "60000", role=INCREASE, md="0"), r"margin_delta 0 \(tiene que ser > 0\)"),
+        (perp("x", 1, "0.01", "60000", role=INCREASE, md="200", rp="1"), "abre o aumenta con realized_pnl"),
+        (perp("x", -1, "0.01", "60000", role=INCREASE, md="200"), "INCREASE del lado contrario"),
+        (perp("x", 1, "0.01", "60000", role=INCREASE, md="200", base="ETH"), "no coinciden con la posicion"),
+        (
+            [
+                dep("1000", market="usdm_perp"),
+                perp("x", 1, "0.01", "60000", role=INCREASE, md="200"),
+                fee("x", "0.001", "BTC", market="usdm_perp", strat="p1"),
+            ],
+            "Commission en el activo base",
+        ),
+        (
+            liq(
+                "0.149",
+                "40239",
+                D("0.149") * D("40239"),
+                D("0.149") * D("40239") - 8940,
+                D("2980") + D("0.149") * D("40239") - 8940,
+                "-2980",
+                quote="ETH",
+            ),
+            "Liquidation en ETH sobre una posicion en USDT",
+        ),
+        (liq("0.1", "100000", "10000", "1060", "4040", "-2980"), r"Liquidation de 0\.1 sobre una posicion"),
+        (liq("0.149", "39800", "5930.2", "-3009.8", "-29.8", "-2980"), "Liquidation con cargo negativo"),
+        (funding("0.0001", "-1", "-1", strat="otra"), r"sobre una posicion de .* \(D9\)"),
+        (funding("0.0001", "-1", "-1", inst=PERP_ETH), "sin posicion abierta"),
     ]
-    for bad in cases:
+    for bad, match in cases:
         led = perp_long()
+        *prefix, last = bad if isinstance(bad, list) else [bad]
+        for event in prefix:
+            led.append(event)
         n, state = len(led.journal), H.book_state(led.book)
-        with pytest.raises(LedgerError):
-            led.append(bad)
-        assert len(led.journal) == n, bad
-        assert H.book_state(led.book) == state, bad
+        with pytest.raises(LedgerError, match=match):
+            led.append(last)
+        assert len(led.journal) == n, last
+        assert H.book_state(led.book) == state, last
 
 
 def test_repeated_events_are_rejected():
@@ -1014,6 +1174,53 @@ def test_unit_cost_step_on_an_open_or_increase():
     # Otro evento no puede cambiar la posicion.
     with pytest.raises(InvariantViolation, match="no es de esta posicion"):
         check_unit_cost_step(after, dep("1"), replace(after, qty=D("0.03")), H.ASSETS, fill=None)
+
+
+def test_unit_cost_step_open_or_increase_edges():
+    """M43: el limite de `[low, high]` es exacto: una unidad adentro pasa, una unidad afuera no."""
+    led = ledger_with(dep("2000"), spot("t1", 1, "0.01", "60000"))
+    before = led.book.position(SPOT_BTC)
+    add = spot("t2", 1, "0.01", "62000", role=INCREASE)
+    led.append(add)
+    after = led.book.position(SPOT_BTC)
+    low, high = D("1200") - U, D("1240") + U
+    for cost in (low, high):
+        check_unit_cost_step(before, add, replace(after, cost_basis=cost), H.ASSETS, fill=add)
+    for cost in (low - U, high + U):
+        with pytest.raises(InvariantViolation, match="I6c"):
+            check_unit_cost_step(before, add, replace(after, cost_basis=cost), H.ASSETS, fill=add)
+
+
+def test_unit_cost_step_reduce_edges():
+    """M42: una reduccion mueve el costo unitario a lo sumo una unidad de la quote."""
+    led = ledger_with(dep("1000"), spot("t1", 1, "0.01", "60000"))
+    before = led.book.position(SPOT_BTC)
+    sell = spot("t2", -1, "0.005", "61000", role=REDUCE)
+    led.append(sell)
+    after = led.book.position(SPOT_BTC)
+    assert after.cost_basis == D("300")
+    for cost in (D("300") - U, D("300") + U):
+        check_unit_cost_step(before, sell, replace(after, cost_basis=cost), H.ASSETS, fill=sell)
+    for cost in (D("300") - 2 * U, D("300") + 2 * U):
+        with pytest.raises(InvariantViolation, match="I6c"):
+            check_unit_cost_step(before, sell, replace(after, cost_basis=cost), H.ASSETS, fill=sell)
+
+
+def test_unit_cost_step_base_commission_edges():
+    """M44: el costo baja lo que vale la comision, con una unidad de tolerancia y no mas."""
+    led = ledger_with(dep("1000"))
+    buy = spot("t1", 1, "0.01234", "60000")
+    led.append(buy)
+    before = led.book.position(SPOT_BTC)
+    commission = fee("t1", "0.00001234", "BTC")
+    led.append(commission)
+    after = led.book.position(SPOT_BTC)
+    assert after.cost_basis == before.cost_basis - D("0.7404")
+    for cost in (after.cost_basis - U, after.cost_basis + U):
+        check_unit_cost_step(before, commission, replace(after, cost_basis=cost), H.ASSETS, fill=buy)
+    for cost in (after.cost_basis - 2 * U, after.cost_basis + 2 * U):
+        with pytest.raises(InvariantViolation, match="I6c"):
+            check_unit_cost_step(before, commission, replace(after, cost_basis=cost), H.ASSETS, fill=buy)
 
 
 # ---------------------------------------------------------------------------

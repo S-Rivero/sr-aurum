@@ -208,6 +208,10 @@ def test_event_types_are_checked_not_values():
         Transfer(header(), "", D("1"), "spot", "usdm_perp")
     with pytest.raises(TypeError):
         EventHeader(seq=0, at=np.int64(5), account="a", sleeve="s", strategy_id=None, source="x")
+    # E03: `strategy_id` es texto no vacio o None; ni "" ni un numero entran al diario.
+    for bad_strategy in ("", 1):
+        with pytest.raises(TypeError, match="EventHeader.strategy_id"):
+            EventHeader(seq=0, at=5, account="a", sleeve="s", strategy_id=bad_strategy, source="x")
     with pytest.raises(TypeError):
         Liquidation(
             header(), ("usdm_perp", "BTCUSDT"), "USDT", D("1"), D("1"), D("1"), D("0"), D("0"), D("0"), "t"

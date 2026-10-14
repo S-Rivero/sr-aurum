@@ -129,6 +129,54 @@ def test_exact_reconciler_reports_every_divergence():
     assert not issubclass(ReconciliationError, ValueError)
 
 
+@pytest.mark.parametrize(
+    ("override", "kind", "key", "book_value", "venue_value"),
+    [
+        pytest.param(
+            {"wallets": {("spot", "USDT"): D("400.01")}},
+            "wallet",
+            ("spot", "USDT"),
+            D("400"),
+            D("400.01"),
+            id="wallet",
+        ),
+        pytest.param(
+            {"foot": {"qty": D("-0.03")}},
+            "position_qty",
+            ("usdm_perp", "BTCUSDT"),
+            D("-0.02"),
+            D("-0.03"),
+            id="position_qty",
+        ),
+        pytest.param(
+            {"foot": {"margin": D("399")}},
+            "position_margin",
+            ("usdm_perp", "BTCUSDT"),
+            D("400"),
+            D("399"),
+            id="position_margin",
+        ),
+        pytest.param(
+            {"foot": {"entry_notional": D("1201")}},
+            "position_entry_notional",
+            ("usdm_perp", "BTCUSDT"),
+            D("1200"),
+            D("1201"),
+            id="position_entry_notional",
+        ),
+    ],
+)
+def test_exact_reconciler_halts_on_a_single_divergence(override, kind, key, book_value, venue_value):
+    """Una sola clave distinta (el caso comun: una comision mal asentada) tambien es HALT (M51)."""
+    book = _book()
+    venue = _venue(**override)
+    found = diff(book, venue)
+    assert [(d.kind, d.key, d.book, d.external) for d in found] == [(kind, key, book_value, venue_value)]
+    with pytest.raises(ReconciliationError, match=r"1 diferencia\(s\)") as err:
+        ExactReconciler().check(book, venue)
+    assert err.value.divergences == found
+
+
 def test_a_missing_position_on_either_side_is_a_divergence():
     book = _book()
     found = diff(book, _venue(no_position=True))
