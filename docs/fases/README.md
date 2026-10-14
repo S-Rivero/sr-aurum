@@ -6,7 +6,7 @@ requerimientos de `../FASES.md`. Se aprueba antes de escribir codigo.
 | Fase | Diseño | Estado |
 |---|---|---|
 | 1. Datos | `FASE_1_DISENO.md` | Cerrada. 18 pasos de construccion (seccion 7), rama `Fase_1-Datos`. |
-| 2. Motor de backtest | `FASE_2_DISENO.md` | Diseño escrito, **sin aprobar**. Rama `fase_2-motor`. |
+| 2. Motor de backtest | `FASE_2_DISENO.md` | Diseño **aprobado** (2026-10-14), en construccion. Rama `fase_2-motor`. |
 
 Los reportes de los gates de cada fase (design-reviewer, mutation-tester,
 security-reviewer) estan en `../reportes_agentes/<agente>/`, uno por pasada y

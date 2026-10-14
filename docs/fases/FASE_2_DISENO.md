@@ -1,6 +1,8 @@
 # Fase 2 — Motor de backtest: diseño detallado
 
-Estado: **diseño, sin aprobar.** Fecha: 2026-10-14.
+Estado: **diseño aprobado por Santi el 2026-10-14** ("Aprobado, que en el horario
+programado empiecen a implementar"). El paso 26b (D38) espera A3 y A4 (seccion
+12). Fecha: 2026-10-14.
 
 Generado a partir de `docs/FASES.md` (seccion "Fase 2 — Motor de backtest", mas
 los bloques de requisitos F2, F3 y F4 que la Fase 2 toma) con
@@ -79,7 +81,8 @@ salen de prototipos sobre datos sinteticos, fuera del repo.
    informa cuanto se arriesga por operacion. Y corre estrategias de cartera
    con pesos objetivo, reserva de liquidez, rebalanceo que vende primero y
    compra en la vela siguiente, y aportes, medidas por valor cuota y partidas
-   por año y por regimen.
+   por año y por regimen. Y la compra escalonada por caida desde un maximo:
+   cada dia, semana o mes, un monto que crece con la caida (D38).
 4. Reproduce la lista de trades del exploratorio 1 y la cartera 50/50 del
    benchmark (con el desfase declarado de una vela entre la venta y la compra
    de cada rebalanceo), y una corrida de 5 años de velas de 1h, con las
@@ -95,7 +98,7 @@ salen de prototipos sobre datos sinteticos, fuera del repo.
 
 Una por cada punto de "Decisiones a tomar en el diseño" de la Fase 2 (DM1 a
 DM4) y del bloque F4 (D4.1 a D4.4), mas las que aparecieron al diseñar y no se
-pueden dejar al implementador (D5 a D37). Las decisiones del bloque F3 que no
+pueden dejar al implementador (D5 a D38). Las decisiones del bloque F3 que no
 son la cuantizacion (tolerancia de reconciliacion contra Binance, que hace el
 halt, cada cuanto se materializa una foto) son de la Fase 5: aca el libro vive
 en memoria, se compara contra el venue simulado con tolerancia cero (D26) y se
@@ -214,7 +217,8 @@ Como queda:
 ### DM3. Como se expresa una estrategia de cartera en la config YAML (FM.4)
 
 **Union discriminada por `kind`: `signal` (el `StrategySpec` de hoy,
-extendido) y `portfolio` (modelo nuevo)**, cada modelo con `extra="forbid"`. Un
+extendido), `portfolio` (modelo nuevo) y `drawdown_buy` (la compra escalonada
+por caida, D38)**, cada modelo con `extra="forbid"`. Un
 YAML sin `kind` es `signal`: los YAML y el pre-registro existentes no cambian.
 
 | Alternativa descartada | Por que no |
@@ -227,10 +231,18 @@ disparadores de la reserva) se escriben **con el arbol de reglas existente**
 (`RuleNode`), no con un mini-lenguaje nuevo: heredan validacion, warmup,
 alineacion MTF y el guard de truncamiento. La caida desde el maximo de N dias
 no existe como regla: se agrega un indicador (`drawdown_from_high`, paso 10,
-con el procedimiento de `registrar-indicador`). **Una cartera opera solo en
-spot**: el rebalanceo compra por monto con la caja real (D34), y eso solo
-existe en spot; `validate_run` rechaza una cartera con `market: usdm_perp`.
-Ejemplos en la seccion 4.5.
+con el procedimiento de `registrar-indicador`).
+
+**Decidido por Santi: una cartera opera solo en spot** ("cartera es tener un
+activo mucho tiempo, con rebalanceo; en ese caso es solo spot"). Tambien lo
+pide la mecanica: el rebalanceo compra por monto con la caja real (D34), y eso
+solo existe en spot. Lo cierra el schema: `PortfolioSpec.market` es
+`Literal["spot"]`, y una cartera con `market: usdm_perp` no carga. Ejemplos en
+la seccion 4.5.
+
+| Alternativa descartada | Por que no |
+|---|---|
+| Rechazar la cartera de USD-M en `validate_run` | Es un dato de la config sola: se rechaza al cargar, donde vive el resto de lo que la config dice (seccion 3, `config/`) |
 
 ### DM4. Como conviven el sizing por riesgo (F4.4) y la exposicion fija del exploratorio 1
 
@@ -321,11 +333,13 @@ predeterminado silencioso** (D36).
 
 - **En el schema** (`config/schema.py`), lo que sale de la config de una
   estrategia sola: `spot` solo admite `leverage: 1` y no admite corto (ya
-  existe); la forma de `sizing` y de la escalera (4.5).
+  existe); la forma de `sizing` y de la escalera (4.5); una cartera y una
+  compra por caida solo admiten `market: spot` (DM3, D38).
 - **En `engine/validate.py`** (`validate_run`, antes del primer tick), lo que
   depende del motor: la regla del stop sobre el % escrito (D8, en
   `venue/margin.py`); el tamaño declarado (D36); los arboles del corto (4.5);
-  las carteras solo en spot (DM3); y la geometria de la escalera, que
+  los montos de una compra por caida contra el nocional minimo (D38); y la
+  geometria de la escalera, que
   `validate_run` obtiene construyendo cada estrategia (`build_strategy`,
   D37).
 
@@ -1496,7 +1510,8 @@ Motivos de cierre de un round trip (catalogo `REASONS` de
 `liq`, `end`) mas `floor` (el precio volvio a un piso de B o C), `floor_miss`
 (regla 4), `tp_miss` (el take profit recolocado ya estaba pasado), `trail`
 (disparo del trailing), `ratchet` (stop del trinquete) y `unprotected` (la
-posicion quedo sin proteccion, D33; en backtest no aparece). El stop de una
+posicion quedo sin proteccion, D33; en backtest, solo por una pata adjunta
+cruzada al llenar, D33 punto 6). El stop de una
 escalera cierra con `sl`: es un stop loss como cualquier otro (D37).
 
 Las unidades de todos los porcentajes de esta seccion estan en D28.
@@ -2443,6 +2458,67 @@ cuantizado. Las dos comparaciones "mas alla" (la del constructor, sin
 cuantizar, y esta) usan un solo predicado, `axes.is_beyond`. Si algo no pasa,
 la entrada se saltea **entera**.
 
+### D38. Compra escalonada por caida desde un maximo (FM.4)
+
+**Decidido por Santi:** una estrategia de acumulacion que compra cada dia,
+semana o mes un monto que depende de cuanto cayo el precio desde un maximo. El
+ejemplo de Santi: maximo de BTC 100.000, compras semanales; sin caida (o si
+sigue subiendo) compra 10 USDT, con 10% de caida 20, con 20% 30, y asi hasta
+70 con 70%. El intervalo y los escalones se configuran. El maximo por defecto
+se actualiza, y la config lo puede fijar en un nivel. La plata sale de una
+reserva propia. No confundir con la escalera a la baja (D37), que agranda una
+posicion dentro de una operacion.
+
+- **Es un `kind` propio, `drawdown_buy`**, solo spot y solo compra: nunca
+  vende (lo que tiene se cierra solo con `liquidate_at_end`). La config es
+  `DrawdownBuySpec` (seccion 3, `config/`) y la clase vive en
+  `engine/portfolio.py`, porque usa los calendarios de la cartera.
+- **Decide al cierre de su vela base, que es diaria** (D6): el timeframe es
+  `1d`, fijo. El calendario de la cartera (`PeriodCalendar`, que suma `day` y
+  `week`) dice en que cierres compra, con la etiqueta de la vela que cierra
+  (seccion 10): `week` es la primera vela de cada semana ISO, `month` la
+  primera de cada mes.
+- **La caida sale en `prepare`, vectorizada.** Con `max: auto`, el indicador
+  `drawdown_from_high` (paso 10) con `dd_window = max_window_days`: `close /
+  max(high de las ultimas N velas diarias, la que cierra incluida) - 1`. Mira
+  solo velas cerradas y su warmup es `N`, el de su plugin: el vivo carga esa
+  ventana y da lo mismo (D30). Con un nivel fijo, `close / nivel - 1`, en
+  `float`, como un indicador. El escalon es el ultimo cuya caida es `<=
+  max(0, -dd)` (`drop_band`): sin caida, o con el precio por encima del nivel
+  fijo, el primero (caida 0). La comparacion es en `float` y es la misma de
+  la regla `drawdown_below`. `prepare` entrega el indice del escalon por vela
+  y `decide` lo lee por la vista; el monto sale de la config, en `Decimal`.
+  `max_window_days` no tiene valor por defecto **[SANTI]** (seccion 12, A3).
+- **La compra es un `RebalanceBuy(weights={instrumento: 1}, budget=monto)`**:
+  una compra de mercado por monto en la apertura siguiente (D19, F4.3), sin
+  pieza nueva en el riesgo. Lleva `complement = "none"`: un remanente por el
+  tope de participacion no se vuelve a pedir.
+- **La reserva es la caja del sleeve de la estrategia, en spot.** Una reserva
+  propia es un sleeve propio: con otras estrategias en el mismo sleeve la
+  caja es compartida y la ordena D4.4. Se alimenta con el capital inicial del
+  sleeve y con los aportes que le tocan por su peso (D10, D15). Aportar solo a
+  ese sleeve, o mover plata desde otro, no existe hoy (seccion 12, A4).
+- **Si la caja libre del sleeve no alcanza el monto, no compra.** La caja
+  libre es `book.sleeve_balance(sleeve, spot, quote)` menos
+  `orders.reserved(sleeve, spot)`. Queda en el registro de decisiones
+  (`skip`, motivo `drawdown_buy_no_cash`) y el intervalo se da por pasado. Si
+  otra estrategia del mismo sleeve gasta caja antes en ese tick, `risk.plan`
+  achica la compra como a cualquier `RebalanceBuy` y lo anota en `skipped`.
+- **Nocional minimo.** `validate_run` rechaza un escalon con monto bajo el
+  nocional minimo de la spec vigente al inicio de la ventana. Si la spec
+  cambia durante la corrida y una compra queda abajo, `risk.plan` la saltea
+  (`BELOW_MIN_NOTIONAL`) y queda en el registro. Con la comision en el activo
+  recibido (D11), lo que sale de la caja es exactamente el monto.
+- **Estado de la instancia:** la ultima fecha del calendario.
+
+| Alternativa descartada | Por que no |
+|---|---|
+| Una cartera con tramos de reserva | Un tramo es una fraccion de la reserva, no un monto; los tramos se superponen (con 20% de caida se dispararian los de 0, 10 y 20%) y cada banda pediria dos reglas; semanal y mensual no son `every_days`. Seria la cartera con dos formas en un modelo (DM3) |
+| Maximo historico desde el primer dato | El backtest lo calcula con toda la historia y el vivo con su ventana: el mismo codigo da otro maximo (invariante 6, D30) |
+| Maximo desde el inicio de la operacion | Es estado que el vivo pierde en un reinicio hasta la Fase 5, y en vivo el inicio es el dia del despliegue, no un dato del mercado |
+| Comprar lo que alcance | El monto deja de ser el del escalon y el resultado mezcla dos reglas; el resto suele quedar bajo el nocional minimo |
+| Sumar lo no comprado al intervalo siguiente | Cambia la regla: un monto por intervalo, segun la caida de ese dia |
+
 ---
 
 ## 3. MODULOS Y CONTRATOS
@@ -2806,7 +2882,8 @@ def is_unsellable(spec: InstrumentSpec, qty: Amount, reference_price: Amount) ->
 def flat_after_fill(spec: InstrumentSpec, remaining_qty: Amount, fill_price: Amount) -> bool
     """¿La posicion queda plana despues de un fill que la deja con `remaining_qty`? USD-M: si y solo si es cero.
     Spot: is_unsellable(spec, remaining_qty, fill_price). Pura. Es la unica definicion de "plana": la usan el
-    venue simulado (linked_entries, D29) con su saldo, y translate.flat_after con la posicion del libro; las dos
+    venue simulado (linked_entries, D29) con su saldo total del activo (libre mas bloqueado, en spot), y
+    translate.flat_after con la posicion del libro; las dos
     cantidades son la misma porque libro y venue se comparan en cada vela (D26)."""
 ```
 
@@ -3220,7 +3297,8 @@ Responsabilidades internas (privadas, cada una con su test):
   misma vela; una con `level` ya cruzada contra el precio del fill rechaza la
   proteccion con `WOULD_TRIGGER_IMMEDIATELY` (D33, punto 6).
 - **Cancelar los `linked_entries`** en un solo lugar: al quedar plana la
-  posicion (`instruments.flat_after_fill` con su saldo), lo cause lo que lo
+  posicion (`instruments.flat_after_fill` con su saldo total: libre mas
+  bloqueado), lo cause lo que lo
   cause; cuando la entrada que lleva la proteccion adjunta termina sin llenar
   nada; y cuando esa proteccion se rechaza al llenar (D29).
 - **Trailing**: activacion, extremo seguido (tabla lateral: no esta en
@@ -3772,7 +3850,8 @@ class RebalanceSell:           strategy_id: str; weights: Mapping[InstrumentId, 
 class RebalanceBuy:            strategy_id: str; weights: Mapping[InstrumentId, Amount]   # D34, paso 2: solo compras
                                budget: Amount | None     # None: lo que le falta a cada activo para su peso, con la
                                                          # caja real. Un monto: invertir eso, repartido por los pesos
-                                                         # (un tramo de la reserva, la compra periodica)
+                                                         # (un tramo de la reserva, la compra periodica, la
+                                                         # compra por caida de D38)
 @dataclass(frozen=True, slots=True)
 class ComplementIntent:        strategy_id: str; instrument: InstrumentId    # lo emite OrderManager.due (D4.2)
                                original_client_order_id: str; qty: Amount    # el remanente; no pasa por el tamaño
@@ -4109,7 +4188,7 @@ class Built:
     sizer: FixedFraction | None   # None en una cartera
     leverage: tuple[tuple[InstrumentId, int], ...]   # el apalancamiento de cada instrumento de USD-M de la estrategia
                                                      # (D29); vacio si no opera USD-M. La composicion lo junta en LoopSettings
-STRATEGY_KINDS: Mapping[str, Callable[..., Built]]     # "signal" (paso 21b); "portfolio" (paso 25)
+STRATEGY_KINDS: Mapping[str, Callable[..., Built]]     # "signal" (paso 21b); "portfolio" (paso 25); "drawdown_buy" (paso 26b)
 def build_strategy(config: StrategyConfig, specs: SpecBook, *, default_sizing: SizingSpec | None) -> Built
     """Despacha por el catalogo de kinds. Para una de señales: traduce UNA vez cada % sobre lo puesto a fraccion
     de precio (exits.margin_pct_to_price, D28): los de las salidas y, en una escalera, la primera caida y el stop.
@@ -4145,8 +4224,10 @@ minuto). `validate_run` verifica:
   sin escalera, en una corrida sin `default_sizing`, es error;
 - **arboles del corto**: `direction: short` exige `short_entry` y
   `short_exit` y no lleva `buy` ni `sell` (4.5);
-- **carteras**: solo en spot (DM3), y sus pesos respetan los topes de
-  exposicion por grupo.
+- **carteras**: sus pesos respetan los topes de exposicion por grupo (que
+  sean solo spot lo cierra el schema, DM3);
+- **compra por caida** (D38): el monto de cada escalon llega al nocional
+  minimo de la spec vigente al inicio de la ventana.
 
 `validate_data` verifica:
 
@@ -4172,9 +4253,9 @@ class RebalanceCalendar(ABC):
     @abstractmethod
     def due(self, label: Instant, last: Instant | None) -> bool      # con la ETIQUETA de la vela base de la cartera que
                                                                      # cierra: `now` menos su duracion (D6, seccion 10)
-class PeriodCalendar(RebalanceCalendar):  def __init__(self, period: Literal["month", "quarter"]) -> None
+class PeriodCalendar(RebalanceCalendar):  def __init__(self, period: Literal["day", "week", "month", "quarter"]) -> None
 class Never(RebalanceCalendar): ...
-CALENDARS: Mapping[str, Callable[[], RebalanceCalendar]]    # "month", "quarter", "never"
+CALENDARS: Mapping[str, Callable[[], RebalanceCalendar]]    # "day", "week" (semana ISO), "month", "quarter", "never"
 
 class FiringPolicy(ABC): ...      # cuando puede volver a dispararse un tramo de la reserva
 class OncePerRebalance(FiringPolicy): ...
@@ -4192,6 +4273,15 @@ class PortfolioStrategy(Strategy):
     # decide(): con el calendario vencido, RebalanceSell (o, sin tenencias, directamente RebalanceBuy); en su decision
     # siguiente, con sus ventas ejecutadas, RebalanceBuy con los pesos guardados; despues, el reintento de una compra
     # que no entro, hasta el tope (D34); tramos de la reserva y compra periodica como RebalanceBuy con `budget`.
+
+def drop_band(dd: float, drops: Sequence[float]) -> int | None
+    """D38. El ultimo indice k con drops[k] <= max(0, -dd); drops empieza en 0 y crece. None si dd es NaN. Pura."""
+
+class DrawdownBuyStrategy(Strategy):
+    def __init__(self, spec: DrawdownBuySpec, instrument: InstrumentId, calendar: RebalanceCalendar) -> None
+    # D38. prepare(): la caida (drawdown_from_high con max_window_days, o close / nivel - 1) y drop_band por vela.
+    # decide(): con el calendario vencido, el monto del escalon de esa vela; con la caja libre del sleeve suficiente,
+    # RebalanceBuy({instrumento: 1}, budget=monto); si no, un DecisionRecord `skip` (drawdown_buy_no_cash).
 ```
 
 - **Pesos.** Una sola forma: cada activo con su peso y, si quiere, una
@@ -4212,7 +4302,8 @@ class PortfolioStrategy(Strategy):
 La **compra periodica** (aportar y mantener, para diluir el momento de
 entrada) no es una clase: es una cartera con `on_deposit: invest_by_weights`
 mas los aportes del `RunSpec` (FM.4 y FM.5). No confundir con la escalera a la
-baja de `engine/axes.py`.
+baja de `engine/axes.py`, ni con la compra escalonada por caida, que si es una
+clase porque el monto depende de la caida (D38).
 
 `rebalance_targets` vive en `engine/risk.py`.
 
@@ -4412,8 +4503,16 @@ formulas son las que el paso 11 verifica contra `quantstats` (D31).
     en `venue/margin.py`), el tamaño declarado (D36), los arboles del corto y
     la geometria de la escalera (D37): los valida `validate_run`.
 - `config/portfolio.py` (nuevo): `PortfolioSpec` con `kind: Literal["portfolio"]`,
-  `market`, `quote`, `weights`, `rebalance` (`every`, `also_on_filter_change`,
-  `max_buy_retries`), `reserve`, `on_deposit`. No tiene `sizing` (DM4).
+  `market: Literal["spot"]` (DM3), `quote`, `weights`, `rebalance` (`every`,
+  `also_on_filter_change`, `max_buy_retries`), `reserve`, `on_deposit`. No
+  tiene `sizing` (DM4). Y `DrawdownBuySpec` (D38), con `kind:
+  Literal["drawdown_buy"]`, `market: Literal["spot"]`, `symbol`, `quote`,
+  `sleeve`, `priority`, `every` (`day`, `week` o `month`), `max` (`auto` por
+  defecto, o un nivel fijo en quote), `max_window_days` y `steps` (lista de
+  `{drop, amount}`). Valida: al menos un escalon; la primera caida es 0; las
+  caidas estrictamente crecientes y menores que 1; los montos positivos;
+  `max_window_days >= 1` y obligatorio con `auto`, prohibido con un nivel
+  fijo; el nivel fijo positivo. Los montos no tienen que crecer.
 - `config/run.py` (nuevo): `RunSpec` y `load_run(path) -> RunSpec`. Campos:
   la cuenta (`account`: moneda, capital inicial, aportes); `sleeves` (cada
   uno con su `weight` y sus `wallets`, D10); el venue simulado (`venue`: spec
@@ -5003,6 +5102,28 @@ weights:
 rebalance: {every: quarter, also_on_filter_change: true}
 ```
 
+**Compra escalonada por caida desde un maximo** (D38; el ejemplo de Santi):
+
+```yaml
+kind: drawdown_buy
+strategy_id: btc_compra_por_caida
+market: spot                    # el unico valido
+symbol: BTCUSDT
+quote: USDT
+sleeve: acumulacion             # su reserva es la caja de este sleeve
+every: week                     # day | week | month
+max: auto                       # auto (por defecto) | un nivel fijo en quote, por ejemplo "100000"
+max_window_days: 365            # solo con auto: el maximo de las ultimas 365 velas diarias [SANTI] (seccion 12, A3)
+steps:                          # caida desde el maximo -> monto en quote; la primera caida es 0
+  - {drop: "0",   amount: "10"}  # sin caida, o el precio por encima de un nivel fijo
+  - {drop: "0.1", amount: "20"}
+  - {drop: "0.2", amount: "30"}
+  - {drop: "0.7", amount: "70"}  # Santi dio 0, 10, 20 y 70%; los intermedios se agregan como filas
+```
+
+Con 25% de caida compra 30 USDT (el ultimo escalon cuya caida no pasa de
+25%); con 75%, 70. Sin caja suficiente en el sleeve, no compra ese intervalo.
+
 **La corrida, con aportes** (FM.5, `config/run.py`; el research la arma en
 codigo desde su pre-registro, el YAML es para corridas sueltas):
 
@@ -5290,6 +5411,8 @@ medio termina con la excepcion, sin `except` alrededor.
 | Trailing donde no se puede o fuera de la grilla | No arranca; si llegara, `UNSUPPORTED_ORDER_TYPE` o `TRAILING_OUT_OF_RANGE` (D18) | `validate_trailing`, `validate_data`, `SimulatedVenue` |
 | Fondos insuficientes | Spot: imposible por DM4 y `quantize_qty` hacia abajo. USD-M: `INSUFFICIENT_MARGIN`, se anota, no se reintenta y se cancelan su proteccion y escalones (D19, D29) | `SimulatedVenue`, `OrderManager` |
 | Una compra de rebalanceo no entra | Reintento hasta `max_buy_retries`, despues `REBALANCE_INCOMPLETE` (D34) | `PortfolioStrategy.decide` |
+| La caja libre del sleeve no alcanza el monto de una compra por caida | No compra; `skip` con motivo `drawdown_buy_no_cash`; el intervalo se da por pasado (D38) | `DrawdownBuyStrategy.decide` |
+| Un escalon de una compra por caida bajo el nocional minimo | No arranca con la spec del inicio; con una spec posterior, `BELOW_MIN_NOTIONAL` (D38) | `validate_run`, `risk.plan` |
 | Hueco de datos | El reloj salta; lo pendiente llena en la proxima apertura con marca de hueco; el funding se cobra igual (D20) | `HistoricalClock`, `SimulatedVenue` |
 | `clientOrderId` repetido | `DUPLICATE_CLIENT_ORDER_ID`: solo si el loop reenvia una decision (F2.2, D17) | `SimulatedVenue.place_order` |
 | Un `float` o un redondeo no pedido en una cuenta de dinero | `FloatOperation` o `Inexact`; una comparacion deja la bandera y `assert_clean_flags` falla al final | `domain/money.py` |
@@ -5523,12 +5646,12 @@ encajan, se ve en la tanda 3 y no en el paso 22.
 | `test_random_market_never_breaks_the_book` **H** (por el loop): estrategias apalancadas sobre velas al azar con saltos, huecos y funding; `run_checked` entero | 22 | D8, I3 por el loop | Un camino de mercado que mata la corrida con una invariante |
 | `test_no_adjustment_is_ever_built` (escaneo de que `engine` y `venue` no construyen `Adjustment`, mas el chequeo comun) | 22 | D26, cambio e | Un "ajuste" para cerrar una corrida |
 | `test_journal_is_truncation_invariant` **H** sobre el punto de corte: correr sobre velas `[:k]` y sobre todas; todo lo asentado y decidido **antes de la decision del tick `k`** es identico. Resolviendo por minuto y por vela base. Property: el corte es el espacio; es el guard de look-ahead del motor entero (criterio de aceptacion, invariante 1) | 23 | Ninguna decision cambia al agregar velas posteriores | Una salida que mira la vela siguiente; un nivel que usa el maximo de toda la serie; un sizer que lee el precio de la apertura que todavia no paso |
-| `test_incremental_feed_matches_batch` (simulador de vivo, D6) para una estrategia de señales con dos timeframes (paso 23) y para una cartera (paso 25), **con `window="all"` y con `window="warmup"`** | 23, 25 | Invariante 6, criterio del bloque F4 | `prepare` que depende de cuanta historia hay; un indicador que en vivo ve una vela menos |
+| `test_incremental_feed_matches_batch` (simulador de vivo, D6) para una estrategia de señales con dos timeframes (paso 23), para una cartera (paso 25) y para una compra por caida con `max: auto` (paso 26b), **con `window="all"` y con `window="warmup"`** | 23, 25, 26b | Invariante 6, criterio del bloque F4 | `prepare` que depende de cuanta historia hay; un indicador que en vivo ve una vela menos |
 | `test_live_window_uses_closed_bars` (una vela de 4 horas no entra en la ventana hasta que cerro, aunque su etiqueta sea anterior a `now`) y `test_incremental_feed_resamples_the_truncated_minutes` | 13 | D6 | Un simulador de vivo que ve la vela superior a medio formar |
 | `test_short_warmup_is_caught_by_the_live_window` (un indicador de prueba que declara menos warmup del que necesita: con `window="warmup"` el diario difiere del historico) | 23 | D30 | Un simulador de vivo que no puede ver un warmup corto |
 | `test_view_refuses_the_future` (un instante posterior al ultimo `refresh`: `LookAheadError`) y `test_refresh_is_the_first_thing_in_the_tick` (con un feed que cuenta llamadas: la valuacion ya ve el cierre de `T`) | 13, 22 | D6 | Acceso por indice a la serie entera desde `decide`; una valuacion con el cierre anterior en vivo |
 | `test_prepared_signals_are_only_read_through_the_view` (escaneo sobre los que existan; `portfolio.py` entra en el paso 25: `strategies.py` y `portfolio.py` no guardan lo que devuelve `prepare`; `decide` no recibe arreglos) | 21b | D6 | Un canal a `t + 1` por fuera de la vista |
-| `test_every_catalog_entry_is_in_the_lookahead_guard` (inventario: cada clase de `EXIT_RULES`, `ENTRY_PLANS`, `CALENDARS` y `FIRING_POLICIES` aparece en alguna estrategia de `test_journal_is_truncation_invariant`; las de cartera se suman en el paso 25) | 23, 25 | Invariante 1 sobre lo que se agregue despues | Una salida nueva que mira el futuro y no corre en ningun guard (8.3, punto 1) |
+| `test_every_catalog_entry_is_in_the_lookahead_guard` (inventario: cada clase de `EXIT_RULES`, `ENTRY_PLANS`, `CALENDARS` y `FIRING_POLICIES`, y cada `kind` de `STRATEGY_KINDS`, aparece en alguna estrategia de `test_journal_is_truncation_invariant`; las de cartera se suman en el paso 25, y la compra por caida con `day` y `week` en el 26b) | 23, 25, 26b | Invariante 1 sobre lo que se agregue despues | Una salida nueva que mira el futuro y no corre en ningun guard (8.3, punto 1) |
 | `test_schema_literals_match_catalogs` (cada `Literal` del schema que elige una entrada de catalogo tiene la suya, y al reves; todo catalogo falla con la lista de claves validas) | 21b | F4.13: cada nombre del YAML elige por catalogo | Un nombre del YAML que cae en un `if` de la composicion |
 | `test_decision_code_cannot_reach_raw_bars` (escaneo sobre los que existan, que crecen con los pasos 20, 21b y 25: `engine/risk.py`, `strategies.py`, `exits.py`, `portfolio.py`, `orders.py`, `intents.py` no importan `ExactBars`, `MarketTape` ni `MarketFeed`) | 19 | Invariante 1 por el sizing (8.3, punto 2) | Un sizer que lee la apertura siguiente; una salida que mira los minutos |
 | `test_engine_import_graph` (escaneo: cada modulo de `engine` importa solo lo que dice su fila de la tabla de la seccion 3; sin ciclos) | 22 | El grafo de imports de la seccion 3 | `risk.py` importando `portfolio.py` |
@@ -5558,7 +5681,7 @@ encajan, se ve en la tanda 3 y no en el paso 22.
 | `test_exit_state_advances_only_on_confirmation` (con `REJECTED_OLD_INTACT` el nivel no se da por movido y se vuelve a pedir en el cierre siguiente) | 20 | D18 regla 3, D33 | Un stop que el motor cree movido y el exchange no movio |
 | `test_unprotected_position_exits_at_market` (acks y eventos fabricados: reemplazo con la vieja perdida; proteccion adjunta rechazada; lista cancelada sin pedirlo; escalon que llena sobre una posicion cerrada → `due()` devuelve la salida con motivo `unprotected`; un rechazo en el ack y el mismo rechazo como evento dan lo mismo) | 20 | D33 | La decision de que hacer con una posicion sin stop viviendo en el adaptador de Binance |
 | `test_order_manager_emits_complements` (una parcial que vence: `ComplementIntent` en el tick siguiente, `-c1`, por la cantidad que falta y sin pasar por el sizer; `OrderTag.complement` `capped` hasta `max_complements`, `until_flat` sin tope, `none` nunca) y `test_exit_supersedes_other_intents_of_the_pair` (un complemento de entrada y una salida por señal del mismo par en el mismo tick: solo la salida, y el complemento queda `superseded_by_exit`; lo mismo una salida `unprotected` contra un `AdjustProtectionIntent`) | 20 | F4.11, D4.2, D4.4 | Un remanente de salida abandonado |
-| `test_validate_run_rejects_before_the_first_tick` (un caso por cada punto de las dos listas de `engine/validate.py`. `validate_run`: spec que falta; `tradfi_perp`; trailing fuera de la grilla o del rango; excepcion de costos sobre un instrumento inexistente; **con apalancamiento, sin stop o con stop de mas de 30%, tambien cuando el stop es el de una escalera**; **una escalera que no se puede armar o no pasa A2**; **estrategia sin tamaño en una corrida sin `default_sizing`**; `short` sin arboles del corto o con arboles del largo; una cartera en USD-M o con pesos sobre el tope. `validate_data`: datos que faltan; `base_tf` distinto del de la estrategia; un perpetuo sin funding fuera de `no_funding`, o uno nombrado con serie; **serie de 1 minuto que falta en un instrumento no nombrado**; trailing sobre un instrumento resuelto por vela base; **serie sin volumen no nombrada con el tope prendido**. Y que cada una devuelve todos los problemas juntos) | 21b | D7, D8, D24, D36, D37 | Un `InstrumentData` de BTC armado sin su serie de 1 minuto que corre igual y da un resultado plausible |
+| `test_validate_run_rejects_before_the_first_tick` (un caso por cada punto de las dos listas de `engine/validate.py`. `validate_run`: spec que falta; `tradfi_perp`; trailing fuera de la grilla o del rango; excepcion de costos sobre un instrumento inexistente; **con apalancamiento, sin stop o con stop de mas de 30%, tambien cuando el stop es el de una escalera**; **una escalera que no se puede armar o no pasa A2**; **estrategia sin tamaño en una corrida sin `default_sizing`**; `short` sin arboles del corto o con arboles del largo; una cartera con pesos sobre el tope; y, desde el paso 26b, una compra por caida con un escalon bajo el nocional minimo. `validate_data`: datos que faltan; `base_tf` distinto del de la estrategia; un perpetuo sin funding fuera de `no_funding`, o uno nombrado con serie; **serie de 1 minuto que falta en un instrumento no nombrado**; trailing sobre un instrumento resuelto por vela base; **serie sin volumen no nombrada con el tope prendido**. Y que cada una devuelve todos los problemas juntos) | 21b, 26b | D7, D8, D24, D36, D37, D38 | Un `InstrumentData` de BTC armado sin su serie de 1 minuto que corre igual y da un resultado plausible |
 | `test_default_sizing_is_explicit` (sin `sizing` y sin `default_sizing` no corre; con `default_sizing` corre y el resultado dice de donde vino el tamaño) | 21b | D36 | Todo el sleeve puesto en una operacion por un predeterminado que nadie escribio |
 | `test_signal_strategy_cases` (los casos de comportamiento del motor semilla sobre `SignalStrategy.decide` con un contexto de prueba: flanco, sin reentrada, conflicto, `flip`) | 21b | M1, M7 | Una diferencia de semantica con el motor semilla que recien se ve en la reproduccion |
 | `test_pocket_mismatch_stops_the_run_in_that_bar` (dos sleeves; un venue simulado con un instrumento asignado al bolsillo del otro sleeve: `backtest.run`, sin `run_checked`, levanta `ReconciliationError` con una `Divergence` de tipo `pocket` en la vela del primer fill, no al final) | 22 | D35 | Una atribucion entre sleeves equivocada que la comparacion por billetera no ve y que en una corrida de research nadie mira |
@@ -5569,6 +5692,9 @@ encajan, se ve en la tanda 3 y no en el paso 22.
 | `test_unlevered_twin_keeps_the_price_levels` (los niveles de la gemela son los de la apalancada bit a bit, tambien los escalones y el stop de una escalera y la activacion de un trailing; usa `margin_pct_to_price`; la distancia del trailing y la del trinquete no cambian) y `test_run_pair_reports_what_differs` (una liquidacion que solo existe en la apalancada aparece como diferencia) | 28 | D27 | Una gemela con otro stop; una variante apalancada sin su 1x |
 | `test_rebalance_sells_first_then_buys_on_the_next_bar` (las ventas llenan en la apertura siguiente a la decision y las compras en la apertura de la vela que sigue, nunca en el mismo envio; con un salto en la apertura, las compras se dimensionan con lo que entro, no se rechaza ninguna y no hay saldo negativo; si las ventas siguen abiertas, espera sin gastar un reintento; sin nada que vender, compra en el primer envio) | 25 | D34 | Un saldo negativo en un rebalanceo de oro; una compra dimensionada con un producido que todavia no existe |
 | `test_rebalance_buy_retry_is_one_per_bar_up_to_the_cap` (con `FaultyVenue` rechazando la compra, y con una compra que llena parcial por el tope de participacion: se reintenta una vez por vela, `max_buy_retries` veces, y despues queda `REBALANCE_INCOMPLETE` hasta la proxima fecha; la fecha del calendario no corre hasta que el rebalanceo termina) | 25 | D34 | Un reintento sin tope; un rebalanceo dado por hecho a medias |
+| `test_drop_band_cases` (caida 0, precio por encima del nivel fijo (`dd > 0`) y caida menor que el segundo escalon: el primero; exactamente en una caida: ese escalon, con la misma comparacion que `drawdown_below`; 75% con el ultimo en 70%: el ultimo; `NaN`: `None`) | 26b | D38 | Un escalon de mas o de menos en el borde, o un `dd` positivo sin escalon |
+| `test_drawdown_buy_buys_the_step_amount_on_schedule` (por el loop con `run_checked`; el ejemplo de Santi: compras semanales, `max: auto`, velas diarias que bajan de 100.000 a 65.000 y vuelven: cada semana una compra de mercado por monto en la apertura siguiente al primer cierre de la semana, por el monto del escalon de esa vela (10, 20, 30... 70); nunca una venta; con `max` fijo en 100.000 y el precio por encima, 10; con `day` y `month`, el dia y el mes) | 26b | D38, D6 | Un monto de otro escalon, una compra fuera de fecha, o una venta |
+| `test_drawdown_buy_skips_when_the_sleeve_cash_is_short` (la caja libre del sleeve por debajo del monto: ninguna orden, un `skip` con `drawdown_buy_no_cash`, y la semana siguiente compra solo su propio monto; con otra estrategia del sleeve que gasta antes en el mismo tick, la compra se achica y queda en `skipped`) | 26b | D38 | Una compra parcial silenciosa, o un intervalo que se acumula |
 | `test_ruin_ends_the_run` (hay cuotas y el equity es cero: termina con `ruined_at`, no aplica el aporte siguiente; **el primer tick no es ruina**) | 22 | D32 | Una division por cero en el valor cuota |
 | `test_smoke_strategy_runs_end_to_end` (`dev_smoke.yaml`, dos timeframes, con `default_sizing` en la corrida) | 22 | Criterio del bloque F4 | Cableado roto entre YAML, arbol, motor y libro |
 | `test_parallel_runs_are_identical` (la misma corrida en el proceso y en un `ProcessPoolExecutor`; mismo `RunResult`) **slow** | 29 | FM.10, sin estado global | Un registro de plugins mutado en la corrida, o un contexto `decimal` global |
@@ -5587,7 +5713,7 @@ encajan, se ve en la tanda 3 y no en el paso 22.
 | **config** | | | |
 | `test_existing_yamls_resolve_unchanged` (`dev_smoke` y cada celda del pre-registro: mismo `ResolvedStrategy`; `sizing` ausente; `entry` sigue siendo el texto `"single"`) | 8 | Compatibilidad del schema | Un default nuevo que cambia el exploratorio; un `entry` normalizado que rompe el motor semilla |
 | `test_schema_still_builds_what_the_seed_tests_build` (`StrategySpec(leverage=3)` sin stop y `StrategySpec(direction="short")` con `buy` y `sell` siguen construyendo: el rechazo esta en `validate_run`) | 8 | 6.5 | Un validador nuevo que rompe `test_unsupported_axes_are_rejected` por fuera de su `pytest.raises` |
-| `test_risk_and_exits_are_mutually_exclusive` (el bloque `risk` heredado, `sl_pct` y `tp_pct`, contra `exits`), `test_sizing_has_a_single_form` (`sizing` solo admite `kind: fixed_fraction` con `fraction` positiva; cualquier otro `kind` se rechaza con la lista de los validos), `test_spot_only_leverage_1`, `test_entry_text_is_only_single` (`"dca"` y `"ladder"` sueltos se rechazan), `test_ladder_spec_is_validated` (`max_rungs` cero, `step_pct`, peso o multiplicador no positivo, falta `stop_pct`, una pieza `stop` suelta al lado; los pesos no tienen que sumar nada), `test_two_resting_favorable_exits_are_rejected`, `test_step_levels_must_increase`, `test_exits_have_no_unit_field`, `test_portfolio_weights_sum_at_most_1`, `test_unknown_exit_kind_rejected`, `test_portfolio_rejects_signal_fields` | 8 | Rechazo de configs imposibles (restriccion 2 del bloque F2); D18, D28, D37 | Un parametro mal escrito ignorado en silencio |
+| `test_risk_and_exits_are_mutually_exclusive` (el bloque `risk` heredado, `sl_pct` y `tp_pct`, contra `exits`), `test_sizing_has_a_single_form` (`sizing` solo admite `kind: fixed_fraction` con `fraction` positiva; cualquier otro `kind` se rechaza con la lista de los validos), `test_spot_only_leverage_1`, `test_entry_text_is_only_single` (`"dca"` y `"ladder"` sueltos se rechazan), `test_ladder_spec_is_validated` (`max_rungs` cero, `step_pct`, peso o multiplicador no positivo, falta `stop_pct`, una pieza `stop` suelta al lado; los pesos no tienen que sumar nada), `test_two_resting_favorable_exits_are_rejected`, `test_step_levels_must_increase`, `test_exits_have_no_unit_field`, `test_portfolio_weights_sum_at_most_1`, `test_unknown_exit_kind_rejected`, `test_portfolio_rejects_signal_fields`, `test_portfolio_market_is_spot_only` (`market: usdm_perp` no carga, DM3), `test_drawdown_buy_spec_is_validated` (sin escalones; primera caida distinta de 0; caidas no crecientes o de 1 o mas; un monto cero o negativo; `auto` sin `max_window_days` o con 0; un nivel fijo con `max_window_days`, o no positivo; `every` fuera de `day`, `week` y `month`; `market` distinto de `spot`; un campo de venta, D38) | 8 | Rechazo de configs imposibles (restriccion 2 del bloque F2); D18, D28, D37, DM3, D38 | Un parametro mal escrito ignorado en silencio |
 | `test_resolve_handles_a_short_only_strategy` (`resolve()` con `buy` y `sell` ausentes no levanta `KeyError`) | 8 | `resolve` con arboles opcionales | Una estrategia solo corta que no carga |
 | `test_run_spec_shape_is_validated` (una sola moneda de cuenta; un dueño por moneda y billetera; pesos de los sleeves; el nombre `cuenta` reservado; un sleeve con plata en una billetera donde no opera, o sin plata donde opera; `resolution` y `participation` bien formados) | 8 | D9, D10, D13 | Una identidad de PnL que suma USDT con USDC; caja ociosa sin aviso |
 | **datos (Fase 1, tocados)** | | | |
@@ -5814,10 +5940,11 @@ reparte la caja entre lo que le falta a cada uno.
 
 Un paso, un commit, suite verde al final de cada uno (hoy 2076 tests; cada
 paso suma los suyos). Los tests van en el mismo commit que el codigo. Tamaño:
-**S** menos de 150 lineas de produccion, **M** hasta 400, **L** mas. Son 33
+**S** menos de 150 lineas de produccion, **M** hasta 400, **L** mas. Son 34
 pasos en siete tandas: 32 numerados mas el **21b** (la validacion de la
-corrida y la construccion de estrategias, separadas del loop); se numera asi
-para no correr la numeracion que citan los reportes de los gates.
+corrida y la construccion de estrategias, separadas del loop) y el **26b**
+(la compra escalonada por caida, D38); se numera asi para no correr la
+numeracion que citan los reportes de los gates.
 
 ### 7.1 Tabla de pasos
 
@@ -5832,7 +5959,7 @@ para no correr la numeracion que citan los reportes de los gates.
 | 5 | `venue: specs por instrumento, cuantizacion y margen aislado` | `venue/instruments.py` (con `is_unsellable`, `flat_after_fill` y `validate_trailing`), `venue/margin.py` (30% escrito y 31% tolerado, la formula exacta, `liquidation_ratio` y la condicion de 1x, en un solo lugar), `config/venue/assets.yaml`, `config/venue/instruments.yaml` (ticks y pasos del roadmap marcados `manual` y `[VERIFICAR]`; primer tramo de margen de cada perpetuo, de D8; la foto y el resto de los tramos llegan en el paso 31), `neutral_spec_book`, `parse_exchange_info` con un payload sintetico en `tests/fixtures/venue/`, validacion de `tick x step` y de los limites del trailing | M | 1 |
 | 6 | `venue: costos por escenario con excepcion por par` | `venue/cost.py`, `config/venue/costs.yaml` con los cinco escenarios (D13) | S | 5 |
 | 7 | `data: OHLC entero de la vela base y de 1 minuto, y cargadores sellados exactos` | `data/candles.py`, `data/resample.py` (`exact(tf)`, tambien `"1m"`; desborde del volumen), `research/holdout.py` (`read_daily_exact_sealed`); casos en `tests/test_data_resample.py` y `tests/test_holdout_seal.py` | M | — |
-| 8 | `config: salidas, sizing, escalera, cartera y corrida` | `config/schema.py` (sin alias `dca`, `LadderSpec` con sus pesos, sus caidas y su stop, `sizing` opcional y con una sola forma, `buy` y `sell` opcionales en el tipo), `config/portfolio.py`, `config/run.py` (sleeves con billeteras, aportes, `resolution`, `participation`, `no_funding`, `risk`, `default_sizing`), `config/loader.py` (las dos lineas de `resolve()`), `tests/test_config_engine_yaml.py`, compatibilidad con los YAML existentes, y **la linea de `tests/test_backtest.py`** (6.5) | M | 1 |
+| 8 | `config: salidas, sizing, escalera, cartera y corrida` | `config/schema.py` (sin alias `dca`, `LadderSpec` con sus pesos, sus caidas y su stop, `sizing` opcional y con una sola forma, `buy` y `sell` opcionales en el tipo), `config/portfolio.py` (`PortfolioSpec` solo spot y `DrawdownBuySpec`, D38), `config/run.py` (sleeves con billeteras, aportes, `resolution`, `participation`, `no_funding`, `risk`, `default_sizing`), `config/loader.py` (las dos lineas de `resolve()`), `tests/test_config_engine_yaml.py`, compatibilidad con los YAML existentes, y **la linea de `tests/test_backtest.py`** (6.5) | M | 1 |
 | 9 | `rules: warmup del PSAR por aceleracion` | `tests/test_warmup_psar_acceleration.py` primero (falla para las lentas), `rules/_psar.py` (tabla medida, rechazo de lo no medido), el recorte nuevo y `warmup_sources.json` en `tests/fixtures/binance/` **[SANTI]** (lo corta Santi del store), `tests/test_warmup_sufficiency.py`, `docs/research/REFERENCIA_INDICADORES.md` | M | — |
 | 10 | `rules: indicador drawdown_from_high` | Procedimiento `registrar-indicador` entero (`rules/_drawdown.py`, `tests/conftest.py`, fixtures de paridad y referencia, `tests/test_warmup_sufficiency.py`) | M | 9 (mismo frente: comparten archivos de test) |
 | 11 | `tests: referencia externa de las metricas con quantstats` | `tests/fixtures/metrics_reference/` (`generate.py`, `meta.json`, curvas y numeros), `tests/test_metrics_reference.py` contra `backtest/metrics.py`. **[SANTI]** autoriza instalar `quantstats` en un entorno aparte y descartable; no entra a `requirements.lock`. Sin codigo de produccion | S | — |
@@ -5856,9 +5983,10 @@ para no correr la numeracion que citan los reportes de los gates.
 | **Tanda 5 (en paralelo: frentes K, L)** | | | | |
 | 25 | `engine: estrategias de cartera, reserva y rebalanceo` | `engine/portfolio.py`, registro del `kind` en `engine/build.py`, `tests/test_engine_portfolio.py` con los dos tests de 6.4, el rebalanceo en dos velas (tambien con salto) y el reintento con tope; y en `tests/test_engine_lookahead.py`, la cartera en el guard, en el simulador de vivo y en el inventario de catalogos | L | 24, 10 |
 | 26 | `engine: aportes, compra periodica y valor cuota` | `on_deposit` en `engine/portfolio.py`; en `tests/test_engine_portfolio.py`, los tests de FM.5 y de la valuacion antes del aporte sobre el motor entero | S | 25 |
+| 26b | `engine: compra escalonada por caida desde un maximo` | En `engine/portfolio.py`: `day` y `week` en `PeriodCalendar`, `drop_band`, `DrawdownBuyStrategy` (D38); el `kind` `drawdown_buy` en `engine/build.py`; el chequeo del nocional minimo en `engine/validate.py`; en `tests/test_engine_portfolio.py`, sus tests de 6.1; en `tests/test_engine_lookahead.py`, la estrategia en el guard, en el simulador de vivo y en el inventario; en `tests/test_engine_validate.py`, el caso del nocional minimo | S | 26, 10 |
 | 27 | `scripts: reproduccion contra el registro del exploratorio 1` | `scripts/motor/reproducir_exploratorio.py` (lee datos solo por el sello; el registro y los trades en solo lectura), `tests/test_motor_reproduccion.py` sobre una base sintetica y un registro de juguete; `scripts/motor` entra a `SCAN_DIRS` | M | 24 |
 | **Tanda 6 (en serie)** | | | | |
-| 28 | `engine: gemela a 1x de una variante apalancada` | `engine/twin.py`, `run_pair` en `engine/backtest.py`, marca `leverage_axis`, `tests/test_engine_twin.py` | M | 26 |
+| 28 | `engine: gemela a 1x de una variante apalancada` | `engine/twin.py`, `run_pair` en `engine/backtest.py`, marca `leverage_axis`, `tests/test_engine_twin.py` | M | 26b |
 | 29 | `engine: velocidad medida` | `scripts/motor/bench.py`, `tests/test_engine_speed.py`, `test_parallel_runs_are_identical`; optimizaciones si la medicion no cumple 8.2. El mensaje del commit lleva la medicion | M | 28 |
 | 30 | `docs: reproduccion del exploratorio 1` | Corrida del paso 27 en la maquina de Santi **[SANTI]**, `docs/research/REPRODUCCION_EXPLORATORIO_1.md`. Sin codigo | S | 27, 31 |
 | 31 | `venue: specs desde la foto de exchangeInfo y tramos de margen` | Fotos en `config/venue/snapshots/` **[SANTI]**, tramos transcriptos desde el archivo de freqtrade **[SANTI]**, `instruments.yaml` y `assets.yaml` actualizados, `test_snapshot_matches_yaml` | S | 5 |
@@ -5893,7 +6021,7 @@ helpers de velas) se crea en una tanda en serie previa.
 | 3 | H, venue simulado | 14 → 15 → 16 → 17 → 18 | `src/sr_aurum/venue/simulated.py`, `tests/test_venue_simulated.py`, `tests/test_venue_resolution.py`, `tests/test_venue_properties.py`, `tests/helpers_venue.py` |
 | 3 | I, decision | 19 → 20 | `src/sr_aurum/engine/{intents,axes,exits,risk,orders}.py`, `tests/test_engine_exits.py`, `tests/test_engine_risk.py`, `tests/test_engine_orders.py` |
 | 3 | J, resultados | 21 | `src/sr_aurum/engine/{results,metrics,segments}.py`, `tests/test_engine_results_metrics.py`, `tests/test_metrics_reference.py` |
-| 5 | K, cartera | 25 → 26 | `src/sr_aurum/engine/{portfolio,build}.py`, `tests/test_engine_portfolio.py`, `tests/test_engine_lookahead.py` |
+| 5 | K, cartera | 25 → 26 → 26b | `src/sr_aurum/engine/{portfolio,build,validate}.py`, `tests/test_engine_portfolio.py`, `tests/test_engine_lookahead.py`, `tests/test_engine_validate.py` |
 | 5 | L, reproduccion | 27 | `scripts/motor/reproducir_exploratorio.py`, `tests/test_motor_reproduccion.py`, `tests/test_holdout_seal.py` |
 
 Notas sobre los cruces:
@@ -5923,8 +6051,9 @@ Notas sobre los cruces:
   estado de la cartera y se decide en `decide`, D34); y la validacion de los
   pesos contra los topes esta en `validate_run` desde el 21b (la config de la
   cartera existe desde el paso 8). El frente K solo crea
-  `portfolio.py`, registra el `kind` en `build.py` y suma sus casos a los dos
-  archivos de test.
+  `portfolio.py`, registra los `kind` en `build.py` y suma sus casos a los
+  archivos de test; el paso 26b agrega a `validate.py` el chequeo del nocional
+  minimo de la compra por caida (D38), y su config existe desde el paso 8.
 - **El guard de look-ahead de la cartera**: el paso 23 prueba una
   estrategia de señales e inventaria los catalogos que existen; la cartera,
   sus calendarios y sus politicas de tramo entran al guard y al inventario
@@ -5948,7 +6077,7 @@ se eleva.
 |---|---|---|---|
 | `domain/types.py`, `domain/money.py`, `domain/account.py`, `domain/series.py` (con `MarketTape`) | Tanda 0 (codigo, no solo diseño) | Todos | Los de cada frente |
 | Eventos del libro, `Book`, `BookSnapshot`, `Valuation`, `Ledger`, `Reconciler` (seccion 3; signos de `wallet_flow`, `realized_pnl`, `margin_delta`; cuotas; las cuatro cotas) | Frente A | Pasos 12 y 13, frente J, pasos 21b y 22 | `test_engine_translate.py` (paso 21b), `test_inverted_funding_sign_is_caught` (paso 22) |
-| `InstrumentSpec`, `SpecBook`, `CostBook`, `margin.*`, `is_unsellable`, `validate_trailing` | Frente B | Paso 12, frentes H e I, paso 21b | Paso 22 (smoke) |
+| `InstrumentSpec`, `SpecBook`, `CostBook`, `margin.*`, `is_unsellable`, `flat_after_fill`, `validate_trailing` | Frente B | Paso 12, frentes H e I, paso 21b | Paso 22 (smoke) |
 | `FrameCache.exact(tf)` | Frente C | Paso 13 | `test_base_bar_is_the_aggregate_of_its_minutes` |
 | Modelos de `config` (`ExitSpec`, `SizingSpec`, `LadderSpec`, `PortfolioSpec`, `RunSpec`) | Frente D | Paso 13, frente I, pasos 21b y 22 | `test_smoke_strategy_runs_end_to_end` |
 | `venue/base.py` (`OrderRequest`, `OrderList` con la regla de `linked_entries`, `AttachedProtection`, `ReplaceAck`, `VenueEvent`s, `Venue`, `would_trigger_immediately`) | Paso 12 (codigo) | Frentes H e I | **La transcripcion de proteccion**, en la tanda 3: `test_simulated_venue_emits_the_protection_transcript` (H) y `test_order_manager_consumes_the_protection_transcript` (I); y el paso 22 |
@@ -5981,6 +6110,8 @@ la emite y el otro la consume (seccion 6).
 - 23 antes de 24: el guard de look-ahead existe antes de comparar resultados.
 - 24 antes de 25: la cartera se construye sobre un motor que ya reproduce la
   referencia.
+- 26 antes de 26b, y 10 antes de 26b: la compra por caida usa los calendarios
+  y la compra por monto de la cartera, y el indicador `drawdown_from_high`.
 - 9 antes de 23: el simulador de vivo con ventana de warmup solo tiene
   sentido con el warmup del PSAR ya corregido.
 - 31 despues de la tanda 1 (comparte `config/venue/*.yaml` con el frente B)
@@ -5998,6 +6129,7 @@ la emite y el otro la consume (seccion 6).
 | `mutation-tester` | Despues del paso 18 y del paso 20 | `venue/simulated.py` (recorrido, listas, trailing, liquidacion) y `engine/exits.py`, `engine/risk.py`, `engine/orders.py` |
 | `ledger-auditor` | Despues del paso 22 | `engine/translate.py` y el loop: la traduccion, la valuacion antes de los aportes, la comparacion, el orden de los hechos con un solo `poll` por tick. Y `engine/risk.py`: el tamaño, el reparto por pesos de una escalera, su stop y la liquidacion de sus estados intermedios (D37) |
 | `design-reviewer` | Despues del paso 24, antes de construir la cartera encima | Duplicacion entre backtest y vivo (que la decision no viva en el venue ni en `backtest.py`), catalogos (F4.13), interfaces definitivas de venue y libro (restriccion 3) |
+| `mutation-tester` | Despues del paso 26b | `engine/portfolio.py`: calendarios, rebalanceo, tramos, `drop_band` y la compra por caida (D38) |
 | `strategy-validator` | Despues del paso 30 | El informe de la reproduccion (es un resultado de backtest) |
 | `ledger-auditor` y `design-reviewer` | Antes del merge | El diff entero de la rama contra `main` |
 
@@ -6039,6 +6171,7 @@ un entorno descartable y no cambia el del proyecto: la autoriza Santi.
 | **Una variante apalancada de larga duracion** se lee como si la regla de distancia siguiera valiendo | Contadores `stop_rule_eroded` y `liq_before_stop`; la gemela a 1x al lado | Declarado (D8, D27) |
 | **`pydantic` convierte un `float` del YAML a `Decimal` con mas digitos** | `test_config_number_goes_through_repr` | Validador `before` propio (D16) |
 | **La velocidad no cumple** | `test_engine_speed_budget`, `bench.py` | Seccion 8.2: primero perfilar; el orden del bloque F6 |
+| **El maximo `auto` de una compra por caida se lee como un maximo historico** | Declarado en cada resultado (`max_window_days`) | D38: es el maximo de las ultimas N velas diarias; con una caida que empezo antes de la ventana, el maximo baja y el escalon tambien. N lo fija Santi (seccion 12, A3) |
 | **Memoria con varios instrumentos de 1m** | El runner del exploratorio ya mide 1,7 GB de pico por instrumento al cargar | Una carga por instrumento; los frames `float` de 1m se liberan despues de resamplear (como hoy) y queda el OHLCV entero, 106 MB por instrumento y 5 años |
 | **Integracion tardia de la tanda 3** (venue simulado, decision y resultados se juntan en el paso 22) | **La transcripcion de proteccion**, dentro de la tanda 3: un frente la emite y el otro la consume (seccion 6); y el paso 22 | Contratos de 7.3 en codigo antes de la tanda (pasos 12 y 13); si el PM no llega a revisar tres frentes con cuidado, lanza menos |
 | **Una metrica difiere de `quantstats` y alguien "corrige" `backtest/metrics.py`** | Revision del paso 11 | D31: una diferencia se entiende primero; un error de formula se eleva a Santi, porque cambia la lectura del exploratorio 1 |
@@ -6242,6 +6375,7 @@ parametro. `test_parallel_runs_are_identical` lo verifica.
 | Rendimiento de la caja (reserva en letras, DTB3) | **Fase 3**, como sensibilidad sobre el resultado (propuesta 2, seccion 9). La caja rinde 0% en el motor; un evento de interes no esta en F3.2 y entraria como tipo nuevo si hiciera falta |
 | **Agregar margen a una posicion abierta** (idea de Santi: apalancar y, si el precio cae antes de subir, sumar margen en vez de que la corte el stop) | **Sin diseñar.** Hoy no se modela agregar ni quitar margen a una posicion abierta. La interfaz del venue **no deja el metodo** (un metodo sin quien lo llame no se puede probar, y `SimulatedVenue` tiene que implementar la interfaz entera); cuando se diseñe, es sumar un metodo al venue y un tipo de evento al libro. Lo que este diseño si deja listo es lo que lo haria caro despues: el libro lleva el margen por variaciones (`margin_delta`) y el venue recalcula la liquidacion cuando el margen cambia (ya lo hace con el funding) |
 | Mover plata entre billeteras durante la corrida | No planeado. Cada sleeve reparte sus aportes entre sus billeteras (D10, D15). El evento `Transfer` del libro existe y tiene test (F3.2 lo pide); **el venue no tiene el comando**: ninguna pieza del motor lo dispararia, y un metodo sin quien lo llame no se puede probar. Es el mismo criterio que con agregar margen |
+| Mover plata entre sleeves, o aportar solo a un sleeve (alimentar la reserva de una compra por caida, D38) | **A decidir por Santi** (seccion 12, A4). Hoy un sleeve recibe el capital inicial y los aportes por su peso (D10, D15), y un sleeve no le presta a otro |
 | Trailing sobre instrumentos que se resuelven por vela base (la serie diaria larga del oro) | No se ofrece (D7; decidido por Santi) |
 | Depositos o retiros de un activo que opera una estrategia | **Fase 5**, si aparece. El libro los rechaza (4.2) |
 | Stops dinamicos (por ATR u otro indicador) | Cuando el research lo pida, con `money.from_indicator` (8.3, punto 4). Con ellos vuelve el sizing por riesgo (DM4) |
@@ -6347,6 +6481,12 @@ parametro. `test_parallel_runs_are_identical` lo verifica.
     Dividir para sacar el costo unitario en `Decimal` levanta `Inexact` o,
     con un contexto que lo tolere, mete un redondeo que el chequeo existe
     para no tener.
+18. **El escalon de una compra por caida sale de `prepare`** (D38).
+    `decide` lo lee por la vista y no recalcula la caida con el cierre
+    exacto en `Decimal`: en el borde de un escalon las dos cuentas pueden dar
+    escalones distintos, y la que vale es la de `drawdown_below`. Y la semana
+    del calendario es la semana ISO de la **etiqueta** de la vela (punto 5),
+    no de la hora de cierre.
 
 ---
 
@@ -6434,8 +6574,10 @@ aprobadas.
 
 | # | Que | Opciones | Se asume | Recomendacion | Donde |
 |---|---|---|---|---|---|
-| A1 | **Aprobar los textos "a aprobar"** de `FASE_2_CORRECCIONES_DOCS.md`: la invariante 3; F4.4 y F4.8 (el tamaño de una sola forma, el riesgo informado, 30% escrito y 31% tolerado); el criterio de la cartera 50/50 con el desfase; la escalera; las unidades; el rebalanceo; el tick de una sola pasada; quien decide en cada tick (F4.2); carteras solo en spot (FM.4); solo aportes (FM.5) | — | Los textos como estan | — | `FASE_2_CORRECCIONES_DOCS.md` |
+| A1 | **Aprobar los textos "a aprobar"** de `FASE_2_CORRECCIONES_DOCS.md`: la invariante 3; F4.4 y F4.8 (el tamaño de una sola forma, el riesgo informado, 30% escrito y 31% tolerado); el criterio de la cartera 50/50 con el desfase; la escalera; las unidades; el rebalanceo; el tick de una sola pasada; quien decide en cada tick (F4.2); carteras solo en spot y la compra escalonada por caida (FM.4); solo aportes (FM.5) | — | Los textos como estan | — | `FASE_2_CORRECCIONES_DOCS.md` |
 | A2 | `[SANTI]` **Dos sleeves en una billetera, en vivo.** Binance no separa la caja por sleeve: lo que el simulador rechaza por el bolsillo, Binance lo acepta, y el libro corta por I3. Santi decidio resolverlo antes de la Fase 4; hoy solo se declara y se cuenta (`pocket_rejections`, D35) | (a) La entrada de USD-M como LIMIT IOC con precio tope `cierre x (1 + colchon)`: el margen queda acotado al mandar y backtest y vivo hacen lo mismo. (b) Prohibir dos sleeves en una billetera de USD-M hasta la Fase 5. (c) Subcuentas de Binance, una por sleeve | Nada en esta fase | (a): no pierde la flexibilidad de los sleeves y no necesita otra cuenta; queda por ver en la Fase 4 el slippage contra el tope | D35, D19 |
+| A3 | `[SANTI]` **El maximo `auto` de la compra por caida** (D38): que ventana mira. Una ventana movil es la unica forma que da lo mismo en backtest y en vivo sin pieza nueva (D30) | (a) Las ultimas N velas diarias, con N escrito en cada config (`max_window_days`, sin valor por defecto). (b) Lo mismo con un N por defecto que fija Santi (por ejemplo 1.460, un ciclo de cuatro años). (c) Un maximo historico real: `drawdown_from_high` con ventana que se llena desde el primer dato, y el vivo cargando toda la historia diaria (cambia el indicador del paso 10 y la ventana de D30) | (a) | (a) o (b). Con (a) y (b), una ventana larga corre el inicio de la operacion: con 1.460 dias y BTC desde 2017-08, se opera desde 2021-08; el research de 2019 a 2023 necesita N de un año o menos | D38 |
+| A4 | `[SANTI]` **Como se alimenta la reserva de la compra por caida** (D38): "el usuario le aporta o redistribuye a esa reserva". Hoy un sleeve recibe el capital inicial y los aportes por su peso (D10, D15), y no hay como mover plata entre sleeves | (a) Nada nuevo: la reserva es un sleeve propio y recibe su parte de cada aporte. (b) Aportes dirigidos: un aporte del `RunSpec` puede nombrar el sleeve que lo recibe entero (un campo en `config/run.py` y una rama en `build_cash_schedule`; las partes por sleeve ya existen). Costo chico, sin evento nuevo. (c) Redistribuir entre sleeves durante la corrida: un retiro de un sleeve y un deposito en otro en el mismo tick, o un evento nuevo de transferencia entre sleeves. Vuelve a abrir los retiros programados (FM.5, solo aportes) o suma un asiento a 4.2, y en vivo es solo contable | (a) | (b) ahora, si Santi quiere aportar solo a la reserva; (c) con la Fase 5, cuando aparezcan los retiros | D38, D10, D15 |
 | Tarea 1 | Bajar las fotos de `exchangeInfo` (spot y USD-M) | — | Paso 31 | | DM2 |
 | Tarea 2 | Transcribir los tramos de margen de los cinco perpetuos desde el archivo de freqtrade, con fuente y fecha | — | Paso 31; el primer tramo ya esta en D8 | | DM2 |
 | Tarea 3 | Cortar del store el recorte del peor caso del PSAR lento | Con el procedimiento de la Fase 1 | Paso 9 | | D30 |
@@ -6458,7 +6600,7 @@ decision de Santi esta en `FASE_2_HISTORIAL.md`.
 | FM.1 | `engine/exits.py` (3), D18, D28, 4.5 | 19 | `test_exit_catalog_cases`, `test_exit_catalog_is_polymorphic`, `test_trailing_cases` |
 | FM.2 | DM4, D8, D27, D28, `venue/margin.py` | 5, 18, 19, 20, 28 | `test_liquidation_price_cases`, `test_stop_rule_cap_and_exact_formula`, `test_margin_pct_to_price`, `test_units_example_of_santi`, `test_liquidation_loses_isolated_margin`, `test_unlevered_twin_keeps_the_price_levels` |
 | FM.3 | D9, D4.4, `RiskManager` | 20, 22 | `test_strategies_ordering_is_deterministic`, `test_crypto_block_cap`, `test_one_owner_per_coin_and_wallet` |
-| FM.4 (correccion 21: solo spot) | DM3, D34, `engine/portfolio.py`, `risk.rebalance_targets`, 4.5, 5.3 | 10, 20, 25 | `test_rebalance_sell_and_buy_intents`, `test_fixed_50_50_matches_rebalanced_portfolio`, `test_rebalance_lag_costs_exactly_the_idle_cash`, `test_rebalance_sells_first_then_buys_on_the_next_bar`, `test_rebalance_buy_retry_is_one_per_bar_up_to_the_cap` |
+| FM.4 (correcciones 21: solo spot, decidido por Santi; y 23: compra escalonada por caida) | DM3, D34, D38, `engine/portfolio.py`, `risk.rebalance_targets`, 4.5, 5.3 | 8, 10, 20, 25, 26b | `test_portfolio_market_is_spot_only`, `test_drawdown_buy_buys_the_step_amount_on_schedule`, `test_drawdown_buy_skips_when_the_sleeve_cash_is_short`, `test_drop_band_cases`, `test_rebalance_sell_and_buy_intents`, `test_fixed_50_50_matches_rebalanced_portfolio`, `test_rebalance_lag_costs_exactly_the_idle_cash`, `test_rebalance_sells_first_then_buys_on_the_next_bar`, `test_rebalance_buy_retry_is_one_per_bar_up_to_the_cap` |
 | FM.5 | D15, `CashSchedule`, `engine/cash.py`, 5.4 | 2, 13, 14, 22, 26 | `test_unit_value_ignores_contributions`, `test_deposit_is_valued_before_it_is_applied`, `test_cash_schedule_lands_on_base_bar_closes`, `test_units_live_in_the_journal` |
 | FM.6 | D24 (`venue.no_funding`), `MarketTape.funding`, D11, validadores de spot | 8, 14, 21b | `test_spot_rejects_short_and_leverage`, `test_spot_never_pays_funding`, `test_synthetic_perp_requires_declared_no_funding` |
 | FM.7 | DM1, D16, D21, `domain/money.py` | 1, todos | `test_float_raises_inside_money_context`, `test_no_float_in_money_paths`, `test_dm1_rounding_table_row_by_row`, `test_inexact_raises_outside_the_helpers` |
@@ -6503,7 +6645,7 @@ decision de Santi esta en `FASE_2_HISTORIAL.md`.
 | Criterio: invariante despues de cada evento | F3.4 | 4, 22 | El chequeo comun (`run_checked`) |
 | Criterio: fill optimista y pesimista | D4.1 | 15 | `test_optimistic_and_pessimistic_differ` |
 | Criterio: 50/50 = `rebalanced_portfolio` (**correccion 16a**: con el desfase declarado de una vela) | 6.4, D34 | 25 | `test_fixed_50_50_matches_rebalanced_portfolio`, `test_rebalance_lag_costs_exactly_the_idle_cash` |
-| Criterio: guard de look-ahead | D6, 6.1 | 23, 25 | `test_journal_is_truncation_invariant`, `test_every_catalog_entry_is_in_the_lookahead_guard` |
+| Criterio: guard de look-ahead | D6, 6.1 | 23, 25, 26b | `test_journal_is_truncation_invariant`, `test_every_catalog_entry_is_in_the_lookahead_guard` |
 | Criterio: tiempo de corrida | 8.2 | 29 | `test_engine_speed_budget` |
 | Criterio del bloque F4: mismo arbol en backtest y simulador de vivo | D6, D30 | 23, 25 | `test_incremental_feed_matches_batch`, `test_short_warmup_is_caught_by_the_live_window` |
 | Criterio del bloque F4: smoke de punta a punta | — | 22 | `test_smoke_strategy_runs_end_to_end` |

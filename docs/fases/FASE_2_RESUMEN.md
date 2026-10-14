@@ -5,7 +5,8 @@ chequear la construccion a medida que avanza. **Manda el diseño**: si algo de
 aca no coincide con el, el error esta en este resumen. Los codigos entre
 parentesis (D8, D37...) son las secciones del diseño donde esta el detalle.
 
-Estado: diseño sin aprobar. Ultima actualizacion: 2026-10-14.
+Estado: diseño aprobado por Santi el 2026-10-14; en construccion. Ultima
+actualizacion: 2026-10-14.
 
 ---
 
@@ -104,7 +105,19 @@ descarto comprar en la misma vela: era meter un protocolo entero en el loop
 para ganar una vela en un rebalanceo trimestral.
 
 **Carteras solo spot (2026-10-14).** Una cartera es tener activos mucho tiempo
-con pesos objetivo y rebalanceo; no lleva perpetuos.
+con pesos objetivo y rebalanceo; no lleva perpetuos. Lo rechaza el schema de
+la config: una cartera con `market: usdm_perp` no carga.
+
+**Compra escalonada por caida (D38, 2026-10-14).** Estrategia propia
+(`kind: drawdown_buy`), solo spot y solo compra. Cada dia, semana o mes compra
+un monto que depende de cuanto cayo el precio desde un maximo: con tu ejemplo,
+10 USDT sin caida, 20 con -10%, 30 con -20%, y asi hasta 70 con -70%. Los
+escalones y el intervalo van en la config. El maximo por defecto se actualiza
+solo (el mas alto hasta la vela cerrada) y se puede fijar a un nivel. La plata
+sale de la caja de su propio sleeve: si no alcanza, ese intervalo no compra y
+queda anotado (no compra a medias ni acumula). Un escalon por debajo del
+nocional minimo de Binance hace rechazar la config antes de correr. Se
+construye en el paso 26b. Te quedan dos preguntas (A3 y A4, seccion 5).
 
 **Comisiones (D13).** Tu tabla real, con y sin BNB, en
 `config/venue/costs.yaml` como escenarios. Ejemplo: spot contra USDT 0,10% sin
@@ -183,6 +196,21 @@ del otro. Opciones: (a) entrar en USD-M con una orden limite con precio tope,
 subcuentas de Binance. El diseñador recomienda (a). Hoy solo se declara y se
 cuenta; no frena esta fase.
 
+**Abierto, tuyo, antes del paso 26b (compra escalonada):**
+
+- **A3, que ventana mira el maximo que se actualiza.** Para que backtest y
+  vivo den lo mismo sin piezas nuevas, es el maximo de las ultimas N velas
+  diarias. Opciones: (a) N obligatorio en cada config, (b) un N por defecto que
+  fijas vos, (c) maximo historico real (cambia el indicador del paso 10 y lo que
+  carga el vivo). El diseñador recomienda (a) o (b). Ojo: una ventana larga
+  atrasa el arranque (con 4 años y BTC desde 2017-08, opera desde 2021-08).
+- **A4, como se alimenta la reserva.** Hoy cada sleeve recibe el capital
+  inicial y su parte de cada aporte, y no hay como mover plata entre sleeves.
+  Opciones: (a) nada nuevo, (b) aportes dirigidos a un sleeve (costo chico),
+  (c) redistribuir entre sleeves durante la corrida (abre los retiros y un
+  asiento contable nuevo). El diseñador recomienda (b) ahora y (c) con la
+  Fase 5.
+
 **Fuera de esta fase, a proposito:**
 
 - **Todo lo que habla con Binance**: ordenes reales, reintentos, rate limit,
@@ -214,7 +242,7 @@ cuenta; no frena esta fase.
 
 ## 6. Como se construye
 
-Son 33 pasos en siete tandas. Cada paso es un commit con sus tests y termina
+Son 34 pasos en siete tandas. Cada paso es un commit con sus tests y termina
 con la suite verde. Las tandas pares van en serie y las impares tienen frentes
 en paralelo que no comparten archivos. Para chequear el avance: `git log` de
 la rama `fase_2-motor` muestra un commit por paso, con el mensaje de la tabla
@@ -227,7 +255,7 @@ la rama `fase_2-motor` muestra un commit por paso, con el mensaje de la tabla
 | 2 | 12 a 13 | Interfaz definitiva del exchange; reloj, feed y registros | design-reviewer despues del 13 |
 | 3 | 14 a 21 | Exchange simulado (mercado, ordenes en reposo, trailing, parciales, liquidacion), salidas, riesgo y ordenes, resultados | ledger-auditor despues del 18; mutation-tester despues del 18 y del 20 |
 | 4 | 21b a 24 | Traduccion al libro, validacion, el loop, guard de look-ahead, reproduccion del motor semilla | ledger-auditor despues del 22; design-reviewer despues del 24 |
-| 5 | 25 a 27 | Carteras, rebalanceo, aportes, script de reproduccion | — |
+| 5 | 25 a 27 | Carteras, rebalanceo, aportes, compra escalonada (26b), script de reproduccion | mutation-tester despues del 26b |
 | 6 | 28 a 32 | Gemela a 1x, velocidad, reproduccion real (en tu PC), fotos de `exchangeInfo`, docs al cierre | strategy-validator despues del 30 |
 
 Antes del merge corren ledger-auditor y design-reviewer sobre todo el diff
@@ -245,5 +273,5 @@ el plan que sigue el implementador, sin improvisar.
 
 - Los cambios a `FASES.md`, `CLAUDE.md` y `ROADMAP.md`
   (`FASE_2_CORRECCIONES_DOCS.md`). Van aparte.
-- Arrancar la construccion. Es otro tramo y te pido el OK antes.
 - A2, lo de dos sleeves en una billetera: queda para antes de la Fase 4.
+- A3 y A4, de la compra escalonada: frenan solo el paso 26b.

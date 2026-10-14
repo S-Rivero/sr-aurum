@@ -116,6 +116,8 @@ protegido; no hay otra ronda de compresion.
 | 4. DR-B4: cada estrategia decide solo al cierre de su vela base (`get_base_tf`, la mas chica que usa); los timeframes mayores con su ultima vela cerrada | Encabezado (convencion "vela base"), D6, `engine/loop.py`, `Strategy.decide`, `Tick.closing`, `DecisionContext.closing`, `orders.due` en todo tick, `InstrumentData.base_tf`, `validate_data`, `NavRow`, 5.2 paso 9; correccion F4.2 (fila 20) | 13, 21b, 22 | `test_strategy_decides_only_when_its_base_bar_closes` |
 | 5. Dos sleeves en una billetera, en vivo (LA-V28, DR-V22): se decide antes de la Fase 4; hoy solo se declara | D35, seccion 12 (A2, `[SANTI]` con opciones), seccion 9, 8.1; correccion fila 19 | — | `test_insufficient_margin_is_rejected_by_the_pocket` (cuenta `pocket_rejections`) |
 | 6. (2026-10-14) LA-B11, "como Binance": una pata adjunta con `level` ya cruzada contra el precio del fill se rechaza con `WOULD_TRIGGER_IMMEDIATELY`; en ese punto se cancelan sus `linked_entries` (Santi confirmo el disparador nuevo, como una causa mas de la regla unica); el motor sale `unprotected` en la decision siguiente, contado en `protection_crossed_at_fill`; `run_checked` exige `unprotected == 0` salvo esa causa. Descartado: que llene a la apertura (-35,46% de lo puesto y distinto del vivo) | D33 punto 6 (con su tabla de alternativas), D7 reglas 1 y 3, D29 (proteccion que nace con la entrada, `linked_entries`), D37, `venue/base.py` (`AttachedLeg.level`, `AttachedProtection.linked_entries`, `POSITION_GONE`, `would_trigger_immediately`), `venue/simulated.py`, `orders.py`, `LoopOutcome.counters`, 5.2, 5.5, chequeo comun de la seccion 6, 8.1, 8.3 punto 8 | 12, 15, 20, 22 | `test_ladder_initial_fill_past_its_stop_after_a_gap`, `test_simulated_venue_never_fails_on_purpose` |
+| 7. (2026-10-14) Las carteras son solo spot: "cartera es tener un activo mucho tiempo, con rebalanceo; en ese caso es solo spot" | DM3 (con la alternativa descartada: rechazarlo en `validate_run`); `PortfolioSpec.market: Literal["spot"]` en `config/portfolio.py`; seccion 3 ("Donde se valida cada cosa" y la lista de `validate_run`, que deja de chequearlo); correccion fila 21 | 8 | `test_portfolio_market_is_spot_only` |
+| 8. (2026-10-14) Compra escalonada por caida desde un maximo: compras diarias, semanales o mensuales por un monto que depende de la caida desde un maximo; el maximo se actualiza por defecto y se puede fijar; la plata sale de una reserva que el usuario alimenta | D38 (con sus alternativas descartadas); `DrawdownBuySpec` en `config/portfolio.py`; `PeriodCalendar` con `day` y `week`, `drop_band` y `DrawdownBuyStrategy` en `engine/portfolio.py`; `STRATEGY_KINDS`; `validate_run` (nocional minimo); 4.5 (YAML de ejemplo); 5.5; 8.1; seccion 9; seccion 10 punto 18; seccion 12, A3 (la ventana del maximo) y A4 (como se alimenta la reserva), `[SANTI]`; correccion fila 23 | 8, 26b | `test_drawdown_buy_spec_is_validated`, `test_drop_band_cases`, `test_drawdown_buy_buys_the_step_amount_on_schedule`, `test_drawdown_buy_skips_when_the_sleeve_cash_is_short`, y la estrategia en el guard de look-ahead y en el simulador de vivo |
 
 ### 3.2 Reporte v0.3 del `ledger-auditor`
 
@@ -174,7 +176,7 @@ protegido; no hay otra ronda de compresion.
 | DR-C28 (canal de confirmacion de `ExitState`) | **Ya no aplica**: con DR-V19 no hay estado que confirmar | — | — |
 | Plan de compresion (tabla por seccion) | Seguido, con las excepciones del reporte de la pasada: 6.1 conserva sus casos (son la especificacion de cada test) y la seccion 3 no se toca | — | — |
 
-### 3.4 Pasada corta del 2026-10-14: `ledger-auditor` v0.4 y `design-reviewer` v0.3
+### 3.4 Pasadas cortas del 2026-10-14: `ledger-auditor` v0.4 y v0.5, `design-reviewer` v0.3 y v0.4
 
 Incorpora los bloqueantes de texto del v0.4 del `ledger-auditor`
 (`docs/reportes_agentes/ledger-auditor/REPORTE_LEDGER_FASE2_DISENO_v0.4.md`:
@@ -183,6 +185,10 @@ B11) y del v0.3 del `design-reviewer`
 B5, C29, C30 y la pregunta 1). Lo marcado VALE LA PENA queda para la
 construccion, con su paso, salvo lo que el arreglo de un bloqueante tocaba en
 la misma frase.
+Despues, el v0.5 del `ledger-auditor` y el v0.4 del `design-reviewer`
+aprobaron sin bloqueantes; sus dos correcciones de una linea (C31, C32) y los
+VALE LA PENA nuevos (V41, V42) estan en las ultimas filas. En esa misma pasada
+entraron las decisiones 7 y 8 de 3.1.
 
 | Hallazgo | Donde quedo | Paso | Test |
 |---|---|---|---|
@@ -200,6 +206,10 @@ la misma frase.
 | DR-V28 (`DecisionContext.closing` sin lector) | **Para la construccion**: sacarlo con su mitad del test, o escribir que hace la cartera con el | 21b, 25 | `test_strategy_decides_only_when_its_base_bar_closes` |
 | DR-V30 (5.5, "Fondos insuficientes", con el `OrderManager` como cancelador) | **Para la construccion**: "`SimulatedVenue` cancela; `OrderManager` anota" | 15, 20 | — |
 | DR-V31 (`test_exit_catalog_is_polymorphic` escanea `strategies.py` antes del 21b) | **Para la construccion**: escaneo sobre lo que exista, o la parte de `strategies.py` al paso 21b | 19, 21b | `test_exit_catalog_is_polymorphic` |
+| DR v0.4, C31 (D18 decia que `unprotected` no aparece en backtest) | D18: "en backtest, solo por una pata adjunta cruzada al llenar, D33 punto 6" | 13 | — |
+| DR v0.4, C32 (falta `flat_after_fill` en la fila del frente B de 7.3) | 7.3 | 5 | — |
+| LA v0.5, V41 (que `protection_crossed_at_fill` no esconda un error de `attached_level`) | **Para la construccion**: `run_checked` verifica que cada salida contada ahi tenga una pata con `level` y que `would_trigger_immediately(sign, level, precio del fill)` sea verdadero. Es un chequeo del test, no del `OrderManager`, asi que no choca con el NO TOCAR del design-reviewer v0.4 (el contador depende del motivo del rechazo) | 22 | `run_checked` |
+| LA v0.5, V42 ("con su saldo") | Aplicada en el diseño: el venue llama a `flat_after_fill` con el saldo total del activo, libre mas bloqueado (`instruments.flat_after_fill` y `simulated.py`) | 5, 15 | `test_linked_entries_cancelled_on_any_flat_and_on_zero_fill_entry` |
 
 ## 4. Lo que los gates marcaron NO TOCAR
 
@@ -243,6 +253,12 @@ separados; `OrderTag.intent` descriptivo mientras nadie despache por el; 5.3
 como recorrido de D34; `Tick.at` y "una `NavRow` por tick" con `closing` no
 vacio (es de la Fase 6); la seccion 10 sin el viejo punto de la proteccion
 adjunta.
+
+Del `ledger-auditor`, v0.5: D33 punto 6 como quedo; `instruments.flat_after_fill`
+como unica definicion de "plana". Del `design-reviewer`, v0.4: el contador
+`protection_crossed_at_fill` separado de `unprotected` y dependiente del motivo
+del rechazo; las dos alternativas descartadas de D33 punto 6; el doble chequeo
+de `would_trigger_immediately` (al mandar y al llenar).
 
 ## 5. Trazabilidad de las pasadas anteriores
 
