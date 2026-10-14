@@ -3112,6 +3112,7 @@ class VenueFunding:
 @dataclass(frozen=True, slots=True)
 class VenueLiquidation:
     seq: int; trade_id: str; instrument: InstrumentId; qty: Amount; price: Amount; quote_qty: Amount
+    quote: str                             # activo del flujo de la liquidacion (el quote del instrumento)
     realized_pnl: Amount                   # con signo. Casi siempre negativo; puede ser positivo si el funding ya se comio el margen (D8)
     liquidation_fee: Amount                # >= 0: el resto del margen (D8)
     margin_delta: Amount                   # - todo el margen que quedaba
@@ -3356,7 +3357,7 @@ class EventHeader:
                                                          wallet_flow: Amount          # CON SIGNO: negativo = se pago (D12)
                                                          margin_delta: Amount         # si se pago: wallet_flow <= margin_delta <= 0 (D8)
                                                          asset: str
-@dataclass(frozen=True, slots=True) class Liquidation:  header; instrument: InstrumentId; qty: Amount; price: Amount; quote_qty: Amount
+@dataclass(frozen=True, slots=True) class Liquidation:  header; instrument: InstrumentId; quote: str; qty: Amount; price: Amount; quote_qty: Amount
                                                          realized_pnl: Amount; liquidation_fee: Amount; margin_delta: Amount; trade_id: str
 @dataclass(frozen=True, slots=True) class Adjustment:   header; market: Market; asset: str; amount: Amount; valued_quote: Amount
                                                          reason: str; finding_id: str  # hallazgo de conciliacion que lo justifica (Fase 5)
@@ -3365,10 +3366,12 @@ class FillRole(Enum): OPEN, INCREASE, REDUCE, CLOSE      # F3.2: apertura, cierr
 LedgerEvent: TypeAlias = Deposit | Withdrawal | Transfer | Fill | Commission | FundingPayment | Liquidation | Adjustment
 ```
 
-- `Fill.instrument` es el `InstrumentId` de `domain`, y **el activo
-  base y el quote viajan en el evento**: `flows` los necesita para mover los
-  dos saldos de un fill spot, y tiene que seguir siendo funcion pura del
-  evento (D26). El libro sigue sin importar `venue`.
+- `Fill.instrument` y `Liquidation.instrument` son el `InstrumentId` de
+  `domain`, y **los activos que mueve el evento viajan en el evento**: el
+  base y el quote en `Fill` (`flows` los necesita para mover los dos saldos
+  de un fill spot) y el quote en `Liquidation` (el activo de su flujo).
+  `flows` tiene que seguir siendo funcion pura del evento (D26). El libro
+  sigue sin importar `venue`.
 - **Ejecucion parcial** (F3.2) no es un tipo aparte: es un `Fill` con
   `order_filled = false`; la parcial de una parcial es otro `Fill` del mismo
   `client_order_id`.
@@ -3509,7 +3512,11 @@ def check_positions(book: Book) -> None                    # I4
 def check_sleeves(book: Book) -> None                      # I5
 def check_content(book: Book, assets: AssetBook) -> None   # I6 a, b y d
 def check_unit_cost_step(before: PositionView | None, event: LedgerEvent, after: PositionView | None,
-                         assets: AssetBook) -> None        # I6c: el costo unitario se movio como ese asiento permite
+                         assets: AssetBook, *, fill: Fill | None) -> None
+    """I6c: el costo unitario se movio como ese asiento permite. `fill` es obligatorio y da el precio del fill:
+    el propio evento si es un `Fill`; el `Fill` de la comision si es una `Commission` (el `Ledger` lo pide al
+    libro por `fill_trade_id`: es el registro con el que `Book.apply` ya valua esa comision); `None` en los
+    demas. Un `fill` que no corresponde al evento es InvariantViolation."""
 def check_all(book: Book, tally: Tally, assets: AssetBook) -> None   # I1 a I6 salvo I6c, que necesita el antes
 ```
 
@@ -3523,7 +3530,7 @@ def check_all(book: Book, tally: Tally, assets: AssetBook) -> None   # I1 a I6 s
 | `Fill` USD-M | `(usdm_perp, quote, +realized_pnl)` |
 | `Commission` | `(market, asset, -amount)` |
 | `FundingPayment` | `(usdm_perp, asset, +wallet_flow)` |
-| `Liquidation` | `(usdm_perp, quote, realized_pnl - liquidation_fee)` |
+| `Liquidation` | `(usdm_perp, quote, realized_pnl - liquidation_fee)`, con `quote` del evento |
 | `Adjustment` | `(market, asset, +amount)` |
 
 ### `ledger/reconcile.py` (D26, cambio b; enganche de F3.8 y F3.9)
@@ -4107,8 +4114,9 @@ detras.
 ```python
 def to_ledger(event: VenueEvent, ctx: TranslationContext) -> tuple[LedgerEvent, ...]
     """VenueFill -> (Fill, Commission), siempre los dos, en ese orden. VenueFunding -> FundingPayment (copia
-    wallet_flow y margin_delta tal cual). VenueLiquidation -> Liquidation. VenueCashMovement -> un Deposit o
-    Withdrawal por sleeve, con las partes del calendario y las cuotas de ese tick. VenueOrderUpdate -> nada."""
+    wallet_flow y margin_delta tal cual). VenueLiquidation -> Liquidation (copia quote tal cual).
+    VenueCashMovement -> un Deposit o Withdrawal por sleeve, con las partes del calendario y las cuotas de ese
+    tick. VenueOrderUpdate -> nada."""
 def flat_after(position: PositionView | None, fill: VenueFill, spec: InstrumentSpec) -> bool
     """¿La posicion queda plana despues de este fill? Funcion pura de (posicion antes, fill, spec): calcula la
     cantidad que queda segun el libro y llama a instruments.flat_after_fill con el precio del fill. No tiene
@@ -4703,7 +4711,7 @@ vender; fundido, 0,6).
     |---|---|
     | Compra, apertura o aumento (un fill de `q_f` a precio `p`) | El costo unitario nuevo queda entre el anterior y el precio del fill: `min(c_b / q_b, p) x q_a - u <= c_a <= max(c_b / q_b, p) x q_a + u`. Si antes no habia cantidad, el costo unitario anterior es `p` |
     | Venta o reduccion parcial | El costo unitario no cambia, salvo el redondeo del reparto: `abs(c_a x q_b - c_b x q_a) <= u x q_b` |
-    | Comision en el activo base (monto `a`, al precio `p` del fill) | `q_a == q_b - a` y `abs(c_a - (c_b - a x p)) <= u` |
+    | Comision en el activo base (monto `a`, al precio `p` del fill, que llega en el argumento `fill`) | `q_a == q_b - a` y `abs(c_a - (c_b - a x p)) <= u` |
     | Cierre total, liquidacion | I6a |
     | Cualquier otro evento | La posicion no cambia |
 
@@ -5580,7 +5588,7 @@ encajan, se ve en la tanda 3 y no en el paso 22.
 | `test_rejected_event_leaves_journal_and_book_unchanged` (cantidad cero, `role` incoherente, comision sin fill, fill que cruza cero) | 4 | F3.1, restriccion 3 del bloque F3 | Un evento malo que queda a medio aplicar |
 | `test_negative_balance_raises_never_clamps` | 4 | Restriccion 2 del bloque F3 | Un `max(0, ...)` que esconde una venta de mas |
 | `test_journal_has_no_mutation_api` (introspeccion: ningun metodo publico de `MemoryJournal` salvo `append`, `append_batch`, `__iter__`, `since`, `__len__`; eventos `frozen`) | 3 | F3.1 | Un `journal[i] = ...` "para corregir" |
-| `test_conservation_uses_an_independent_tally` (se inyecta un `Book` con un asiento roto; la invariante lo ve) y `test_flows_is_a_pure_function_of_the_event` (su firma no recibe el libro; un `Fill` spot trae su base y su quote) | 4 | I1 compara contra otra cuenta, no contra si misma | Una invariante que recalcula con el mismo codigo que verifica |
+| `test_conservation_uses_an_independent_tally` (se inyecta un `Book` con un asiento roto; la invariante lo ve) y `test_flows_is_a_pure_function_of_the_event` (su firma no recibe el libro; un `Fill` spot trae su base y su quote; una `Liquidation`, su quote) | 4 | I1 compara contra otra cuenta, no contra si misma | Una invariante que recalcula con el mismo codigo que verifica |
 | `test_pnl_identity_per_sleeve_and_total` | 4 | I2, D10 | Un aporte repartido entre sleeves que no suma |
 | `test_position_qty_is_unsigned_and_matches_the_fills` (`side_sign x qty` es la suma con signo de los fills, largo y corto) | 4 | I4 | Un corto con cantidad negativa en un lado y positiva en el otro |
 | `test_fiscal_fields_present_on_every_fill` | 4 | F3.11 | Una operacion sin activo de comision |
@@ -5954,7 +5962,7 @@ numeracion que citan los reportes de los gates.
 | 1 | `domain: dinero en Decimal, tipos y precisiones por activo` | `domain/types.py` (con `InstrumentId`), `domain/money.py` (DM1 con su mapa fila → regla, `to_scaled`, los helpers que exigen `Decimal`, el contexto local; D16), `domain/account.py` (`ACCOUNT_SLEEVE`, `AssetSpec`, `AssetBook`, `AccountSnapshot`), `tests/test_money.py`, `tests/test_money_static.py` (los escaneos, que corren sobre lo que haya). Crea los paquetes `venue`, `ledger` y `engine` vacios (`__init__.py`) y suma los cuatro a `SCAN_DIRS` de `tests/test_holdout_seal.py` | M | — |
 | 2 | `domain: series de mercado exactas` | `domain/series.py` (`ExactBars` con `span` y sus accesores, `FundingSeries`, `CashSchedule` con sus partes (solo aportes), el protocolo `MarketTape`), `tests/test_domain_series.py` | S | 1 |
 | **Tanda 1 (en paralelo: frentes A, B, C, D, E, G)** | | | | |
-| 3 | `ledger: eventos con el flujo del venue y diario con alta atomica` | `ledger/events.py` (cuotas en `Deposit` y `Withdrawal`, base y quote en `Fill`, `VALUATION_RULES_VERSION`), `ledger/journal.py` (`append_batch`), `tests/test_ledger_journal.py` | S | 1 |
+| 3 | `ledger: eventos con el flujo del venue y diario con alta atomica` | `ledger/events.py` (cuotas en `Deposit` y `Withdrawal`, base y quote en `Fill`, quote en `Liquidation`, `VALUATION_RULES_VERSION`), `ledger/journal.py` (`append_batch`), `tests/test_ledger_journal.py` | S | 1 |
 | 4 | `ledger: libro, invariantes, comparacion contra el venue y property tests` | `ledger/book.py` (con `BookSnapshot` y `Valuation`), `ledger/invariants.py` (I1 a I6 con el chequeo local de I6c, `flows` pura, `Tally`), `ledger/reconcile.py` (`diff`, `Reconciler`, `ExactReconciler`), `tests/helpers_ledger.py` (generador completo de F3.12), `tests/test_ledger_book.py`, `tests/test_ledger_properties.py`, `tests/test_ledger_reconcile.py`. Todo 4.2: spot por saldo neto y polvo, USD-M por `entry_notional` y margen, funding con excedente, las cuatro cotas, tercer activo, sleeves, cuotas, politica de ajustes | L | 3 |
 | 5 | `venue: specs por instrumento, cuantizacion y margen aislado` | `venue/instruments.py` (con `is_unsellable`, `flat_after_fill` y `validate_trailing`), `venue/margin.py` (30% escrito y 31% tolerado, la formula exacta, `liquidation_ratio` y la condicion de 1x, en un solo lugar), `config/venue/assets.yaml`, `config/venue/instruments.yaml` (ticks y pasos del roadmap marcados `manual` y `[VERIFICAR]`; primer tramo de margen de cada perpetuo, de D8; la foto y el resto de los tramos llegan en el paso 31), `neutral_spec_book`, `parse_exchange_info` con un payload sintetico en `tests/fixtures/venue/`, validacion de `tick x step` y de los limites del trailing | M | 1 |
 | 6 | `venue: costos por escenario con excepcion por par` | `venue/cost.py`, `config/venue/costs.yaml` con los cinco escenarios (D13) | S | 5 |

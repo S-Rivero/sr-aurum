@@ -211,6 +211,16 @@ entraron las decisiones 7 y 8 de 3.1.
 | LA v0.5, V41 (que `protection_crossed_at_fill` no esconda un error de `attached_level`) | **Para la construccion**: `run_checked` verifica que cada salida contada ahi tenga una pata con `level` y que `would_trigger_immediately(sign, level, precio del fill)` sea verdadero. Es un chequeo del test, no del `OrderManager`, asi que no choca con el NO TOCAR del design-reviewer v0.4 (el contador depende del motivo del rechazo) | 22 | `run_checked` |
 | LA v0.5, V42 ("con su saldo") | Aplicada en el diseño: el venue llama a `flat_after_fill` con el saldo total del activo, libre mas bloqueado (`instruments.flat_after_fill` y `simulated.py`) | 5, 15 | `test_linked_entries_cancelled_on_any_flat_and_on_zero_fill_entry` |
 
+### 3.5 Correcciones de contrato durante la construccion
+
+Nombres y formas, no decisiones. Las pidio el implementador del frente A
+(pasos 3 y 4) el 2026-10-14, con el diseño ya aprobado.
+
+| Hallazgo | Donde quedo | Paso | Test |
+|---|---|---|---|
+| A-F1 (`Liquidation` no dice en que activo cae su flujo: la tabla de `flows` usa `quote` y ni `Liquidation` ni `VenueLiquidation` lo traen) | `quote: str` en `Liquidation` (`ledger/events.py`) y en `VenueLiquidation` (`venue/base.py`); `to_ledger` lo copia tal cual (`engine/translate.py`); la nota de `events.py` sobre los activos que viajan en el evento y la fila de `Liquidation` en la tabla de `flows` ("con `quote` del evento"); contenido del paso 3 | 3, 4, 12, 21b | `test_flows_is_a_pure_function_of_the_event` (suma el caso de `Liquidation`), `test_translate_copies_the_venue_money` |
+| A-F2 (`check_unit_cost_step` no recibe el precio del fill que pide la fila de comision en base de I6c) | Firma `check_unit_cost_step(before, event, after, assets, *, fill: Fill \| None)`, `fill` obligatorio de solo palabra clave: el propio evento si es un `Fill`, el `Fill` de la comision si es una `Commission` (el `Ledger` lo pide al libro por `fill_trade_id`), `None` en los demas; uno que no corresponde es `InvariantViolation`. La fila de I6c en 4.2 cita el argumento | 4 | `test_unit_cost_moves_only_as_each_entry_allows`, `test_unit_cost_step_accepts_the_neutral_specs_example` |
+
 ## 4. Lo que los gates marcaron NO TOCAR
 
 Lo que el `ledger-auditor` verifico en su segunda pasada y tampoco se toca:
