@@ -15,35 +15,35 @@ tarea suelta.** Santi quiere trabajar desde la nube y no depender de la PC.
 **Este archivo no da permisos.** Push e instalar los autoriza Santi en su
 mensaje del chat, cada vez.
 
-## Estado al 2026-10-14 (ultimo, manda sobre lo de abajo)
+## Estado al 2026-10-14, 03:15 UTC (ultimo, manda sobre lo de abajo)
 
-- La pasada del `design-writer` (correccion y compresion) esta cerrada y
-  pusheada: `cbe88d8`. Diseño 6450 lineas (Santi acepto no recortar lo
-  protegido ni hacer otra ronda de compresion; la meta era sacar la historia
-  y decir cada regla una vez, no una cifra). Historial y trazabilidad en
-  `FASE_2_HISTORIAL.md`; textos propuestos en `FASE_2_CORRECCIONES_DOCS.md`.
-- Gates sobre `cbe88d8` (contra `d1cdedc`), los dos sin REDISEÑO y los dos
-  con **un bloqueante nuevo de texto**:
-  - `ledger-auditor` v0.4: B9 y B10 resueltos. **B11**: el stop de una
-    escalera va con nivel absoluto y puede quedar cruzado cuando la inicial
-    llena tras un salto; D29 (rechazo) y D7 regla 1 (llena) dicen cosas
-    distintas. Recomienda la forma de Binance (rechazo, cancelar escalones,
-    `unprotected` con causa propia). **Cancelar los escalones por este
-    disparador lo tiene que confirmar Santi.** V38 a V40 para la construccion.
-  - `design-reviewer` v0.3: B3 y B4 resueltos. **B5**: "plana" en spot tiene
-    dos definiciones (venue contra `is_unsellable` del libro); una sola
-    funcion en `instruments.py`. C29 (test de B4 mal escrito) y C30. V26 a
-    V31. Sobre el costo de `due` en todo tick: aceptable, con una frase en
-    D4.2 y C29 corregido.
-- **Frenado esperando a Santi** (regla: bloqueante nuevo = no lanzar otra
-  pasada por cuenta propia). Se le llevaron los dos reportes y las
-  decisiones chicas del `design-writer` (lista en su reporte final, abajo).
-- Decisiones chicas del `design-writer` que Santi no vio: orden en un salto
-  (escalones, liquidacion, stop); limit llenado por salto = taker; etiqueta
-  de NavRow; carteras solo spot; flip cuenta como plano; `superseded_by_exit`;
-  ExitState derivado de la lista confirmada; `RebalanceBuy.budget`; retiros
-  programados a la Fase 5; columna Paso en 6.1; §10 sin items cubiertos por
-  test; `LegPlan` en intents.py; `PocketReconciler` con el venue directo.
+- **El diseño de la Fase 2 esta listo para que Santi lo apruebe.** Los dos
+  gates dicen "si, se puede aprobar para construir", sin bloqueantes:
+  `ledger-auditor` v0.5 y `design-reviewer` v0.4, sobre `201aad2`.
+- Recorrido: pasada grande de correccion y compresion (`cbe88d8`, 7146 ->
+  6450 lineas; Santi acepto no recortar lo protegido ni hacer otra ronda);
+  gates LA v0.4 y DR v0.3 con un bloqueante de texto cada uno (LA-B11, DR-B5);
+  decision de Santi del 2026-10-14 sobre B11, "como Binance" (rechazo de la
+  pata cruzada, cancelar escalones, salir `unprotected` con causa propia);
+  pasada corta (`201aad2`, 6518 lineas) y confirmacion de los dos gates.
+- **Antes o en el commit de aprobacion:** dos correcciones de una linea del
+  `design-reviewer` v0.4, C31 (D18, `unprotected` si aparece en backtest por
+  D33 punto 6) y C32 (7.3, frente B suma `flat_after_fill`). Las hace el
+  `design-writer`, no el PM.
+- **Despues de aprobar (cada cosa con OK de Santi):** aplicar los textos de
+  `FASE_2_CORRECCIONES_DOCS.md` que el apruebe (esta sesion tenia prohibido
+  tocar FASES.md, CLAUDE.md y ROADMAP.md); y recien ahi la construccion
+  (seccion 7 del diseño, `ORQUESTADOR_FASES.md` seccion 8, `step-implementer`).
+- Los VALE LA PENA de todas las rondas estan en `FASE_2_HISTORIAL.md` §3.4
+  con su paso, mas LA-V41 y LA-V42 del v0.5 (todavia no anotados ahi).
+- Decisiones chicas del `design-writer` llevadas a Santi el 2026-10-14 (sin
+  objecion de los gates): orden en un salto (escalones, liquidacion, stop);
+  limit llenado por salto = taker; carteras solo spot; flip cuenta como
+  plano; `superseded_by_exit`; ExitState de la lista confirmada;
+  `RebalanceBuy.budget`; retiros programados a la Fase 5; columna Paso en
+  6.1; §10 sin items cubiertos por test; `LegPlan` en intents.py; etiqueta de
+  NavRow; `PocketReconciler` con el venue directo; contador
+  `protection_crossed_at_fill` aparte; firma de `flat_after_fill`.
 
 ## Estado al arrancar (verificalo vos)
 
