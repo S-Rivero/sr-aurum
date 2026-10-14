@@ -55,7 +55,7 @@ PM de construccion: hilo "Orquestador construccion Fase 2", arranco el
 | 3 | `6737aec` | Opus | integrado |
 | 4 | `efceb2e` | Opus | integrado, suite 2704 verde |
 
-**PAUSA pedida por Santi (2026-10-14 12:43 UTC): "termina ese paso limpio y hace una pausa". No retomar hasta que Santi lo diga.** Lo siguiente, cuando retome: (1) gates tras el paso 4: `ledger-auditor` sobre `ledger/` (rango `582c923..a394ba1`, archivos de `ledger/`) y `mutation-tester` sobre `ledger/`, en alta; (2) la pasada del `design-writer` sobre D38 con A3 (N=730), A4 (dirigidos y mover), B6, B12, VALE LA PENA, contradicciones 1 a 4 de LA v0.6 (se lanzo y se freno sin cambios por la pausa); (3) tanda 2 (pasos 12 y 13). Pendiente de Santi: si los implementadores van con exigencia alta (el PM los lanzo con Opus y exigencia por defecto); OK para `quantstats` (paso 11); el recorte del PSAR (paso 9).
+**PAUSA pedida por Santi (2026-10-14 12:43 UTC): "termina ese paso limpio y hace una pausa". No retomar hasta que Santi lo diga.** Lo siguiente, cuando retome: (1) gates tras el paso 4: `ledger-auditor` sobre `ledger/` (rango `582c923..efceb2e`, archivos de `ledger/`) y `mutation-tester` sobre `ledger/`, en alta; (2) la pasada del `design-writer` sobre D38 con A3 (N=730), A4 (dirigidos y mover), B6, B12, VALE LA PENA, contradicciones 1 a 4 de LA v0.6 (se lanzo y se freno sin cambios por la pausa); (3) tanda 2 (pasos 12 y 13). Pendiente de Santi: si los implementadores van con exigencia alta (el PM los lanzo con Opus y exigencia por defecto); OK para `quantstats` (paso 11); el recorte del PSAR (paso 9).
 | 9-10 (E) | — | — | espera a Santi (medicion y recorte en su PC) |
 | 11 (G) | — | — | espera OK de Santi para instalar quantstats aparte |
 
