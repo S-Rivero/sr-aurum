@@ -106,7 +106,7 @@ relectura completa, cruces, y los tres puntos que habian quedado a medias
 Santi acepto que el diseño quede en 5.600 a 5.900 lineas sin recortar nada
 protegido; no hay otra ronda de compresion.
 
-### 3.1 Decisiones de Santi del 2026-10-13
+### 3.1 Decisiones de Santi del 2026-10-13 y del 2026-10-14
 
 | Decision | Donde quedo | Paso | Test |
 |---|---|---|---|
@@ -115,6 +115,7 @@ protegido; no hay otra ronda de compresion.
 | 3. A2: opcion (a) con los dos cambios de LA-V31; se verifica una vez en `build_strategy` (la corrida no arranca si falla); erosion por funding declarada; el stop nunca mas alla de la liquidacion | D37 ("A2"), `margin.liquidation_ratio`, `LadderEntry(..., liquidation_ratio)`, `build_strategy`, `validate_run`, `risk.plan` (re-chequeo con la spec vigente), 8.1 | 5, 19, 20, 21b | `test_ladder_a2_is_the_initial_order_alone`, `test_ladder_intermediate_states_keep_liquidation_beyond_the_stop`, `test_validate_run_rejects_before_the_first_tick` |
 | 4. DR-B4: cada estrategia decide solo al cierre de su vela base (`get_base_tf`, la mas chica que usa); los timeframes mayores con su ultima vela cerrada | Encabezado (convencion "vela base"), D6, `engine/loop.py`, `Strategy.decide`, `Tick.closing`, `DecisionContext.closing`, `orders.due` en todo tick, `InstrumentData.base_tf`, `validate_data`, `NavRow`, 5.2 paso 9; correccion F4.2 (fila 20) | 13, 21b, 22 | `test_strategy_decides_only_when_its_base_bar_closes` |
 | 5. Dos sleeves en una billetera, en vivo (LA-V28, DR-V22): se decide antes de la Fase 4; hoy solo se declara | D35, seccion 12 (A2, `[SANTI]` con opciones), seccion 9, 8.1; correccion fila 19 | — | `test_insufficient_margin_is_rejected_by_the_pocket` (cuenta `pocket_rejections`) |
+| 6. (2026-10-14) LA-B11, "como Binance": una pata adjunta con `level` ya cruzada contra el precio del fill se rechaza con `WOULD_TRIGGER_IMMEDIATELY`; en ese punto se cancelan sus `linked_entries` (Santi confirmo el disparador nuevo, como una causa mas de la regla unica); el motor sale `unprotected` en la decision siguiente, contado en `protection_crossed_at_fill`; `run_checked` exige `unprotected == 0` salvo esa causa. Descartado: que llene a la apertura (-35,46% de lo puesto y distinto del vivo) | D33 punto 6 (con su tabla de alternativas), D7 reglas 1 y 3, D29 (proteccion que nace con la entrada, `linked_entries`), D37, `venue/base.py` (`AttachedLeg.level`, `AttachedProtection.linked_entries`, `POSITION_GONE`, `would_trigger_immediately`), `venue/simulated.py`, `orders.py`, `LoopOutcome.counters`, 5.2, 5.5, chequeo comun de la seccion 6, 8.1, 8.3 punto 8 | 12, 15, 20, 22 | `test_ladder_initial_fill_past_its_stop_after_a_gap`, `test_simulated_venue_never_fails_on_purpose` |
 
 ### 3.2 Reporte v0.3 del `ledger-auditor`
 
@@ -173,6 +174,33 @@ protegido; no hay otra ronda de compresion.
 | DR-C28 (canal de confirmacion de `ExitState`) | **Ya no aplica**: con DR-V19 no hay estado que confirmar | — | — |
 | Plan de compresion (tabla por seccion) | Seguido, con las excepciones del reporte de la pasada: 6.1 conserva sus casos (son la especificacion de cada test) y la seccion 3 no se toca | — | — |
 
+### 3.4 Pasada corta del 2026-10-14: `ledger-auditor` v0.4 y `design-reviewer` v0.3
+
+Incorpora los bloqueantes de texto del v0.4 del `ledger-auditor`
+(`docs/reportes_agentes/ledger-auditor/REPORTE_LEDGER_FASE2_DISENO_v0.4.md`:
+B11) y del v0.3 del `design-reviewer`
+(`docs/reportes_agentes/design-reviewer/REPORTE_DISENO_FASE2_DISENO_v0.3.md`:
+B5, C29, C30 y la pregunta 1). Lo marcado VALE LA PENA queda para la
+construccion, con su paso, salvo lo que el arreglo de un bloqueante tocaba en
+la misma frase.
+
+| Hallazgo | Donde quedo | Paso | Test |
+|---|---|---|---|
+| LA-B11 (stop de la escalera ya cruzado al llenar la inicial) | Decision 6 de 3.1 | 12, 15, 20, 22 | `test_ladder_initial_fill_past_its_stop_after_a_gap` |
+| DR-B5 ("plana" sin definir para el venue en spot) | `instruments.flat_after_fill` (USD-M: cantidad cero; spot: `is_unsellable` al precio del fill), la unica definicion; la usan el venue simulado (`linked_entries`) y `translate.flat_after`, que la envuelve; citada en D7 regla 3, D29, `OrderList`, `simulated.py`, 4.2 y 5.5 | 5, 15, 21b | `test_is_unsellable_cases` (con `flat_after_fill`), `test_linked_entries_cancelled_on_any_flat_and_on_zero_fill_entry` (caso spot con polvo), `test_fill_role_uses_the_single_flat_function` |
+| DR-C29 (el test de B4 complementaba una orden de cartera) | `test_strategy_decides_only_when_its_base_bar_closes`: el complemento es de una señal diaria | 22 | el mismo |
+| DR-C30 (dos definiciones de polvo) | D29 cita `flat_after_fill`; cerrado con DR-B5 | 5 | `test_is_unsellable_cases` |
+| DR, pregunta 1 (costo de `due` en todo tick) | D4.2: "el complemento sale en el tick siguiente de la corrida, no de la estrategia", con el por que y la alternativa descartada (filtrar por la vela de la dueña) en tabla | 20, 22 | `test_strategy_decides_only_when_its_base_bar_closes` |
+| DR-V29 y LA-V40 punto 4 ("plana o se da vuelta") | Resuelto en esta pasada, porque DR-B5 reescribia esas mismas frases: D29, `OrderList`, `simulated.py` y el test dicen "plana", y D29 aclara que dar vuelta son dos fills | 12, 15 | `test_linked_entries_cancelled_on_any_flat_and_on_zero_fill_entry` |
+| LA-V38 (el oraculo cobra maker a un escalon llenado por salto) | **Para la construccion**: el oraculo toma la liquidez del tipo de orden y de la marca de salto de `SimFillDetail` | 15, 22 | `run_checked` |
+| LA-V39 (que claves compara `PocketReconciler`) | **Para la construccion**: escribir que activos tienen bolsillo (y `ACCOUNT_SLEEVE`) y que el "al reves" mira el mismo conjunto | 14, 22 | `test_pocket_mismatch_stops_the_run_in_that_bar` |
+| LA-V40, puntos 1 a 3 (30,0003% es a 2x; redondeo de `liquidation_ratio` hacia el stop; "de lo puesto" en D37) | **Para la construccion** | 5, 19 | `test_liquidation_price_cases`, `test_ladder_a2_is_the_initial_order_alone` |
+| DR-V26 (`OrderOutcome.intent` como despacho por texto) | **Para la construccion**: `instrument` y `side_sign` en lugar de `intent` | 19, 20, 25 | `test_rebalance_buy_retry_is_one_per_bar_up_to_the_cap` |
+| DR-V27 (dos salidas del mismo par en el mismo tick) | **Para la construccion**: a lo sumo una salida por par y tick; los complementos de salida en el punto 2 de D4.4 | 20 | `test_exit_supersedes_other_intents_of_the_pair` |
+| DR-V28 (`DecisionContext.closing` sin lector) | **Para la construccion**: sacarlo con su mitad del test, o escribir que hace la cartera con el | 21b, 25 | `test_strategy_decides_only_when_its_base_bar_closes` |
+| DR-V30 (5.5, "Fondos insuficientes", con el `OrderManager` como cancelador) | **Para la construccion**: "`SimulatedVenue` cancela; `OrderManager` anota" | 15, 20 | — |
+| DR-V31 (`test_exit_catalog_is_polymorphic` escanea `strategies.py` antes del 21b) | **Para la construccion**: escaneo sobre lo que exista, o la parte de `strategies.py` al paso 21b | 19, 21b | `test_exit_catalog_is_polymorphic` |
+
 ## 4. Lo que los gates marcaron NO TOCAR
 
 Lo que el `ledger-auditor` verifico en su segunda pasada y tampoco se toca:
@@ -201,6 +229,20 @@ negativo prohibido.
 
 Del `design-reviewer`, v0.2: la implementacion de los bolsillos de D35;
 `LoopSettings.leverage` y `Built.leverage`.
+
+Del `ledger-auditor`, v0.4: lo de v0.3, mas la regla "30% escrito, 31%
+tolerado" tal como quedo en `margin.py`; la regla unica de `linked_entries` en
+el venue; A2 en `build_strategy` con `risk.plan` como red; `PocketReconciler`
+como pieza de composicion.
+
+Del `design-reviewer`, v0.3: `due` en todo tick sin filtrar por la vela de la
+dueña; el doble chequeo de A2; `EntryPlan.protect` y `LegPlan` en
+`intents.py`; `PocketReconciler` envolviendo al `ExactReconciler` en
+`backtest.py`; `FixedFraction` dataclass y `RebalanceSell`/`RebalanceBuy`
+separados; `OrderTag.intent` descriptivo mientras nadie despache por el; 5.3
+como recorrido de D34; `Tick.at` y "una `NavRow` por tick" con `closing` no
+vacio (es de la Fase 6); la seccion 10 sin el viejo punto de la proteccion
+adjunta.
 
 ## 5. Trazabilidad de las pasadas anteriores
 
