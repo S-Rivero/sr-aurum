@@ -15,57 +15,35 @@ tarea suelta.** Santi quiere trabajar desde la nube y no depender de la PC.
 **Este archivo no da permisos.** Push e instalar los autoriza Santi en su
 mensaje del chat, cada vez.
 
-## Pasada en pausa (2026-10-13, 22:40, pausa pedida por Santi)
+## Estado al 2026-10-14 (ultimo, manda sobre lo de abajo)
 
-La pasada del `design-writer` (paso 2 de "Que hacer") quedo a medias, en un
-punto limpio, y se commiteo como borrador con OK de Santi. Estado:
-
-- `FASE_2_DISENO.md`: 7146 -> 6432 lineas. **Correcciones completas:** las
-  cinco decisiones de la nota del PM (la nota ya salio), LA-B9, B10, V26 a
-  V37, T14 a T20; DR-B3, B4, V15 a V25, C18 a C27 (DR-C28 "ya no aplica").
-  Trazabilidad en `FASE_2_HISTORIAL.md` (411 lineas) §3.2 y §3.3. Textos
-  propuestos en `FASE_2_CORRECCIONES_DOCS.md` (190 lineas).
-- **Incompletos, por decision del agente (elevar a Santi):** LA-V28 parcial
-  (bolsillos por vela solo en `run_checked`; en `run`, al final); DR-B4 sin
-  `closing` en `DecisionContext` y con `due` filtrado; DR-V23 parte 3 (pata
-  adversa del `EntryPlan`) no incorporada.
-- **[SANTI] marcado:** uno solo, seccion 12 "A2": mecanismo para dos sleeves
-  en una billetera en vivo (a: LIMIT IOC con tope de precio, recomendado;
-  b: prohibirlo hasta la Fase 5; c: subcuentas). Es para antes de la Fase 4.
-- **Compresion: la meta 4000-4500 no da.** Segun el agente, lo protegido
-  (firmas de §3 ~1361 lineas, tablas de §2, 4.2, 4.4, 5.2, 6.3, 6.4, 7.1-7.4,
-  8.3, tabla de 11) no lo permite. **Santi (2026-10-13, 22:39): acepta que
-  quede en 5600 a 5900 lineas; no se recorta nada protegido para llegar a un
-  numero; la meta era sacar la historia y que cada regla se diga una sola vez;
-  no se lanza otra pasada para comprimir mas.**
-- **Lo que pidio Santi para retomar (2026-10-13, 22:39):** cerrar la pasada
-  (relectura completa y cruces); completar lo que quedo a medias (LA-V28,
-  DR-B4 y DR-V23 parte 3); despues los dos auditores acotados a lo que
-  cambio, y el `design-reviewer` dice que repeticiones quedaron, sin exigir
-  una cifra. Las decisiones chicas del diseñador se le llevan junto con los
-  reportes de los gates.
-- **Decisiones de diseño del agente que Santi no vio** (elevar con el reporte
-  final): orden en un salto de apertura (escalones, liquidacion, stop); limit
-  llenado por salto = taker; `due` filtrado por estrategia (en vivo, una salida
-  sin proteccion de una estrategia diaria espera su cierre base, coherente con
-  D33); etiqueta de NavRow = tick menos la menor duracion base; carteras solo
-  spot; "queda flat o da vuelta" cuenta como flat; `superseded_by_exit`;
+- La pasada del `design-writer` (correccion y compresion) esta cerrada y
+  pusheada: `cbe88d8`. Diseño 6450 lineas (Santi acepto no recortar lo
+  protegido ni hacer otra ronda de compresion; la meta era sacar la historia
+  y decir cada regla una vez, no una cifra). Historial y trazabilidad en
+  `FASE_2_HISTORIAL.md`; textos propuestos en `FASE_2_CORRECCIONES_DOCS.md`.
+- Gates sobre `cbe88d8` (contra `d1cdedc`), los dos sin REDISEÑO y los dos
+  con **un bloqueante nuevo de texto**:
+  - `ledger-auditor` v0.4: B9 y B10 resueltos. **B11**: el stop de una
+    escalera va con nivel absoluto y puede quedar cruzado cuando la inicial
+    llena tras un salto; D29 (rechazo) y D7 regla 1 (llena) dicen cosas
+    distintas. Recomienda la forma de Binance (rechazo, cancelar escalones,
+    `unprotected` con causa propia). **Cancelar los escalones por este
+    disparador lo tiene que confirmar Santi.** V38 a V40 para la construccion.
+  - `design-reviewer` v0.3: B3 y B4 resueltos. **B5**: "plana" en spot tiene
+    dos definiciones (venue contra `is_unsellable` del libro); una sola
+    funcion en `instruments.py`. C29 (test de B4 mal escrito) y C30. V26 a
+    V31. Sobre el costo de `due` en todo tick: aceptable, con una frase en
+    D4.2 y C29 corregido.
+- **Frenado esperando a Santi** (regla: bloqueante nuevo = no lanzar otra
+  pasada por cuenta propia). Se le llevaron los dos reportes y las
+  decisiones chicas del `design-writer` (lista en su reporte final, abajo).
+- Decisiones chicas del `design-writer` que Santi no vio: orden en un salto
+  (escalones, liquidacion, stop); limit llenado por salto = taker; etiqueta
+  de NavRow; carteras solo spot; flip cuenta como plano; `superseded_by_exit`;
   ExitState derivado de la lista confirmada; `RebalanceBuy.budget`; retiros
-  programados a la Fase 5; columna Paso en 6.1; items de §10 cubiertos por un
-  test, fuera.
-- **Falta para cerrar la pasada:** relectura completa de corrido; cruces:
-  ningun paso usa un archivo que se crea despues, ningun archivo repetido
-  entre frentes de una tanda (7.2), contratos de 7.3 nombran cosas que
-  existen, columnas de tablas consistentes, y la cita a "paso 0" (7.1 va de 1
-  a 32 mas 21b); reporte final con los 9 puntos. Ya hechos: todo test citado existe en 6.1, toda decision
-  citada esta definida, sin referencias a 12.x / 13.2-13.7 / 4.6, busqueda de
-  restos limpia, sin tildes, bloques balanceados.
-- **Convenciones que adopto:** trazabilidad solo en HISTORIAL con prefijos
-  `LA-`/`DR-`; en CORRECCIONES "Correccion N" es la fila N; 6.1 tiene cuatro
-  columnas (Test, Paso, Propiedad, Falla); seccion 4 va de 4.1 a 4.5 (4.5 es
-  el schema YAML); §10 tiene items 1 a 17.
-- Para retomar: lanzar un `design-writer` nuevo con este bloque y la tarea
-  "cerrar la pasada" (no rehacerla). Despues sigue el paso 3 de "Que hacer".
+  programados a la Fase 5; columna Paso en 6.1; §10 sin items cubiertos por
+  test; `LegPlan` en intents.py; `PocketReconciler` con el venue directo.
 
 ## Estado al arrancar (verificalo vos)
 
