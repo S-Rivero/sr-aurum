@@ -208,7 +208,7 @@ entraron las decisiones 7 y 8 de 3.1.
 | DR-V31 (`test_exit_catalog_is_polymorphic` escanea `strategies.py` antes del 21b) | **Para la construccion**: escaneo sobre lo que exista, o la parte de `strategies.py` al paso 21b | 19, 21b | `test_exit_catalog_is_polymorphic` |
 | DR v0.4, C31 (D18 decia que `unprotected` no aparece en backtest) | D18: "en backtest, solo por una pata adjunta cruzada al llenar, D33 punto 6" | 13 | — |
 | DR v0.4, C32 (falta `flat_after_fill` en la fila del frente B de 7.3) | 7.3 | 5 | — |
-| LA v0.5, V41 (que `protection_crossed_at_fill` no esconda un error de `attached_level`) | **Para la construccion**: `run_checked` verifica que cada salida contada ahi tenga una pata con `level` y que `would_trigger_immediately(sign, level, precio del fill)` sea verdadero. Es un chequeo del test, no del `OrderManager`, asi que no choca con el NO TOCAR del design-reviewer v0.4 (el contador depende del motivo del rechazo) | 22 | `run_checked` |
+| LA v0.5, V41 (que `protection_crossed_at_fill` no esconda un error de `attached_level`) | Escrita en el diseño en la pasada de 3.6 (seccion 6, "El chequeo comun"; LA v0.6, contradiccion 4). Antes estaba solo aca, **para la construccion**: `run_checked` verifica que cada salida contada ahi tenga una pata con `level` y que `would_trigger_immediately(sign, level, precio del fill)` sea verdadero. Es un chequeo del test, no del `OrderManager`, asi que no choca con el NO TOCAR del design-reviewer v0.4 (el contador depende del motivo del rechazo) | 22 | `run_checked` |
 | LA v0.5, V42 ("con su saldo") | Aplicada en el diseño: el venue llama a `flat_after_fill` con el saldo total del activo, libre mas bloqueado (`instruments.flat_after_fill` y `simulated.py`) | 5, 15 | `test_linked_entries_cancelled_on_any_flat_and_on_zero_fill_entry` |
 
 ### 3.5 Correcciones de contrato durante la construccion
@@ -220,6 +220,82 @@ Nombres y formas, no decisiones. Las pidio el implementador del frente A
 |---|---|---|---|
 | A-F1 (`Liquidation` no dice en que activo cae su flujo: la tabla de `flows` usa `quote` y ni `Liquidation` ni `VenueLiquidation` lo traen) | `quote: str` en `Liquidation` (`ledger/events.py`) y en `VenueLiquidation` (`venue/base.py`); `to_ledger` lo copia tal cual (`engine/translate.py`); la nota de `events.py` sobre los activos que viajan en el evento y la fila de `Liquidation` en la tabla de `flows` ("con `quote` del evento"); contenido del paso 3 | 3, 4, 12, 21b | `test_flows_is_a_pure_function_of_the_event` (suma el caso de `Liquidation`), `test_translate_copies_the_venue_money` |
 | A-F2 (`check_unit_cost_step` no recibe el precio del fill que pide la fila de comision en base de I6c) | Firma `check_unit_cost_step(before, event, after, assets, *, fill: Fill \| None)`, `fill` obligatorio de solo palabra clave: el propio evento si es un `Fill`, el `Fill` de la comision si es una `Commission` (el `Ledger` lo pide al libro por `fill_trade_id`), `None` en los demas; uno que no corresponde es `InvariantViolation`. La fila de I6c en 4.2 cita el argumento | 4 | `test_unit_cost_moves_only_as_each_entry_allows`, `test_unit_cost_step_accepts_the_neutral_specs_example` |
+
+### 3.6 Pasada del 2026-10-14 (tarde): A3, A4 y los gates de la compra por caida
+
+Incorpora las respuestas de Santi a A3 y A4, el v0.6 del `ledger-auditor`
+(`docs/reportes_agentes/ledger-auditor/REPORTE_LEDGER_FASE2_DISENO_v0.6.md`:
+sin REDISEÑO; bloqueante B12; V43 a V47; contradicciones 1 a 4) y el v0.5 del
+`design-reviewer`
+(`docs/reportes_agentes/design-reviewer/REPORTE_DISENO_FASE2_DISENO_v0.5.md`:
+sin REDISEÑO; bloqueante B6; V43 a V45). Los dos gates recibieron el encargo
+cruzado (nota del PM en cada reporte) y cada uno reviso con su criterio.
+
+Reglas del PM para esta pasada: lo nuevo va en pasos posteriores, sin
+reescribir los pasos 1 a 8 ya construidos; la dependencia del paso 28 no se
+toca (la decide Santi). Por eso todo entra en el 26b (que ya existia) y en uno
+nuevo, el **26c**, despues del 26b en el frente K. La unica edicion sobre un
+paso construido es la fila del paso 8 en 7.1, que decia que construia
+`DrawdownBuySpec` y no lo hizo (commit fbb9ee7: "Sin DrawdownBuySpec (D38,
+paso 26b frenado)"): ahora lo dice, y `DrawdownBuySpec`, su etiqueta en
+`StrategyConfig`, `_owned` y su test pasan al 26b. Por la misma razon B12 se
+arregla en el 26b y no "antes del paso 8", como pedia el `ledger-auditor`.
+
+El diseño paso de 6.668 a 6.853 lineas: suma una decision (D39), un paso
+(26c), siete tests y una incognita para Santi (A5); saca A3 y A4 de la seccion
+12.
+
+**Decisiones de Santi**
+
+| Decision | Donde quedo | Paso | Test |
+|---|---|---|---|
+| 9. A3 = (b): el maximo que se actualiza mira las ultimas N velas diarias, con N = 730 por defecto, que cada config puede cambiar | D38 (`max` como union por clave; sin `max`, `{rolling_days: 730}`; consecuencia: con BTC spot desde 2017-08, la primera compra con la ventana llena es de 2019-08); `DrawdownBuySpec` (seccion 3, `config/`); `DROP_REFERENCES`; 4.5; 8.1; A3 sale de la seccion 12 | 26b | `test_drawdown_buy_spec_is_validated`, `test_drawdown_buy_buys_the_step_amount_on_schedule` |
+| 10. A4 = "dirigidos y mover": aportes dirigidos a un sleeve, y mover plata entre sleeves durante la corrida | D39 (nueva, con sus alternativas descartadas); D10, D15 y D38 la citan; `config/run.py` (aporte suelto o lista, `sleeves` por aporte, `account.moves`); `ScheduledMove` y `CashSchedule.moves` (`domain/series.py`); `split_cash` con los pesos del aporte; `simulated.py` (fase de caja, `sleeve_moves_skipped`); `DecisionContext.deposits`; 4.5; 5.2 pasos 3 y 7; 5.5; seccion 6 (oraculo con retiros); seccion 9; seccion 10 punto 19; A4 sale de la seccion 12 y entra A5; 7.5 (`ledger-auditor` despues del 26c) | 26c | `test_contributions_and_moves_are_validated`, `test_directed_contribution_goes_to_its_sleeve`, `test_sleeve_move_is_scheduled_as_two_legs`, `test_sleeve_move_moves_the_pockets_or_nothing`, `test_sleeve_move_through_the_loop` |
+
+**Reporte v0.6 del `ledger-auditor`**
+
+| Hallazgo | Donde quedo | Paso | Test |
+|---|---|---|---|
+| LA v0.6, B12 (`float` dentro de `engine/` contra el escaneo) | D38: caidas y nivel fijo son umbrales de decision en `float`, sin comillas; montos en `Decimal`; `config/` fuera del escaneo, sin excepcion. `DrawdownBuySpec` (seccion 3) y el YAML de 4.5. En el 26b, no en el 8 (ver arriba) | 26b | `test_drawdown_buy_spec_is_validated` (tipos al cargar) |
+| LA v0.6, V43 (`max` como union discriminada) | D38 y `DrawdownBuySpec`: `{rolling_days: N}` o `{level: x}`; `build_strategy` elige en `DROP_REFERENCES` un objeto con una sola forma de dar la caida; sin regla cruzada ni rama en `prepare`. Alternativa descartada en D38; el catalogo entra en el inventario del guard (6.1, 8.1) y en F4.13 (13.1) | 26b | `test_drawdown_buy_spec_is_validated`, `test_schema_literals_match_catalogs`, `test_every_catalog_entry_is_in_the_lookahead_guard` |
+| LA v0.6, V44 (una sola comparacion) | `rules/_drawdown.py`: primitiva `drawdown_reached`, que usan `drawdown_below`, `drawdown_above` y `drop_band`; `drop_band` sin `max(0, -dd)`: el ultimo `k >= 1` que la cumple, o 0; seccion 10 punto 18 | 26b | `test_drop_band_cases` (con la primitiva cambiada, el borde cambia en los dos) |
+| LA v0.6, V45 (el warmup sale del plugin) | D38; `RollingHigh.warmup()` y `DrawdownBuyStrategy.warmup()` (seccion 3, `portfolio.py`); el simulador de vivo la cubre desde el 26b (6.1; 13.1, criterio del bloque F4) | 26b | `test_drawdown_buy_buys_the_step_amount_on_schedule`, `test_incremental_feed_matches_batch` |
+| LA v0.6, V46 (nocional minimo con una sola funcion) | `risk.spot_buy_amount` publica, la usan la rama de spot de `risk.plan` y `validate_run`; grafo de imports (`validate.py` importa `risk`); D38; lista de `validate_run` | 26b | `test_spot_buy_amount_cases`, `test_validate_run_rejects_before_the_first_tick` (escalon cuyo monto llega y la orden no) |
+| LA v0.6, V47 (`drop_band` en `None`) | D38, "Sin escalon no compra": `skip` con `drawdown_buy_no_drop` y el intervalo pasado (decision de diseño, reportada al PM); 5.5 | 26b | `test_drop_band_cases`, `test_drawdown_buy_buys_the_step_amount_on_schedule` |
+| LA v0.6, contradiccion 1 ("no compra a medias" contra "se achica") | La opcion "un dato en el intent" del gate: `RebalanceBuy.min_fill` (0 la cartera, 1 la compra por caida); `risk.plan` saltea entera si la caja no llega a esa fraccion (`CASH_BELOW_MIN_FILL`). D4.4, `intents.py`, `risk.plan`, D38, 5.5. La estrategia ya no calcula la caja libre. "No compra a medias" de `FASE_2_RESUMEN.md` queda cierto | 26b | `test_drawdown_buy_skips_when_the_sleeve_cash_is_short`, `test_min_fill_skips_the_whole_buy` |
+| LA v0.6, contradiccion 2 (el estado de la instancia se pierde en vivo) | 5.6 (estado de las estrategias, y que un reinicio puede repetir una compra por caida), D38, `portfolio.py` ("Estado"), seccion 9 (persistir tambien el estado de las estrategias). La alternativa descartada "Maximo desde el inicio de la operacion" no se toco (NO TOCAR) | — | — |
+| LA v0.6, contradiccion 3 (`CALENDARS` contra los `Literal`) | `portfolio.py`, "Calendarios": `RebalanceSpec.every` sigue `month`, `quarter`, `never`; `DrawdownBuySpec.every` es `day`, `week`, `month`; el test exige que la union sea el catalogo | 21b, 26b | `test_schema_literals_match_catalogs` |
+| LA v0.6, contradiccion 4 (V41 del v0.5 solo en el historial) | Seccion 6, "El chequeo comun"; fila de V41 en 3.4 | 22 | `run_checked` |
+| LA v0.6, A4 (b) sin rama y archivos fuera del frente K | D39: pesos por aporte, un solo `split_cash`; 7.2: el frente K lista `config/run.py`, `engine/cash.py`, `domain/series.py` y `venue/simulated.py`, de tandas cerradas, que el frente L no toca | 26c | `test_directed_contribution_goes_to_its_sleeve` |
+| LA v0.6, A4 (c) pide otra pasada del `ledger-auditor` | 7.5: `ledger-auditor` despues del 26c. El movimiento usa `Withdrawal` y `Deposit` existentes: 4.2 no cambia | 26c | — |
+| LA v0.6, riesgo de orden del paso 28 (depende del 26b sin usarlo) | **No incorporado**: el PM lo deja a Santi. 7.1 sigue con el 28 dependiendo del 26b; el 26c no se suma a esa dependencia | — | — |
+
+**Reporte v0.5 del `design-reviewer`**
+
+| Hallazgo | Donde quedo | Paso | Test |
+|---|---|---|---|
+| DR v0.5, B6 (la falta de caja decidida en dos lugares) | Como LA v0.6, contradiccion 1: la decision vive solo en `risk.plan`. **Forma distinta de la que propone el gate**: no un miembro nuevo `FixedBuy`, sino el dato `RebalanceBuy.min_fill`. Choque entre gates: el `ledger-auditor` v0.6 pone bajo NO TOCAR "la compra como `RebalanceBuy(budget)`, sin pieza nueva en el riesgo" y sugiere el dato en el intent; el `design-reviewer` dice que una bandera seria una rama sin eliminar nada. `min_fill` no es una rama por el origen (es un numero en la unica comparacion de achicar o saltear) y si elimina algo: la segunda copia de la caja libre en la estrategia. `FixedBuy` queda como alternativa descartada en D38 | 26b | `test_drawdown_buy_skips_when_the_sleeve_cash_is_short` (sin la segunda mitad que achicaba), `test_min_fill_skips_the_whole_buy` |
+| DR v0.5, V43 (nocional minimo con dos numeros) | Como LA v0.6, V46 | 26b | `test_spot_buy_amount_cases` |
+| DR v0.5, V44 (`None` en `drop_band`) | Como LA v0.6, V47 | 26b | `test_drop_band_cases` |
+| DR v0.5, V45 (tipo de `drop`) | Como LA v0.6, B12 | 26b | `test_drawdown_buy_spec_is_validated` |
+| DR v0.5, A4 (b) sin rama; A4 (c) toca 4.2 | D39 con pesos por aporte; el movimiento no suma asiento a 4.2 (usa `Withdrawal` y `Deposit`) y no reabre los retiros de la cuenta | 26c | — |
+
+**Textos propuestos para `FASE_2_CORRECCIONES_DOCS.md`** (ese archivo no se
+toco en esta pasada; los aplica el PM):
+
+- Fila 22 (FM.5), texto nuevo: "En esta fase la corrida programa aportes
+  (repartidos por los pesos de los sleeves, o dirigidos a uno) y movimientos
+  de plata entre sleeves; los retiros de la cuenta quedan para cuando
+  aparezcan." Estado: decidido por Santi (A4, 2026-10-14); texto **a
+  aprobar**.
+- Fila 23 (FM.4), en el texto: "El maximo se actualiza (el mas alto de las
+  ultimas N velas diarias cerradas, 730 por defecto, configurable) o se fija
+  en un nivel. Compra con la caja de su sleeve, que se alimenta con aportes
+  dirigidos o con plata movida desde otro sleeve; si no alcanza, ese
+  intervalo no compra y queda anotado." En la columna de estado, sacar "la
+  ventana del maximo y como se alimenta la reserva, abiertas (seccion 12 del
+  diseño, A3 y A4)". Estado: decidido por Santi (2026-10-14); texto **a
+  aprobar**.
 
 ## 4. Lo que los gates marcaron NO TOCAR
 
@@ -269,6 +345,19 @@ como unica definicion de "plana". Del `design-reviewer`, v0.4: el contador
 `protection_crossed_at_fill` separado de `unprotected` y dependiente del motivo
 del rechazo; las dos alternativas descartadas de D33 punto 6; el doble chequeo
 de `would_trigger_immediately` (al mandar y al llenar).
+
+Del `ledger-auditor`, v0.6: `drawdown_buy` como `kind` propio en el catalogo;
+la compra como `RebalanceBuy(budget)`, sin pieza nueva en el riesgo; la
+reserva como caja del sleeve, sin prestamo entre sleeves (D10: un movimiento
+de D39 es programado y explicito, no un prestamo); la cartera solo en spot,
+cerrada en el schema; el maximo como ventana movil; las alternativas
+descartadas de D38 salvo "comprar lo que alcance" (que quedo igual); lo de sus
+reportes v0.4 y v0.5. Del `design-reviewer`, v0.5: `drawdown_buy` en
+`STRATEGY_KINDS`; `PeriodCalendar` con `day` y `week` como parametro, sin
+clases nuevas; reusar la compra por monto de D19 (solo cambio de quien es la
+decision cuando falta caja); la cartera en USD-M cerrada en el schema; el
+maximo como ventana movil; la seccion 10, punto 18 (solo se le agrego el
+nombre de la primitiva).
 
 ## 5. Trazabilidad de las pasadas anteriores
 
