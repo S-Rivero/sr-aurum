@@ -52,7 +52,10 @@ PM de construccion: hilo "Orquestador construccion Fase 2", arranco el
 | 8 | `fbb9ee7` | Opus | integrado (sin `DrawdownBuySpec`) |
 | 5 | `f7c0094` | Opus | integrado (un primer intento `d7b28c2` quedo rojo y se revirtio en `ab5fdb1`) |
 | 6 | `afe1b2a` | Opus | integrado, suite 2600 verde |
-| 3-4 (A) | — | Opus | en curso |
+| 3 | `d93d075` | Opus | integrado |
+| 4 | `a394ba1` | Opus | integrado, suite 2704 verde |
+
+**PAUSA pedida por Santi (2026-10-14 12:43 UTC): "termina ese paso limpio y hace una pausa". No retomar hasta que Santi lo diga.** Lo siguiente, cuando retome: (1) gates tras el paso 4: `ledger-auditor` sobre `ledger/` (rango `582c923..a394ba1`, archivos de `ledger/`) y `mutation-tester` sobre `ledger/`, en alta; (2) la pasada del `design-writer` sobre D38 con A3 (N=730), A4 (dirigidos y mover), B6, B12, VALE LA PENA, contradicciones 1 a 4 de LA v0.6 (se lanzo y se freno sin cambios por la pausa); (3) tanda 2 (pasos 12 y 13). Pendiente de Santi: si los implementadores van con exigencia alta (el PM los lanzo con Opus y exigencia por defecto); OK para `quantstats` (paso 11); el recorte del PSAR (paso 9); si limpia con force-with-lease el commit rojo `d7b28c2` (y su revert `ab5fdb1`) antes del merge.
 | 9-10 (E) | — | — | espera a Santi (medicion y recorte en su PC) |
 | 11 (G) | — | — | espera OK de Santi para instalar quantstats aparte |
 
@@ -63,6 +66,14 @@ Avisos del implementador de la tanda 0 sobre el contrato de `domain/`:
 `ratio` solo con reglas sin signo; `assert_clean_flags()` solo dentro de
 `money_context()`; formato de `ExactBars.from_scaled_frame` (columnas
 `open/high/low/close[/volume]` int64, indice UTC o int64 en ms).
+
+### Avisos de los implementadores (para los gates y los pasos que siguen)
+
+- Pasos 1-2: ver arriba (`quantize(sign=None)`, `ratio`, `assert_clean_flags`, `from_scaled_frame`).
+- Paso 3-4 (libro): `Book`/`BookSnapshot` suman lecturas (`fill_totals`, `trip`, `wallets`, `sleeve_wallets`, `holdings`, `sleeves`, `account_quote`, `assets`, `mark` en la foto); rechazos con `LedgerError`: compra de la cuenta en `usdm_perp`, `Fill` con quote distinto de la moneda de la cuenta, base/quote que no coinciden con la posicion, `trade_id` repetido, `Liquidation` con cantidad distinta de la posicion, comision en base de una venta, `REDUCE` que deja cero (tiene que ser `CLOSE`); `Fill` del sleeve `cuenta` con `strategy_id=None`; I6a extendida a tenencias; un ajuste admitido igual es `LedgerError` (asiento de la Fase 5); `capital()` y `mark()` recorren todo en cada llamada (velocidad sin medir).
+- Paso 5-6 (venue): `parse_exchange_info` deja grupo `sin_asignar`, sin tramos, sin trailing en USD-M; specs de ETH, SOL, XRP, DOGE y PAXGUSDC cargadas de memoria `[VERIFICAR]` paso 31; PAXGUSDC y USDC agregados; minNotional del BTC perpetuo 5 a 100 con corte 2023-11-01 `[VERIFICAR]`; `cost.check_overrides` la tiene que llamar `validate_run` o `load_venue_config` (21b/22); `validate_order` rechaza un precio de referencia fuera del tick tambien en ordenes de mercado (mirarlo con el `ledger-auditor` tras el 18).
+- Paso 7 (datos): `read_daily_exact_sealed` rechaza lo que no es `kind: price`, le falta OHLC o tiene `publication_lag_days != 1` (FRED queda afuera); `exact(tf)` a pedido.
+- Paso 8 (config): `StrategySpec.exit_specs()` (el 21b lo usa); defaults elegidos (`max_buy_retries` 3, `on_deposit: hold_cash`, `participation` obligatorio, fill pesimista 5/10 bps, `entry_buffer_bps` 50, `funding_pricing: candle_open`, `on_gap: raise`); el trinquete es `SignalExitSpec` con `on_profit` (`test_schema_literals_match_catalogs` del 21b lo tiene que mirar); `PortfolioSpec` sin `priority` (D4.4 ordena por prioridad); 4.4 cita un catalogo de grupos del `RunSpec` que no existe.
 
 ## Lo que esta frenado y por que (no lo construyas)
 
