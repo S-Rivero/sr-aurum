@@ -384,7 +384,15 @@ def test_versioned_holdout_cutoff_is_2023_10_01_utc():
 # (5) Estatico: nombres prohibidos fuera de research/holdout.py
 # ---------------------------------------------------------------------------
 
-SCAN_DIRS = ("scripts/exploratorio", "src/sr_aurum/research", "src/sr_aurum/backtest")
+SCAN_DIRS = (
+    "scripts/exploratorio",
+    "src/sr_aurum/research",
+    "src/sr_aurum/backtest",
+    "src/sr_aurum/domain",
+    "src/sr_aurum/venue",
+    "src/sr_aurum/ledger",
+    "src/sr_aurum/engine",
+)
 SCAN_EXCLUDED = "src/sr_aurum/research/holdout.py"
 FORBIDDEN_NAMES = (
     "load_frames",
