@@ -52,6 +52,8 @@ PM de construccion: hilo "Orquestador construccion Fase 2", arranco el
 | 9-10 (E) | — | — | espera a Santi (medicion y recorte en su PC) |
 | 11 (G) | — | — | espera OK de Santi para instalar quantstats aparte |
 
+**Santi contesto A3 y A4 (2026-10-14 ~11:02 UTC, tarjetas en el hilo "Orquestador Fase 2"):** A3 = (b), N por defecto que fija Santi y cada config puede cambiar (el numero de dias esta pendiente: 365 recomendado, 730 o 1460); A4 = "dirigidos y mover": aportes dirigidos a un sleeve **y** mover plata entre sleeves durante la corrida. Plan del PM: la pasada acotada del `design-writer` sobre D38 (A3, A4, B6, B12, VALE LA PENA y contradicciones de LA v0.6/DR v0.5) corre despues de integrar la tanda 1 y antes de la tanda 2; despues `ledger-auditor` (A4 toca 4.2) y `design-reviewer` sobre ese diff.
+
 Avisos del implementador de la tanda 0 sobre el contrato de `domain/`:
 `quantize(sign=None)` (signo obligatorio solo en `LEVEL_*` y `FILL_WORSE`);
 `ratio` solo con reglas sin signo; `assert_clean_flags()` solo dentro de
