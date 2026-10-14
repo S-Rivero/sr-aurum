@@ -117,7 +117,7 @@ solo (el mas alto hasta la vela cerrada) y se puede fijar a un nivel. La plata
 sale de la caja de su propio sleeve: si no alcanza, ese intervalo no compra y
 queda anotado (no compra a medias ni acumula). Un escalon por debajo del
 nocional minimo de Binance hace rechazar la config antes de correr. Se
-construye en el paso 26b. Te quedan dos preguntas (A3 y A4, seccion 5).
+construye en el paso 26b. A3 y A4 ya las decidiste (seccion 5).
 **En revision:** los gates (ledger-auditor v0.6, design-reviewer v0.5)
 marcaron dos arreglos de texto antes del 26b. Uno: hoy, si otra estrategia del
 mismo sleeve gasta primero en la misma vela, la compra se achicaria; el
@@ -201,20 +201,7 @@ del otro. Opciones: (a) entrar en USD-M con una orden limite con precio tope,
 subcuentas de Binance. El diseñador recomienda (a). Hoy solo se declara y se
 cuenta; no frena esta fase.
 
-**Abierto, tuyo, antes del paso 26b (compra escalonada):**
-
-- **A3, que ventana mira el maximo que se actualiza.** Para que backtest y
-  vivo den lo mismo sin piezas nuevas, es el maximo de las ultimas N velas
-  diarias. Opciones: (a) N obligatorio en cada config, (b) un N por defecto que
-  fijas vos, (c) maximo historico real (cambia el indicador del paso 10 y lo que
-  carga el vivo). El diseñador recomienda (a) o (b). Ojo: una ventana larga
-  atrasa el arranque (con 4 años y BTC desde 2017-08, opera desde 2021-08).
-- **A4, como se alimenta la reserva.** Hoy cada sleeve recibe el capital
-  inicial y su parte de cada aporte, y no hay como mover plata entre sleeves.
-  Opciones: (a) nada nuevo, (b) aportes dirigidos a un sleeve (costo chico),
-  (c) redistribuir entre sleeves durante la corrida (abre los retiros y un
-  asiento contable nuevo). El diseñador recomienda (b) ahora y (c) con la
-  Fase 5.
+**Ya decidido por vos (2026-10-14), antes abierto:** maximo de los ultimos 730 dias que desde el primer dia usa el de lo que haya (D38); aportes dirigidos y movimientos entre sleeves, y un movimiento sin caja libre no se hace y se informa (A4, A5, D39); un sleeve puede arrancar en 0; el paso 28 depende del 26; una comision en base que se lleva toda la compra se rechaza (paso 4d).
 
 **Fuera de esta fase, a proposito:**
 

@@ -297,6 +297,37 @@ toco en esta pasada; los aplica el PM):
   diseño, A3 y A4)". Estado: decidido por Santi (2026-10-14); texto **a
   aprobar**.
 
+### 3.7 Pasada del 2026-10-14 (noche): cinco decisiones de Santi
+
+Pasada acotada con el diseño ya aprobado: escribe cinco respuestas de Santi
+(preguntas abiertas del relevo del 2026-10-14) y nada mas. Sin reportes de
+gates. El diseño paso de 6.853 a 6.907 lineas: suma dos alternativas
+descartadas en D38 y dos en D39, un bullet en D39, la nota del paso 4d en 7.1,
+una nota en 7.2, una linea en 7.4 y un test; saca A5 de la seccion 12.
+
+| Decision | Donde quedo | Paso | Test |
+|---|---|---|---|
+| 11. El maximo de `rolling_days` (730 por defecto) usa desde el primer dia el maximo de las velas que haya, sin esperar a llenar la ventana | D38 (la caida con ventana parcial al arranque; "backtest y vivo coinciden una vez que hay N velas"; `None` solo por un hueco; dos alternativas descartadas: esperar a llenar la ventana, y la ventana parcial tambien en el indicador); `RollingHigh` (seccion 3, `portfolio.py`); `rules/_drawdown.py` (primitiva `drawdown_series(high, close, window, min_periods)`, el indicador con `min_periods = window`); 7.1 fila del 26b; 8.1 | 26b | `test_drawdown_buy_buys_the_step_amount_on_schedule` (la primera semana ya compra), `test_drop_band_cases` (`RollingHigh` parcial y despues igual al indicador), `test_incremental_feed_matches_batch` (tramo parcial y lleno) |
+| 12. A5 = (b): un movimiento entre sleeves sin caja libre en el origen no se hace; se cuenta en `sleeve_moves_skipped` y se informa | D39 (decidido, con (a) y (c) como alternativas descartadas); 5.5 sin la marca; A5 sale de la seccion 12; encabezado del diseño | 26c | `test_sleeve_move_moves_the_pockets_or_nothing` |
+| 13. Un sleeve puede arrancar con peso 0 y vivir de aportes dirigidos y movimientos | D39 (bullet nuevo: `weight >= 0`, la suma 1 asegura uno positivo, el resto del reparto al primero con peso positivo, un sleeve sin eventos no se le pide a `totals` ni a `capital`, el valor cuota es de la cuenta); D10 (el resto); `split_cash`; `config/run.py` (26c); 7.1 fila del 26c | 26c | `test_contributions_and_moves_are_validated`, `test_directed_contribution_goes_to_its_sleeve`, `test_sleeve_move_through_the_loop` |
+| 14. El paso 28 depende del 26, no del 26b | 7.1; 7.2 (nota: no comparte archivos con K ni L, el PM lo puede adelantar; `unlevered_twin` deja tal cual lo que no tiene `leverage`); 7.4. Cierra "LA v0.6, riesgo de orden del paso 28" de 3.6, que habia quedado para Santi | 28 | — |
+| 15. Una comision en base igual (o mayor) que toda la posicion spot o la tenencia se rechaza con `LedgerError` antes de aplicar, con mensaje claro, en vez de `InvariantViolation` I6a | 4.2 (fila de la comision en base y rechazos de `apply`); seccion 3 (`Book.apply`); 5.5; paso de arreglo **4d** fuera de la tabla 7.1, despues del 4c (aviso A2 del implementador del 4b) | 4d | `test_base_commission_taking_the_whole_buy_is_rejected` |
+
+**Decisiones de forma de esta pasada (del design-writer, para que el PM las
+eleve):** la ventana parcial vive solo en `RollingHigh`, por un `min_periods`
+en una primitiva unica, y no en el indicador (las reglas `drawdown_below` y
+`drawdown_above` siguen en `NaN` hasta llenar su ventana); con peso 0, el
+resto del reparto va al primer sleeve con peso positivo; el 4d va antes del
+22. Pregunta abierta, sin resolver: si un sleeve con peso 0 que ningun aporte
+dirigido ni movimiento alimenta se rechaza al cargar (hoy carga y nunca
+opera).
+
+**Texto propuesto para `FASE_2_CORRECCIONES_DOCS.md`** (no se toco; lo
+aplica el PM): en la fila 23 (FM.4), el parentesis del maximo pasa a "(el mas
+alto de las ultimas N velas diarias cerradas, 730 por defecto, configurable;
+mientras no haya N, el de las que haya)". Estado: decidido por Santi
+(2026-10-14); texto **a aprobar**.
+
 ## 4. Lo que los gates marcaron NO TOCAR
 
 Lo que el `ledger-auditor` verifico en su segunda pasada y tampoco se toca:

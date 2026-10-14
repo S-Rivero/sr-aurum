@@ -3,7 +3,7 @@
 Estado: **diseño aprobado por Santi el 2026-10-14** ("Aprobado, que en el horario
 programado empiecen a implementar"). La compra por caida (D38, paso 26b) y
 los aportes dirigidos y movimientos entre sleeves (D39, paso 26c) se pueden
-construir; A5 (seccion 12) corre con su supuesto. Fecha: 2026-10-14.
+construir; A5 lo decidio Santi el mismo dia (D39). Fecha: 2026-10-14.
 
 Generado a partir de `docs/FASES.md` (seccion "Fase 2 — Motor de backtest", mas
 los bloques de requisitos F2, F3 y F4 que la Fase 2 toma) con
@@ -1095,8 +1095,9 @@ lado derecho propio.
 - **Reparto de un aporte: primero por sleeve, despues por billetera dentro de
   cada sleeve.** Por
   sleeve, con los pesos del aporte (los de los sleeves, salvo un aporte
-  dirigido, D39); el primer sleeve en orden alfabetico
-  recibe el total menos los demas, de modo que la suma es exacta. Dentro de
+  dirigido, D39); el primer sleeve en orden alfabetico **con peso positivo
+  en ese aporte** recibe el total menos los demas, de modo que la suma es
+  exacta, y uno con peso 0 no recibe nada (D39). Dentro de
   cada sleeve, entre **sus** billeteras (`wallets` del sleeve); la primera en
   el orden `spot`, `usdm_perp` recibe la parte del sleeve menos las demas. El
   reparto se calcula **una sola vez**, al armar el calendario de aportes
@@ -2484,8 +2485,9 @@ posicion dentro de una operacion.
 
 **Decidido por Santi (2026-10-14):** el maximo que se actualiza es el de las
 ultimas N velas diarias, con **N = 730 por defecto**, que cada config puede
-cambiar; y la reserva se alimenta con aportes dirigidos a su sleeve y con
-plata movida desde otro sleeve durante la corrida (D39).
+cambiar, y **desde el primer dia** usa el maximo de las velas que haya, sin
+esperar a llenar la ventana; y la reserva se alimenta con aportes dirigidos a
+su sleeve y con plata movida desde otro sleeve durante la corrida (D39).
 
 - **Es un `kind` propio, `drawdown_buy`**, solo spot y solo compra: nunca
   vende (lo que tiene se cierra solo con `liquidate_at_end`). La config es
@@ -2497,17 +2499,22 @@ plata movida desde otro sleeve durante la corrida (D39).
   (seccion 10): `week` es la primera vela de cada semana ISO, `month` la
   primera de cada mes.
 - **La caida sale en `prepare`, vectorizada, y `max` es una union por
-  clave.** `max: {rolling_days: N}`, el valor por defecto con N = 730, usa el
-  indicador `drawdown_from_high` (paso 10) con `dd_window = N`: `close /
-  max(high de las ultimas N velas diarias, la que cierra incluida) - 1`. Mira
-  solo velas cerradas, y `warmup()` devuelve lo que declara el plugin
-  (`_warmup_drawdown_from_high` con esa ventana), no `N` escrito a mano: el
-  vivo carga esa ventana y da lo mismo (D30). `max: {level: x}` da
-  `close / x - 1`, como un indicador, sin warmup. `build_strategy` elige por
-  la clave en el catalogo `DROP_REFERENCES` (seccion 3, `portfolio.py`) un
-  objeto con una sola forma de dar la caida, y `prepare` no tiene rama. Con
-  730 dias y BTC spot desde 2017-08, la primera compra con la ventana llena
-  es de 2019-08.
+  clave.** `max: {rolling_days: N}`, el valor por defecto con N = 730, usa la
+  formula del indicador `drawdown_from_high` (paso 10) con `dd_window = N` y
+  la ventana **parcial al arranque**: `close / max(high de las ultimas N velas
+  diarias, o de todas las que haya si son menos, la que cierra incluida) - 1`
+  (`rules._drawdown.drawdown_series` con `min_periods = 1`; el indicador la
+  llama con `min_periods = N`). Mira solo velas cerradas, y `warmup()`
+  devuelve lo que declara el plugin (`_warmup_drawdown_from_high` con esa
+  ventana), no `N` escrito a mano: el vivo carga esa ventana entera (D30).
+  **Backtest y vivo coinciden una vez que hay N velas diarias de historia**;
+  antes solo existe el backtest (el arranque de la historia de datos: con BTC
+  spot desde 2017-08 y N = 730, hasta 2019-08), y el simulador de vivo, que
+  corta la ventana por la izquierda, ve en ese tramo las mismas velas que el
+  backtest. `max: {level: x}` da `close / x - 1`, como un indicador, sin
+  warmup. `build_strategy` elige por la clave en el catalogo
+  `DROP_REFERENCES` (seccion 3, `portfolio.py`) un objeto con una sola forma
+  de dar la caida, y `prepare` no tiene rama.
 - **Las caidas y el nivel fijo son umbrales de decision, en `float`**, como
   `dd_pct` de `drawdown_below`, y se escriben sin comillas; los montos son
   dinero, en `Decimal` (D16). `config/` no esta en el escaneo de `float`
@@ -2516,8 +2523,8 @@ plata movida desde otro sleeve durante la corrida (D39).
   `drawdown_reached(dd, drops[k])`, la primitiva de `rules/_drawdown.py` que
   usan tambien `drawdown_below` y `drawdown_above` (`dd <= -caida`): la
   comparacion existe una sola vez. Si ningun `k` la cumple (sin caida, o con
-  el precio por encima del nivel fijo), es el 0. Con `dd` en `NaN` (un hueco,
-  o la ventana sin llenar) es `None`. `prepare` entrega el indice del escalon
+  el precio por encima del nivel fijo), es el 0. Con `dd` en `NaN` (un hueco)
+  es `None`. `prepare` entrega el indice del escalon
   por vela y `decide` lo lee por la vista; el monto sale de la config, en
   `Decimal`.
 - **Sin escalon no compra.** Con `None`, `decide` no emite nada, anota un
@@ -2553,6 +2560,8 @@ plata movida desde otro sleeve durante la corrida (D39).
 |---|---|
 | Una cartera con tramos de reserva | Un tramo es una fraccion de la reserva, no un monto; los tramos se superponen (con 20% de caida se dispararian los de 0, 10 y 20%) y cada banda pediria dos reglas; semanal y mensual no son `every_days`. Seria la cartera con dos formas en un modelo (DM3) |
 | Maximo historico desde el primer dato | El backtest lo calcula con toda la historia y el vivo con su ventana: el mismo codigo da otro maximo (invariante 6, D30) |
+| No comprar hasta llenar la ventana (`None` en las primeras N velas) | Santi: la estrategia compra desde el primer dia. Con 730 dias y BTC spot desde 2017-08 perdia las compras de 2017-08 a 2019-08, y el maximo parcial es el que veria un vivo con esa misma historia |
+| La ventana parcial tambien en el indicador `drawdown_from_high` | Cambiaria cuando empiezan a decidir `drawdown_below` y `drawdown_above` (los tramos de una cartera), que Santi no decidio; `min_periods` es un numero en la unica formula, no una segunda formula ni una rama |
 | Maximo desde el inicio de la operacion | Es estado que el vivo pierde en un reinicio hasta la Fase 5, y en vivo el inicio es el dia del despliegue, no un dato del mercado |
 | Comprar lo que alcance | El monto deja de ser el del escalon y el resultado mezcla dos reglas; el resto suele quedar bajo el nocional minimo |
 | Sumar lo no comprado al intervalo siguiente | Cambia la regla: un monto por intervalo, segun la caida de ese dia |
@@ -2586,8 +2595,19 @@ sleeve.
   `VenueCashMovement`, `withdrawal` y `deposit`, cada uno con el `ref` de su
   pata. La billetera no cambia. Si lo libre del bolsillo origen (D35) no
   alcanza el monto, no mueve nada: lo cuenta (`sleeve_moves_skipped`) y lo
-  declara **[SANTI]** (seccion 12, A5). Es la misma regla con la que el venue
-  rechaza una orden por el saldo del bolsillo.
+  declara (**decidido por Santi**, 2026-10-14). Un movimiento programado
+  contra un sleeve invertido es un caso normal de mercado, no un error del
+  motor, y es la misma regla con la que el venue rechaza una orden por el
+  saldo del bolsillo.
+- **Un sleeve puede arrancar con peso 0** (**decidido por Santi**,
+  2026-10-14) y vivir de aportes dirigidos y movimientos: `SleeveSpec.weight`
+  es `>= 0`. Los pesos de los sleeves siguen sumando 1, asi que alguno es
+  positivo. Un sleeve con peso 0 en un reparto no recibe nada, tampoco el
+  resto del redondeo (D10). Hasta su primer aporte o movimiento no tiene
+  eventos en el libro: lo que recorre los sleeves lee su caja con
+  `Book.sleeve_balance` (cero) y no le pide `totals` ni `capital` a un
+  sleeve que `Book.sleeves()` no trae. Las cuotas y el valor cuota son de la
+  cuenta (D15): nada divide por el peso de un sleeve.
 - **El libro no gana evento ni asiento.** El loop traduce las dos patas como
   traduce cualquier movimiento de caja (`translate.to_ledger`): un
   `Withdrawal` del sleeve origen y un `Deposit` al destino, en una sola alta
@@ -2607,6 +2627,8 @@ sleeve.
 | Un evento nuevo de transferencia entre sleeves en el libro | Un asiento mas en 4.2, y el bolsillo del venue no se enteraria sin una pieza fuera de la interfaz: la caja se moveria en dos lugares |
 | Que el loop asiente el movimiento sin pasar por el venue | El libro y los bolsillos se moverian por caminos distintos, y `PocketReconciler` (D35) cortaria la corrida en la primera diferencia |
 | Un movimiento por fraccion de la caja del sleeve | El monto dependeria del estado del sleeve en ese tick; un monto fijo es lo que se programa como un aporte |
+| Sin caja libre en el origen, error de la corrida (como un sleeve en negativo, D10) | Santi eligio no mover: un sleeve invertido no es un error del motor |
+| Sin caja libre en el origen, mover lo que haya libre | Cambia el monto que se programo |
 
 ---
 
@@ -3562,7 +3584,9 @@ class PnlTotals:    deposits_net: Amount; realized: Amount; commissions: Amount;
 
 class Book:
     """Proyeccion del diario. Solo cambia por `apply`. Recomputable desde cero (F3.3)."""
-    def apply(self, event: LedgerEvent) -> None                 # valida contra el estado; LedgerError si no corresponde
+    def apply(self, event: LedgerEvent) -> None                 # valida contra el estado; LedgerError si no corresponde,
+                                                                # antes de mover nada (rechazos de 4.2; p. ej. una comision
+                                                                # en base que se lleva toda la posicion o la tenencia)
     def balance(self, market: Market, asset: str) -> Amount
     def sleeve_balance(self, sleeve: str, market: Market, asset: str) -> Amount
     def position(self, instrument: InstrumentId) -> PositionView | None
@@ -3837,10 +3861,11 @@ por cierre.
 ```python
 def split_cash(amount: Amount, weights: Mapping[str, Amount], sleeves: Mapping[str, SleeveSpec],
                precision: Amount) -> tuple[tuple[str, Market, Amount], ...]
-    """Reparto exacto de un aporte: primero por sleeve con `weights` (el primero en orden alfabetico recibe el total
-    menos los demas), despues por billetera dentro de cada sleeve (la primera en el orden spot, usdm_perp recibe la
-    parte del sleeve menos las demas). La UNICA copia del reparto. `weights` son los pesos del aporte (D39, paso
-    26c): los de los sleeves para el capital inicial y para un aporte no dirigido."""
+    """Reparto exacto de un aporte: primero por sleeve con `weights` (el primero en orden alfabetico con peso positivo
+    recibe el total menos los demas; uno con peso 0 no recibe nada, desde el paso 26c), despues por billetera dentro de
+    cada sleeve (la primera en el orden spot, usdm_perp recibe la parte del sleeve menos las demas). La UNICA copia
+    del reparto. `weights` son los pesos del aporte (D39, paso 26c): los de los sleeves para el capital inicial y
+    para un aporte no dirigido."""
 def build_cash_schedule(account: AccountSpec, sleeves: Mapping[str, SleeveSpec], closes: np.ndarray, *,
                         first_open: Instant, end: Instant, assets: AssetBook) -> CashSchedule
     """El capital inicial (en `first_open`, la apertura de la primera vela de la ventana), los aportes
@@ -4407,7 +4432,8 @@ class DropReference(ABC):         # D38: de donde sale la caida. build_strategy 
     def drawdown(self, daily: pd.DataFrame) -> pd.Series    # float, por vela diaria cerrada; NaN donde no hay dato
     @abstractmethod
     def warmup(self) -> int                                 # velas diarias de arranque
-class RollingHigh(DropReference):  def __init__(self, days: int) -> None     # drawdown_from_high con dd_window = days;
+class RollingHigh(DropReference):  def __init__(self, days: int) -> None     # drawdown_series(window=days, min_periods=1):
+                                                                             # parcial al arranque (D38);
                                                                              # warmup: el que declara el plugin
 class FixedLevel(DropReference):   def __init__(self, level: float) -> None  # close / level - 1; warmup 0
 DROP_REFERENCES: Mapping[str, Callable[..., DropReference]]  # "rolling_days", "level"
@@ -4680,7 +4706,9 @@ formulas son las que el paso 11 verifica contra `quantstats` (D31).
     completa con los pesos de los sleeves) y un movimiento
     (`account.moves`, lista) suma `from_sleeve`, `to_sleeve` y `market`. El
     `RunSpec` valida que los sleeves nombrados existan, que origen y destino
-    sean distintos y que los dos tengan esa billetera.
+    sean distintos y que los dos tengan esa billetera. `SleeveSpec.weight`
+    pasa de positivo a `>= 0` (un sleeve que arranca en 0, D39); la suma 1
+    no cambia.
 - `config/loader.py` (se toca): `load_strategy` devuelve un `ResolvedStrategy`
   para `kind: signal` como hoy, y `load_strategy_config(path) -> StrategyConfig`
   (union) para el motor. **`resolve()` cambia en dos lineas**: arma
@@ -4710,7 +4738,11 @@ Indicador `drawdown_from_high` (rol `dd`: `close / max(high, window) - 1`, con
 `drawdown_above`. El paso 26b saca la comparacion a una primitiva publica,
 `drawdown_reached(dd, depth)` (`dd <= -depth`, sobre un `float`, un arreglo o
 una `Series`), que usan las dos reglas y `drop_band` (D38): la comparacion
-existe una sola vez. Sigue `registrar-indicador` entero: `PARAM_POOL`,
+existe una sola vez. El mismo paso saca la formula a otra,
+`drawdown_series(high, close, window, min_periods) -> pd.Series` (`close /
+high.rolling(window, min_periods).max() - 1`): el indicador la llama con
+`min_periods = window` (`NaN` hasta llenar la ventana) y `RollingHigh` con
+`min_periods = 1` (D38). Sigue `registrar-indicador` entero: `PARAM_POOL`,
 `INDICATOR_SPECS`, fixture de paridad, referencia externa (no hay en TA-Lib: se
 verifica contra un calculo ingenuo con un loop, como el VWAP rolling), warmup
 (`window`), guard de truncamiento.
@@ -4904,7 +4936,7 @@ del sleeve del evento:
 | `Fill` que abre o aumenta (USD-M) | — | `qty + q`; `entry_notional + Q`; `margin + margin_delta` (`> 0`); el saldo no cambia. Exige `realized_pnl == 0` |
 | `Fill` que reduce o cierra (USD-M) | — | saldo `+realized_pnl`; `realized += realized_pnl`; `B = split(entry_notional, q, qty)`; `entry_notional - B`; `qty - q`; `margin + margin_delta` (`<= 0`: cero si el funding ya se comio el margen). Verifica `realized_pnl == s_pos x (Q - B)`, y con `CLOSE`, que `margin` y `entry_notional` queden en cero |
 | `Commission` en la moneda de la cuenta | saldo `-amount`; `commissions += amount` | Igual |
-| `Commission` en el activo base del fill (compra spot, D11) | base `-amount`; `qty - amount`; `V = quantize(amount x precio del fill, CHARGE)`; `cost_basis - V`; `commissions += V`. Si el fill fue a nombre de la cuenta, lo mismo sobre la tenencia | No existe: `LedgerError` |
+| `Commission` en el activo base del fill (compra spot, D11) | base `-amount`; `qty - amount`; `V = quantize(amount x precio del fill, CHARGE)`; `cost_basis - V`; `commissions += V`. Si el fill fue a nombre de la cuenta, lo mismo sobre la tenencia. Exige `amount < qty` de la posicion (o de la tenencia): con `amount == qty` quedaria `qty = 0` con `cost_basis = c_b - V`, que no tiene por que ser cero (I6a), y con mas, negativa | No existe: `LedgerError` |
 | `Commission` en un tercer activo (D11) | saldo del activo `-amount`; tenencia: `qty - amount`, `B = split(cost_basis, amount, qty)`, `cost_basis - B`; caja en quote del sleeve del fill `-B` y del sleeve `cuenta` `+B` (el saldo de la billetera no cambia); `commissions[sleeve del fill] += B`. Con la tenencia en cero o menor que `amount`: `LedgerError` | Igual, en la billetera USD-M |
 | `FundingPayment` | No existe (FM.6): `LedgerError` | saldo `+wallet_flow`; `funding_paid -= wallet_flow`; `margin + margin_delta`. Si se pago: exige `wallet_flow <= margin_delta <= 0` y, si hubo excedente (`margin_delta > wallet_flow`), que el margen quede en cero (D8). Si se cobro: exige `margin_delta == 0`. Cota a |
 | `Liquidation` | No existe | saldo `+realized_pnl - liquidation_fee`; `realized += realized_pnl`; `liquidation_fees += liquidation_fee`; `qty`, `entry_notional` y `margin` a cero. Exige `realized_pnl - liquidation_fee == -margin` y `liquidation_fee >= 0`; **no** exige signo de `realized_pnl`. Cota c |
@@ -4951,7 +4983,11 @@ garantiza la funcion unica `instruments.flat_after_fill`, que
 cero; `realized_pnl` o `margin_delta` distintos de cero en spot; las cuatro
 cotas de arriba; `Commission` negativa, o cuyo `fill_trade_id` no existe, o
 cuyo sleeve no es el de su fill, o en el activo base de un instrumento de
-USD-M, o en un tercer activo con la tenencia en cero o insuficiente; un
+USD-M, o en el activo base por un monto **igual o mayor** que la cantidad de
+la posicion o de la tenencia (se llevaria toda la compra: el mensaje lo dice
+con el monto, la cantidad y el instrumento; **decidido por Santi**,
+2026-10-14: no es un `InvariantViolation` de I6a despues de aplicar), o en un
+tercer activo con la tenencia en cero o insuficiente; un
 `Deposit` en un activo que no es la moneda de la cuenta y que no es una
 tenencia de la cuenta; la venta o el retiro de una tenencia de la cuenta
 (D11); evento de una estrategia sobre una moneda que tiene otro dueño en esa
@@ -5556,7 +5592,7 @@ medio termina con la excepcion, sin `except` alrededor.
 | Con los numeros de la orden, el stop perderia mas de 31% del margen o queda a menos de 3 veces de la liquidacion | Se saltea la entrada (`LIQUIDATION_DISTANCE`); una escalera, entera (D8, D37) | `risk.plan`, `margin.check_stop` |
 | El venue no acepta el apalancamiento | No arranca (`LoopError`, D29) | `TradingLoop` |
 | Libro y venue no coinciden, o la caja de un sleeve no es su bolsillo | `ReconciliationError` con las diferencias, en esa vela; nada se corrige (D26, D35) | `ledger/reconcile.py`, `backtest.PocketReconciler` |
-| El venue informa un monto imposible (signo del funding, `quote_qty`, PnL de liquidacion, perdida mayor que el margen) | `LedgerError`: el evento no entra (cotas de 4.2) | `Book.apply` |
+| El venue informa un monto imposible (signo del funding, `quote_qty`, PnL de liquidacion, perdida mayor que el margen, una comision en base que se lleva toda la compra) | `LedgerError`: el evento no entra (cotas y rechazos de 4.2) | `Book.apply` |
 | Aparece un `Adjustment` | `LedgerError`; y si llegara al diario, `backtest.run` falla al final | `ForbidAdjustments`, `backtest.run` |
 | Un sleeve quedaria en negativo | `InvariantViolation` (I3), nunca un clamp. Una orden nueva sin saldo en su bolsillo ya se rechaza al colocarla; lo que llena en reposo tenia su saldo bloqueado (D35) | `ledger/invariants.py`, `SimulatedVenue` |
 | Liquidacion por precio o por funding | `VenueLiquidation` a `LP`, se pierde el margen entero; el excedente del funding sale de la caja libre del bolsillo antes de liquidar (D8). La estrategia necesita un flanco nuevo | `SimulatedVenue`, `margin` |
@@ -5573,7 +5609,7 @@ medio termina con la excepcion, sin `except` alrededor.
 | Una compra de rebalanceo no entra | Reintento hasta `max_buy_retries`, despues `REBALANCE_INCOMPLETE` (D34) | `PortfolioStrategy.decide` |
 | La caja libre del sleeve no alcanza el monto de una compra por caida | No compra: la compra se saltea entera (`CASH_BELOW_MIN_FILL`); el intervalo queda pasado (D38, D4.4) | `risk.plan` |
 | La caida de la vela de una compra por caida es `NaN` | No compra; `skip` con motivo `drawdown_buy_no_drop`; el intervalo queda pasado (D38) | `DrawdownBuyStrategy.decide` |
-| Lo libre del bolsillo origen no alcanza un movimiento entre sleeves | No se mueve nada; `sleeve_moves_skipped` y la declaracion **[SANTI]** (D39, seccion 12, A5) | `SimulatedVenue` |
+| Lo libre del bolsillo origen no alcanza un movimiento entre sleeves | No se mueve nada; `sleeve_moves_skipped` y la declaracion (D39) | `SimulatedVenue` |
 | Un escalon de una compra por caida bajo el nocional minimo | No arranca con la spec del inicio; con una spec posterior, `BELOW_MIN_NOTIONAL` (D38) | `validate_run`, `risk.plan` |
 | Hueco de datos | El reloj salta; lo pendiente llena en la proxima apertura con marca de hueco; el funding se cobra igual (D20) | `HistoricalClock`, `SimulatedVenue` |
 | `clientOrderId` repetido | `DUPLICATE_CLIENT_ORDER_ID`: solo si el loop reenvia una decision (F2.2, D17) | `SimulatedVenue.place_order` |
@@ -5743,6 +5779,7 @@ encajan, se ve en la tanda 3 y no en el paso 22.
 | `test_neutral_specs_buy_closes_exactly` (el ejemplo de 4.2: 0,01234567 a 61234,56789012) | 4 | El monto en quote es exacto con specs neutrales | Una invariante abierta por 5,98e-9 que alguien "arregla" con una tolerancia |
 | `test_usdm_realized_must_match_the_notional` (un `Fill` con `realized_pnl` distinto de `s_pos x (Q - B)` se rechaza) | 4 | D26, I6b | El PnL informado y el nocional de entrada divergiendo sin detector |
 | `test_third_asset_commission_entry` (el ejemplo de 4.2: tenencia, costo, cobro entre sleeves, I2 por sleeve; **dos depositos y reparto con redondeo; consumo total; tenencia en cero o insuficiente: `LedgerError`, no una division por cero; comision con otro sleeve que su fill: rechazada**) y `test_account_purchase_goes_to_holdings` (un `Fill` de compra con sleeve `cuenta` no toca `positions`; vender o retirar una tenencia: `LedgerError`) | 4 | D11 | Una comision en BNB que deja la identidad abierta, o que le sale gratis a la estrategia; una compra de BNB que aparece como posicion de una estrategia |
+| `test_base_commission_taking_the_whole_buy_is_rejected` (sobre una posicion y sobre una tenencia de la cuenta: comision en base igual a la cantidad, y mayor: `LedgerError` con el monto, la cantidad y el instrumento en el mensaje, ningun `InvariantViolation`, el diario y el libro sin cambios; un paso de cantidad menos: entra) | 4d | 4.2 (rechazos), I6a | Una comision que deja una posicion plana con costo base, rechazada recien por la invariante y con un mensaje que no dice que paso |
 | `test_sleeves_partition_every_balance` y `test_sleeve_cannot_go_negative` (dos sleeves en USD-M: el funding del agresivo no sale de la caja del conservador) | 4 | I5, I3, D10 | Un sleeve financiando a otro sin aviso |
 | `test_deposit_in_non_quote_asset_needs_value_and_account_owner` | 4 | D11: un activo que no es la moneda de la cuenta entra valuado y a nombre de la cuenta | Un deposito de BTC que mezcla unidades en la identidad |
 | `test_units_live_in_the_journal` (las cuotas del libro son la suma de las de sus depositos menos las de sus retiros; el replay las reconstruye) | 4 | D15 | Cuotas que solo conocia el loop y se pierden en un reinicio |
@@ -5818,7 +5855,7 @@ encajan, se ve en la tanda 3 y no en el paso 22.
 | `test_random_market_never_breaks_the_book` **H** (por el loop): estrategias apalancadas sobre velas al azar con saltos, huecos y funding; `run_checked` entero | 22 | D8, I3 por el loop | Un camino de mercado que mata la corrida con una invariante |
 | `test_no_adjustment_is_ever_built` (escaneo de que `engine` y `venue` no construyen `Adjustment`, mas el chequeo comun) | 22 | D26, cambio e | Un "ajuste" para cerrar una corrida |
 | `test_journal_is_truncation_invariant` **H** sobre el punto de corte: correr sobre velas `[:k]` y sobre todas; todo lo asentado y decidido **antes de la decision del tick `k`** es identico. Resolviendo por minuto y por vela base. Property: el corte es el espacio; es el guard de look-ahead del motor entero (criterio de aceptacion, invariante 1) | 23 | Ninguna decision cambia al agregar velas posteriores | Una salida que mira la vela siguiente; un nivel que usa el maximo de toda la serie; un sizer que lee el precio de la apertura que todavia no paso |
-| `test_incremental_feed_matches_batch` (simulador de vivo, D6) para una estrategia de señales con dos timeframes (paso 23), para una cartera (paso 25) y para una compra por caida con `max: {rolling_days: N}` (paso 26b), **con `window="all"` y con `window="warmup"`** | 23, 25, 26b | Invariante 6, criterio del bloque F4 | `prepare` que depende de cuanta historia hay; un indicador que en vivo ve una vela menos |
+| `test_incremental_feed_matches_batch` (simulador de vivo, D6) para una estrategia de señales con dos timeframes (paso 23), para una cartera (paso 25) y para una compra por caida con `max: {rolling_days: N}` (paso 26b, con historia que empieza antes de llenar N velas: el tramo parcial y el lleno), **con `window="all"` y con `window="warmup"`** | 23, 25, 26b | Invariante 6, criterio del bloque F4 | `prepare` que depende de cuanta historia hay; un indicador que en vivo ve una vela menos |
 | `test_live_window_uses_closed_bars` (una vela de 4 horas no entra en la ventana hasta que cerro, aunque su etiqueta sea anterior a `now`) y `test_incremental_feed_resamples_the_truncated_minutes` | 13 | D6 | Un simulador de vivo que ve la vela superior a medio formar |
 | `test_short_warmup_is_caught_by_the_live_window` (un indicador de prueba que declara menos warmup del que necesita: con `window="warmup"` el diario difiere del historico) | 23 | D30 | Un simulador de vivo que no puede ver un warmup corto |
 | `test_view_refuses_the_future` (un instante posterior al ultimo `refresh`: `LookAheadError`) y `test_refresh_is_the_first_thing_in_the_tick` (con un feed que cuenta llamadas: la valuacion ya ve el cierre de `T`) | 13, 22 | D6 | Acceso por indice a la serie entera desde `decide`; una valuacion con el cierre anterior en vivo |
@@ -5864,8 +5901,8 @@ encajan, se ve en la tanda 3 y no en el paso 22.
 | `test_unlevered_twin_keeps_the_price_levels` (los niveles de la gemela son los de la apalancada bit a bit, tambien los escalones y el stop de una escalera y la activacion de un trailing; usa `margin_pct_to_price`; la distancia del trailing y la del trinquete no cambian) y `test_run_pair_reports_what_differs` (una liquidacion que solo existe en la apalancada aparece como diferencia) | 28 | D27 | Una gemela con otro stop; una variante apalancada sin su 1x |
 | `test_rebalance_sells_first_then_buys_on_the_next_bar` (las ventas llenan en la apertura siguiente a la decision y las compras en la apertura de la vela que sigue, nunca en el mismo envio; con un salto en la apertura, las compras se dimensionan con lo que entro, no se rechaza ninguna y no hay saldo negativo; si las ventas siguen abiertas, espera sin gastar un reintento; sin nada que vender, compra en el primer envio) | 25 | D34 | Un saldo negativo en un rebalanceo de oro; una compra dimensionada con un producido que todavia no existe |
 | `test_rebalance_buy_retry_is_one_per_bar_up_to_the_cap` (con `FaultyVenue` rechazando la compra, y con una compra que llena parcial por el tope de participacion: se reintenta una vez por vela, `max_buy_retries` veces, y despues queda `REBALANCE_INCOMPLETE` hasta la proxima fecha; la fecha del calendario no corre hasta que el rebalanceo termina) | 25 | D34 | Un reintento sin tope; un rebalanceo dado por hecho a medias |
-| `test_drop_band_cases` (caida 0, precio por encima del nivel fijo (`dd > 0`) y caida menor que el segundo escalon: el 0; exactamente en una caida: ese escalon; 75% con el ultimo en 70%: el ultimo; `NaN`: `None`; y con `drawdown_reached` cambiada por una comparacion estricta, el borde cambia a la vez en `drop_band` y en `drawdown_below`: hay una sola comparacion) | 26b | D38 | Un escalon de mas o de menos en el borde, un `dd` positivo sin escalon, o dos copias de la comparacion |
-| `test_drawdown_buy_buys_the_step_amount_on_schedule` (por el loop con `run_checked`; el ejemplo de Santi: compras semanales, `max` por defecto (`rolling_days: 730`, y `warmup()` igual al del plugin), velas diarias que bajan de 100.000 a 65.000 y vuelven: cada semana una compra de mercado por monto en la apertura siguiente al primer cierre de la semana, por el monto del escalon de esa vela (10, 20, 30... 70); nunca una venta; con `max: {level: 100000}` y el precio por encima, 10; con `day` y `month`, el dia y el mes; una semana cuya vela tiene la caida en `NaN`: ninguna orden, `skip` con `drawdown_buy_no_drop`, y la semana siguiente compra normal) | 26b | D38, D6 | Un monto de otro escalon, una compra fuera de fecha, una venta, o un hueco que corre la compra |
+| `test_drop_band_cases` (caida 0, precio por encima del nivel fijo (`dd > 0`) y caida menor que el segundo escalon: el 0; exactamente en una caida: ese escalon; 75% con el ultimo en 70%: el ultimo; `NaN`: `None`; y con `drawdown_reached` cambiada por una comparacion estricta, el borde cambia a la vez en `drop_band` y en `drawdown_below`: hay una sola comparacion; `RollingHigh.drawdown` con menos de N velas da la caida contra el maximo de las que hay, y desde la vela N es igual, vela a vela, al indicador `drawdown_from_high`, que sigue en `NaN` antes) | 26b | D38 | Un escalon de mas o de menos en el borde, un `dd` positivo sin escalon, dos copias de la comparacion, o la ventana parcial filtrada al indicador |
+| `test_drawdown_buy_buys_the_step_amount_on_schedule` (por el loop con `run_checked`; el ejemplo de Santi: compras semanales, `max` por defecto (`rolling_days: 730`, y `warmup()` igual al del plugin), velas diarias que bajan de 100.000 a 65.000 y vuelven: cada semana una compra de mercado por monto en la apertura siguiente al primer cierre de la semana, por el monto del escalon de esa vela (10, 20, 30... 70); nunca una venta; con `max: {level: 100000}` y el precio por encima, 10; con `day` y `month`, el dia y el mes; una semana cuya vela tiene la caida en `NaN`: ninguna orden, `skip` con `drawdown_buy_no_drop`, y la semana siguiente compra normal; con la ventana empezando en la primera vela de la historia y `rolling_days` mayor que la historia, la primera semana ya compra, con la caida contra el maximo de las velas que hay) | 26b | D38, D6 | Un monto de otro escalon, una compra fuera de fecha, una venta, un hueco que corre la compra, o una compra por caida que espera a llenar la ventana |
 | `test_drawdown_buy_skips_when_the_sleeve_cash_is_short` (la caja libre del sleeve por debajo del monto: ninguna orden, `CASH_BELOW_MIN_FILL` en `skipped`, y la semana siguiente compra solo su propio monto; con otra estrategia del sleeve que gasta antes en el mismo tick, la compra tambien se saltea entera) | 26b | D38, D4.4 | Una compra a medias, o un intervalo que se acumula |
 | `test_min_fill_skips_the_whole_buy` (sobre `risk.plan`, sin el loop: con caja libre del 99% de lo pedido, `min_fill` 1 saltea entera con `CASH_BELOW_MIN_FILL` y `min_fill` 0 achica al 99%; con la caja justa entra entera) y `test_spot_buy_amount_cases` (`P / (1 + c)` con la comision en quote y `P` con la comision en el activo recibido; `None` un paso debajo del nocional minimo y el monto justo en el) | 26b | D4.4, D19, D38 | Dos reglas para la misma falta de caja; un nocional minimo que `validate_run` y `risk.plan` miden distinto |
 | `test_ruin_ends_the_run` (hay cuotas y el equity es cero: termina con `ruined_at`, no aplica el aporte siguiente; **el primer tick no es ruina**) | 22 | D32 | Una division por cero en el valor cuota |
@@ -5877,9 +5914,9 @@ encajan, se ve en la tanda 3 y no en el paso 22.
 | `test_rebalance_lag_costs_exactly_the_idle_cash` (seccion 6.4: con la vela del desfase en movimiento, la diferencia contra el benchmark es el monto de la compra por el retorno del activo comprado en esa vela, calculada con los numeros de la corrida) | 25 | Criterio de la cartera, con el desfase declarado (D34) | Una tolerancia elegida a ojo que tapa un error de costo; una compra que no sale en la vela siguiente |
 | `test_unit_value_ignores_contributions` y `test_deposit_is_valued_before_it_is_applied` (1.000 de equity y un aporte de 100; la cota de D15, no igualdad, con fracciones exactas `E/U`) | 26 | FM.5, D15 | El valor cuota de 1,1 de un aporte valuado despues de sumarlo; retorno inflado por los aportes |
 | `test_cash_schedule_lands_on_base_bar_closes` (un aporte con fecha nominal entre dos cierres, o en un hueco, cae en el primer cierre posterior; el diario del libro y el del venue lo tienen en el mismo orden) y `test_split_cash_has_one_order` (primero por sleeve, despues por billetera; el caso 75/25: ningun sleeve recibe caja donde no opera) | 13 | D10, D15 | Un aporte asentado despues de los fills del tick en un diario y antes en el otro; 187,50 ociosos en una billetera |
-| `test_directed_contribution_goes_to_its_sleeve` (`split_cash` con `{reserva: 1}` le da todo a la reserva, repartido por sus billeteras; un aporte sin `sleeves` reparte igual que con los pesos de los sleeves) y `test_sleeve_move_is_scheduled_as_two_legs` (`build_cash_schedule` arma las dos patas con sus `ref`, el mismo `at` y el primer cierre posterior a la fecha nominal; `by_ref` encuentra las dos) | 26c | D39, D10 | Un segundo reparto para los aportes dirigidos; un movimiento que el venue y el libro ven en ticks distintos |
+| `test_directed_contribution_goes_to_its_sleeve` (`split_cash` con `{reserva: 1}` le da todo a la reserva, repartido por sus billeteras; un aporte sin `sleeves` reparte igual que con los pesos de los sleeves; un sleeve con peso 0, primero en orden alfabetico, con un monto que no se reparte exacto entre los demas: no recibe nada, ni el resto, y no aparece en las partes) y `test_sleeve_move_is_scheduled_as_two_legs` (`build_cash_schedule` arma las dos patas con sus `ref`, el mismo `at` y el primer cierre posterior a la fecha nominal; `by_ref` encuentra las dos) | 26c | D39, D10 | Un segundo reparto para los aportes dirigidos; un movimiento que el venue y el libro ven en ticks distintos |
 | `test_sleeve_move_moves_the_pockets_or_nothing` (venue simulado: con lo libre del bolsillo origen suficiente, un `withdrawal` y un `deposit` con sus `ref`, la billetera igual y los bolsillos movidos, despues de los aportes del mismo instante; con lo libre de menos, contando lo bloqueado por una orden en reposo: ningun evento, `sleeve_moves_skipped` en 1 y la declaracion) | 26c | D39, D35 | Un movimiento que deja un bolsillo en negativo, o uno a medias |
-| `test_sleeve_move_through_the_loop` (con `run_checked`: un movimiento mensual de un sleeve con una cartera a otro con una compra por caida; el libro asienta el `Withdrawal` del origen y el `Deposit` del destino en una sola alta; la caja de cada sleeve es su bolsillo en cada vela; las cuotas bajan a lo sumo 1e-18 y el valor cuota no baja, con fracciones exactas; `ctx.deposits` del destino trae el monto movido; un movimiento salteado no deja nada en el diario) | 26c | D39, D15 | Un movimiento que el libro asienta y el bolsillo no, o que baja el valor cuota |
+| `test_sleeve_move_through_the_loop` (con `run_checked`: un movimiento mensual de un sleeve con una cartera a otro con una compra por caida; el libro asienta el `Withdrawal` del origen y el `Deposit` del destino en una sola alta; la caja de cada sleeve es su bolsillo en cada vela; las cuotas bajan a lo sumo 1e-18 y el valor cuota no baja, con fracciones exactas; `ctx.deposits` del destino trae el monto movido; un movimiento salteado no deja nada en el diario; y la misma corrida con el sleeve destino en peso 0: sin eventos hasta el primer movimiento, la compra por caida saltea por caja (`CASH_BELOW_MIN_FILL`) hasta entonces, y las invariantes y la comparacion contra el venue cierran desde el primer tick) | 26c | D39, D15 | Un movimiento que el libro asienta y el bolsillo no, o que baja el valor cuota |
 | `test_segments_partition` (la composicion de los retornos por año da el total; por regimen, cada vela en exactamente una etiqueta) | 21 | FM.8 | Un año contado dos veces; un tramo perdido entre etiquetas |
 | `test_regime_labels_truncation_invariant` **H** sobre el corte | 21 | D22, invariante 1 | Media de 200 centrada |
 | `test_metrics_reuse_backtest_metrics` (`run_metrics` sobre un valor cuota conocido da lo mismo que `backtest.metrics` sobre la misma serie) | 21 | D21: una sola copia de cada formula | Un Sharpe reescrito con otra convencion |
@@ -5893,7 +5930,7 @@ encajan, se ve en la tanda 3 y no en el paso 22.
 | `test_drawdown_buy_spec_is_validated` (sin escalones; primera caida distinta de 0; caidas no crecientes o de 1 o mas; un monto cero o negativo; `max` con las dos claves, con `rolling_days` 0 o con `level` no positivo; sin `max`, `{rolling_days: 730}`; `drop` y `level` cargan como `float` y `amount` como `Decimal`; `every` fuera de `day`, `week` y `month`; `market` distinto de `spot`; un campo de venta) y, en `test_strategy_config_dispatches_by_kind`, `kind: drawdown_buy` pasa a cargar como `DrawdownBuySpec` (hasta el paso 26b se rechaza) | 26b | D38, D16 | Un parametro mal escrito ignorado en silencio; un umbral de decision que llega a `engine/` como `Decimal` |
 | `test_resolve_handles_a_short_only_strategy` (`resolve()` con `buy` y `sell` ausentes no levanta `KeyError`) | 8 | `resolve` con arboles opcionales | Una estrategia solo corta que no carga |
 | `test_run_spec_shape_is_validated` (una sola moneda de cuenta; un dueño por moneda y billetera; pesos de los sleeves; el nombre `cuenta` reservado; un sleeve con plata en una billetera donde no opera, o sin plata donde opera; `resolution` y `participation` bien formados) | 8 | D9, D10, D13 | Una identidad de PnL que suma USDT con USDC; caja ociosa sin aviso |
-| `test_contributions_and_moves_are_validated` (un aporte suelto y una lista cargan igual; `sleeves` que no suman 1 o que nombran un sleeve que no existe; sin `sleeves`, el `RunSpec` pone los pesos de los sleeves; un movimiento con origen igual al destino, con un sleeve que no existe o con una billetera que uno de los dos no tiene; y `test_section_4_5_run_example_loads` lee el aporte de la lista) | 26c | D39 | Un aporte dirigido a un sleeve que no existe, que se reparte en silencio |
+| `test_contributions_and_moves_are_validated` (un aporte suelto y una lista cargan igual; `sleeves` que no suman 1 o que nombran un sleeve que no existe; sin `sleeves`, el `RunSpec` pone los pesos de los sleeves; un movimiento con origen igual al destino, con un sleeve que no existe o con una billetera que uno de los dos no tiene; un sleeve con `weight: 0` carga y uno negativo no; y `test_section_4_5_run_example_loads` lee el aporte de la lista) | 26c | D39 | Un aporte dirigido a un sleeve que no existe, que se reparte en silencio |
 | **datos (Fase 1, tocados)** | | | |
 | `test_exact_bars_match_float_frames_bitwise` **H** (velas 1m al azar en enteros; para cada timeframe, `exact(tf) / SCALE == get(tf)[ohlc]` bit a bit) | 7 | D5 | Un frame `float` de indicadores que cambia y desalinea la reproduccion |
 | `test_base_bar_is_the_aggregate_of_its_minutes` **H** (`exact(tf)` contra `exact("1m")` agrupado; y `InstrumentData` rechaza al construirse una vela base que no lo cumple) | 7, 13 | D5, D7 | Un descenso perezoso que saltea un minuto que si tocaba el nivel |
@@ -6162,11 +6199,11 @@ que citan los reportes de los gates.
 | **Tanda 5 (en paralelo: frentes K, L)** | | | | |
 | 25 | `engine: estrategias de cartera, reserva y rebalanceo` | `engine/portfolio.py`, registro del `kind` en `engine/build.py`, `tests/test_engine_portfolio.py` con los dos tests de 6.4, el rebalanceo en dos velas (tambien con salto) y el reintento con tope; y en `tests/test_engine_lookahead.py`, la cartera en el guard, en el simulador de vivo y en el inventario de catalogos | L | 24, 10 |
 | 26 | `engine: aportes, compra periodica y valor cuota` | `on_deposit` en `engine/portfolio.py`; en `tests/test_engine_portfolio.py`, los tests de FM.5 y de la valuacion antes del aporte sobre el motor entero | S | 25 |
-| 26b | `engine: compra escalonada por caida desde un maximo` | `config/portfolio.py` (`DrawdownBuySpec`, con `max` como union por clave y los tipos de D38), `config/loader.py` (la etiqueta `drawdown_buy` en `StrategyConfig`), `config/run.py` (la estrategia en `_owned`, D9), `rules/_drawdown.py` (la primitiva `drawdown_reached`), `engine/intents.py` (`RebalanceBuy.min_fill`), `engine/risk.py` (la regla de `min_fill` y `spot_buy_amount`); en `engine/portfolio.py`: `day` y `week` en `PeriodCalendar`, `drop_band`, `DROP_REFERENCES`, `DrawdownBuyStrategy` y `min_fill=0` en las compras de la cartera; el `kind` `drawdown_buy` en `engine/build.py`; el chequeo del nocional minimo en `engine/validate.py`; sus tests de 6.1 en `tests/test_config_engine_yaml.py`, `tests/test_engine_risk.py`, `tests/test_engine_portfolio.py` y `tests/test_engine_validate.py` (el nocional minimo y los calendarios en `test_schema_literals_match_catalogs`, que vive ahi desde el 21b); en `tests/test_engine_lookahead.py`, la estrategia en el guard, en el simulador de vivo y en el inventario | M | 26, 10 |
-| 26c | `engine: aportes dirigidos y movimientos entre sleeves` | `config/run.py` (aporte suelto o lista, la base comun de calendario, `sleeves` por aporte completado al cargar, `account.moves` y sus validaciones), `domain/series.py` (`ScheduledMove`, `CashSchedule.moves`, `by_ref` con las patas), `engine/cash.py` (`split_cash` con los pesos del aporte, las patas de cada movimiento), `venue/simulated.py` (los movimientos en la fase de caja, `sleeve_moves_skipped`); sus tests de 6.1 en `tests/test_config_engine_yaml.py` (con `test_section_4_5_run_example_loads` leyendo la lista), `tests/test_engine_clock_feed.py`, `tests/test_venue_simulated.py` y `tests/test_engine_portfolio.py` (D39) | M | 26b |
+| 26b | `engine: compra escalonada por caida desde un maximo` | `config/portfolio.py` (`DrawdownBuySpec`, con `max` como union por clave y los tipos de D38), `config/loader.py` (la etiqueta `drawdown_buy` en `StrategyConfig`), `config/run.py` (la estrategia en `_owned`, D9), `rules/_drawdown.py` (las primitivas `drawdown_reached` y `drawdown_series`), `engine/intents.py` (`RebalanceBuy.min_fill`), `engine/risk.py` (la regla de `min_fill` y `spot_buy_amount`); en `engine/portfolio.py`: `day` y `week` en `PeriodCalendar`, `drop_band`, `DROP_REFERENCES`, `DrawdownBuyStrategy` y `min_fill=0` en las compras de la cartera; el `kind` `drawdown_buy` en `engine/build.py`; el chequeo del nocional minimo en `engine/validate.py`; sus tests de 6.1 en `tests/test_config_engine_yaml.py`, `tests/test_engine_risk.py`, `tests/test_engine_portfolio.py` y `tests/test_engine_validate.py` (el nocional minimo y los calendarios en `test_schema_literals_match_catalogs`, que vive ahi desde el 21b); en `tests/test_engine_lookahead.py`, la estrategia en el guard, en el simulador de vivo y en el inventario | M | 26, 10 |
+| 26c | `engine: aportes dirigidos y movimientos entre sleeves` | `config/run.py` (aporte suelto o lista, la base comun de calendario, `sleeves` por aporte completado al cargar, `account.moves` y sus validaciones, `SleeveSpec.weight >= 0`), `domain/series.py` (`ScheduledMove`, `CashSchedule.moves`, `by_ref` con las patas), `engine/cash.py` (`split_cash` con los pesos del aporte y el resto al primero con peso positivo, las patas de cada movimiento), `venue/simulated.py` (los movimientos en la fase de caja, `sleeve_moves_skipped`); sus tests de 6.1 en `tests/test_config_engine_yaml.py` (con `test_section_4_5_run_example_loads` leyendo la lista), `tests/test_engine_clock_feed.py`, `tests/test_venue_simulated.py` y `tests/test_engine_portfolio.py` (D39) | M | 26b |
 | 27 | `scripts: reproduccion contra el registro del exploratorio 1` | `scripts/motor/reproducir_exploratorio.py` (lee datos solo por el sello; el registro y los trades en solo lectura), `tests/test_motor_reproduccion.py` sobre una base sintetica y un registro de juguete; `scripts/motor` entra a `SCAN_DIRS` | M | 24 |
 | **Tanda 6 (en serie)** | | | | |
-| 28 | `engine: gemela a 1x de una variante apalancada` | `engine/twin.py`, `run_pair` en `engine/backtest.py`, marca `leverage_axis`, `tests/test_engine_twin.py` | M | 26b |
+| 28 | `engine: gemela a 1x de una variante apalancada` | `engine/twin.py`, `run_pair` en `engine/backtest.py`, marca `leverage_axis`, `tests/test_engine_twin.py` | M | 26 |
 | 29 | `engine: velocidad medida` | `scripts/motor/bench.py`, `tests/test_engine_speed.py`, `test_parallel_runs_are_identical`; optimizaciones si la medicion no cumple 8.2. El mensaje del commit lleva la medicion | M | 28 |
 | 30 | `docs: reproduccion del exploratorio 1` | Corrida del paso 27 en la maquina de Santi **[SANTI]**, `docs/research/REPRODUCCION_EXPLORATORIO_1.md`. Sin codigo | S | 27, 31 |
 | 31 | `venue: specs desde la foto de exchangeInfo y tramos de margen` | Fotos en `config/venue/snapshots/` **[SANTI]**, tramos transcriptos desde el archivo de freqtrade **[SANTI]**, `instruments.yaml` y `assets.yaml` actualizados, `test_snapshot_matches_yaml` | S | 5 |
@@ -6175,6 +6212,15 @@ que citan los reportes de los gates.
 El paso 31 puede entrar en cualquier momento despues de la tanda 1 (toca
 `config/venue/*.yaml`, que es del frente B), cuando Santi tenga las fotos;
 solo lo necesita la segunda pasada del paso 30.
+
+**Paso de arreglo 4d**, fuera de la tabla y sin correr la numeracion, como
+el 4b y el 4c: `ledger: comision en base que se lleva toda la compra`. En
+`ledger/book.py`, el rechazo con `LedgerError` de 4.2 (comision en base igual
+o mayor que la cantidad de la posicion o de la tenencia, antes de aplicar) y
+`test_base_commission_taking_the_whole_buy_is_rejected` en
+`tests/test_ledger_book.py`. Tamaño S; va despues del 4c (los dos tocan los
+tests del libro) y antes del 22, que es el primero que asienta fills del
+venue simulado.
 
 **Ningun paso usa un archivo que se crea despues**: los
 tipos que comparten el riesgo, las ordenes y las estrategias estan en
@@ -6250,6 +6296,13 @@ Notas sobre los cruces:
   paso 20; y el camino entero, con el precio medio, en el paso 22.
 - El frente E no necesita datos reales salvo el recorte del paso 9, que corta
   Santi; los worktrees no tienen `data/`.
+- **El paso 28 depende del 26, no del 26b** (Santi, 2026-10-14): la gemela no
+  usa la compra por caida ni los movimientos entre sleeves, y
+  `unlevered_twin` deja tal cual toda estrategia sin `leverage` (una cartera
+  y, desde el 26b, una compra por caida). Sus archivos (`engine/twin.py`,
+  `engine/backtest.py`, `tests/test_engine_twin.py`) no son de los frentes K
+  ni L, asi que el PM lo puede lanzar en paralelo con 26b, 26c y 27; si no,
+  queda primero en la tanda 6.
 
 ### 7.3 Contratos congelados entre frentes
 
@@ -6300,6 +6353,8 @@ la emite y el otro la consume (seccion 6).
 - 26b antes de 26c: los dos tocan `config/run.py` y
   `tests/test_engine_portfolio.py`, y la prueba de punta a punta de un
   movimiento alimenta una compra por caida.
+- 26 antes de 28 (Santi): la gemela se construye sobre el motor con
+  carteras y aportes cerrado; no espera al 26b ni al 26c (7.2).
 - 9 antes de 23: el simulador de vivo con ventana de warmup solo tiene
   sentido con el warmup del PSAR ya corregido.
 - 31 despues de la tanda 1 (comparte `config/venue/*.yaml` con el frente B)
@@ -6360,7 +6415,7 @@ un entorno descartable y no cambia el del proyecto: la autoriza Santi.
 | **Una variante apalancada de larga duracion** se lee como si la regla de distancia siguiera valiendo | Contadores `stop_rule_eroded` y `liq_before_stop`; la gemela a 1x al lado | Declarado (D8, D27) |
 | **`pydantic` convierte un `float` del YAML a `Decimal` con mas digitos** | `test_config_number_goes_through_repr` | Validador `before` propio (D16) |
 | **La velocidad no cumple** | `test_engine_speed_budget`, `bench.py` | Seccion 8.2: primero perfilar; el orden del bloque F6 |
-| **El maximo que se actualiza de una compra por caida se lee como un maximo historico** | Declarado en cada resultado (`rolling_days`) | D38: es el maximo de las ultimas N velas diarias (730 si la config no dice otra cosa); con una caida que empezo antes de la ventana, el maximo baja y el escalon tambien |
+| **El maximo que se actualiza de una compra por caida se lee como un maximo historico** | Declarado en cada resultado (`rolling_days`) | D38: es el maximo de las ultimas N velas diarias (730 si la config no dice otra cosa; al arranque de la historia, de las que haya); con una caida que empezo antes de la ventana, el maximo baja y el escalon tambien |
 | **Memoria con varios instrumentos de 1m** | El runner del exploratorio ya mide 1,7 GB de pico por instrumento al cargar | Una carga por instrumento; los frames `float` de 1m se liberan despues de resamplear (como hoy) y queda el OHLCV entero, 106 MB por instrumento y 5 años |
 | **Integracion tardia de la tanda 3** (venue simulado, decision y resultados se juntan en el paso 22) | **La transcripcion de proteccion**, dentro de la tanda 3: un frente la emite y el otro la consume (seccion 6); y el paso 22 | Contratos de 7.3 en codigo antes de la tanda (pasos 12 y 13); si el PM no llega a revisar tres frentes con cuidado, lanza menos |
 | **Una metrica difiere de `quantstats` y alguien "corrige" `backtest/metrics.py`** | Revision del paso 11 | D31: una diferencia se entiende primero; un error de formula se eleva a Santi, porque cambia la lectura del exploratorio 1 |
@@ -6770,7 +6825,6 @@ aprobadas.
 |---|---|---|---|---|---|
 | A1 | **Aprobar los textos "a aprobar"** de `FASE_2_CORRECCIONES_DOCS.md`: la invariante 3; F4.4 y F4.8 (el tamaño de una sola forma, el riesgo informado, 30% escrito y 31% tolerado); el criterio de la cartera 50/50 con el desfase; la escalera; las unidades; el rebalanceo; el tick de una sola pasada; quien decide en cada tick (F4.2); carteras solo en spot y la compra escalonada por caida (FM.4); aportes y movimientos entre sleeves, sin retiros de la cuenta (FM.5). Las filas 22 y 23 piden el texto nuevo que trae `FASE_2_HISTORIAL.md`, seccion 3.6 | — | Los textos como estan | — | `FASE_2_CORRECCIONES_DOCS.md` |
 | A2 | `[SANTI]` **Dos sleeves en una billetera, en vivo.** Binance no separa la caja por sleeve: lo que el simulador rechaza por el bolsillo, Binance lo acepta, y el libro corta por I3. Santi decidio resolverlo antes de la Fase 4; hoy solo se declara y se cuenta (`pocket_rejections`, D35) | (a) La entrada de USD-M como LIMIT IOC con precio tope `cierre x (1 + colchon)`: el margen queda acotado al mandar y backtest y vivo hacen lo mismo. (b) Prohibir dos sleeves en una billetera de USD-M hasta la Fase 5. (c) Subcuentas de Binance, una por sleeve | Nada en esta fase | (a): no pierde la flexibilidad de los sleeves y no necesita otra cuenta; queda por ver en la Fase 4 el slippage contra el tope | D35, D19 |
-| A5 | `[SANTI]` **Un movimiento entre sleeves sin caja libre en el origen** (D39) | (a) Error de la corrida, como un sleeve en negativo (D10). (b) No se mueve nada; se cuenta (`sleeve_moves_skipped`) y se declara. (c) Se mueve lo que haya libre | (b) | (b): un movimiento programado contra un sleeve invertido es un caso normal de mercado, no un error del motor, y (c) cambia el monto que se programo. Es la regla con la que el venue ya rechaza una orden por el saldo del bolsillo | D39, D35 |
 | Tarea 1 | Bajar las fotos de `exchangeInfo` (spot y USD-M) | — | Paso 31 | | DM2 |
 | Tarea 2 | Transcribir los tramos de margen de los cinco perpetuos desde el archivo de freqtrade, con fuente y fecha | — | Paso 31; el primer tramo ya esta en D8 | | DM2 |
 | Tarea 3 | Cortar del store el recorte del peor caso del PSAR lento | Con el procedimiento de la Fase 1 | Paso 9 | | D30 |
