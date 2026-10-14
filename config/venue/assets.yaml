@@ -1,0 +1,19 @@
+# Precision de saldo por activo (FASE_2_DISENO.md, DM1 y 4.4). La carga
+# src/sr_aurum/venue/instruments.py (load_asset_book): un activo que no esta
+# aca es error, nunca una precision por defecto.
+#
+# Fuente: exchangeInfo (Binance usa 8 decimales en saldos de spot; USD-M
+# [VERIFICAR], seccion 11). La foto de exchangeInfo llega en el paso 31 y
+# test_snapshot_matches_yaml la compara contra este archivo.
+#
+# Los numeros van entre comillas: entran como Decimal por texto, sin float.
+assets:
+  USDT: {precision: "0.00000001"}
+  USDC: {precision: "0.00000001"}     # quote de PAXGUSDC (F1.11); solo en una corrida con cuenta en USDC (D13)
+  BTC:  {precision: "0.00000001"}
+  ETH:  {precision: "0.00000001"}
+  PAXG: {precision: "0.00000001"}
+  SOL:  {precision: "0.00000001"}
+  XRP:  {precision: "0.00000001"}
+  DOGE: {precision: "0.00000001"}
+  BNB:  {precision: "0.00000001"}     # activo de comisiones (D11); el venue simulado no lo usa
