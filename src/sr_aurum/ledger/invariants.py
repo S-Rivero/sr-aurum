@@ -186,9 +186,12 @@ def check_pnl_identity(book: Book) -> None:
 def check_no_negative(book: Book) -> None:
     """
     I3: ningun saldo ni parte de sleeve negativos; ninguna posicion ni tenencia
-    con qty, cost_basis, entry_notional o margin negativos; y por sleeve, en la
-    billetera USD-M, la caja es >= la suma de los margenes de sus posiciones.
+    con qty, cost_basis, entry_notional o margin negativos; las cuotas en
+    circulacion no negativas (D15); y por sleeve, en la billetera USD-M, la caja
+    es >= la suma de los margenes de sus posiciones.
     """
+    if book.units() < 0:
+        raise InvariantViolation(f"I3 cuotas negativas: {book.units()} (se rescataron mas de las emitidas)")
     for key, value in sorted(book.wallets().items()):
         if value < 0:
             raise InvariantViolation(f"I3 saldo negativo {key}: {value}")
@@ -274,15 +277,25 @@ def _require_multiple(what: str, value: Amount, step: Amount) -> None:
 
 
 def check_content(book: Book, assets: AssetBook) -> None:
-    """I6 a, b y d: plana sin costo ni margen; viaje USD-M cerrado; todo multiplo de su precision."""
+    """
+    I6 a, b y d: plana sin costo ni margen, y cerrada; en USD-M abierta si y solo
+    si tiene cantidad; viaje USD-M cerrado; todo multiplo de su precision.
+    """
     quote = book.account_quote
     unit = assets.precision(quote)
     for p in book.positions():
-        # a. Posicion plana: costo, nocional y margen en cero.
+        # a. Posicion plana: costo, nocional y margen en cero, y el viaje cerrado.
         if p.qty == 0 and (p.cost_basis != 0 or p.entry_notional != 0 or p.margin != 0):
             raise InvariantViolation(
                 f"I6a {p.instrument} plana con costo {p.cost_basis}, nocional "
                 f"{p.entry_notional}, margen {p.margin}"
+            )
+        if p.qty == 0 and p.is_open:
+            raise InvariantViolation(f"I6a {p.instrument} plana con el viaje abierto")
+        # En USD-M no hay polvo: un viaje cerrado no deja cantidad.
+        if p.instrument.market == "usdm_perp" and p.is_open != (p.qty > 0):
+            raise InvariantViolation(
+                f"I6a {p.instrument} de USD-M con cantidad {p.qty} y is_open {p.is_open}"
             )
         # b. Viaje de USD-M cerrado: su realizado es la suma con signo de los quote_qty de sus fills.
         trip = book.trip(p.instrument)

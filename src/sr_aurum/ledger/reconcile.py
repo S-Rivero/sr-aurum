@@ -60,11 +60,13 @@ def _compare(
     return out
 
 
-def _unique(pairs: Iterable[tuple[tuple[str, ...], Amount]], what: str) -> dict[tuple[str, ...], Amount]:
+def _unique(
+    pairs: Iterable[tuple[tuple[str, ...], Amount]], kind: DivergenceKind, what: str
+) -> dict[tuple[str, ...], Amount]:
     out: dict[tuple[str, ...], Amount] = {}
     for key, value in pairs:
         if key in out:
-            raise ReconciliationError((Divergence("wallet", key, None, value),)) from ValueError(
+            raise ReconciliationError((Divergence(kind, key, None, value),)) from ValueError(
                 f"clave repetida en la foto del venue ({what}): {key}"
             )
         out[key] = value
@@ -74,11 +76,13 @@ def _unique(pairs: Iterable[tuple[tuple[str, ...], Amount]], what: str) -> dict[
 def diff(book: Book, external: AccountSnapshot) -> tuple[Divergence, ...]:
     """Pura. Compara la union de claves de los dos lados."""
     wallets_book = {(m, a): v for (m, a), v in book.wallets().items()}
-    wallets_ext = _unique((((w.market, w.asset), w.total) for w in external.wallets), "saldos")
+    wallets_ext = _unique((((w.market, w.asset), w.total) for w in external.wallets), "wallet", "saldos")
     # Las posiciones del venue son las de USD-M: en spot la posicion es el saldo.
     perp = [p for p in book.positions() if p.instrument.market == "usdm_perp"]
     feet = list(external.positions)
-    qty_ext = _unique((((f.instrument.market, f.instrument.symbol), f.qty) for f in feet), "posiciones")
+    qty_ext = _unique(
+        (((f.instrument.market, f.instrument.symbol), f.qty) for f in feet), "position_qty", "posiciones"
+    )
     margin_ext = {(f.instrument.market, f.instrument.symbol): f.margin for f in feet}
     notional_ext = {(f.instrument.market, f.instrument.symbol): f.entry_notional for f in feet}
     qty_book = {(p.instrument.market, p.instrument.symbol): p.side_sign * p.qty for p in perp}

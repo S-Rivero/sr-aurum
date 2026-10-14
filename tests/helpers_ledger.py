@@ -22,10 +22,15 @@ venue, con los montos calculados una sola vez y redondeados como dice DM1:
 - reinicios (replay en un punto y seguir);
 - un porcentaje de eventos invalidos que el libro tiene que rechazar con
   `LedgerError` sin moverse (cantidad cero, rol incoherente, cruce de cero,
-  comision sin fill o de otro sleeve, `Adjustment`, funding con el signo
-  invertido, `quote_qty` fuera de la cota b, liquidacion mal repartida,
+  comision sin fill, de otro sleeve, de otra estrategia o repetida,
+  `Adjustment`, funding con el signo invertido o repetido, `quote_qty` fuera
+  de la cota b en un fill o en una liquidacion, liquidacion mal repartida,
   deposito de un activo que no es de la cuenta, retiro de una tenencia, dueño
   ajeno, base equivocada, PnL en spot), solos o al final de un lote valido.
+
+Cada paso lleva la vista del modelo despues del paso (`Step.expect`, con
+`model_view`): caja por sleeve y billetera, posicion por estrategia, tenencias
+y cuotas. Los property tests la comparan contra `book_view` del libro.
 
 Al final, `flatten` deja todo USD-M plano, para el oraculo de caja.
 """
@@ -153,6 +158,8 @@ class VenueModel:
     pos: dict[str, MPos] = field(default_factory=lambda: {s.name: MPos() for s in STRATEGIES})
     hold: dict[str, list[Decimal]] = field(default_factory=lambda: {SPOT: [D(0), D(0)], USDM: [D(0), D(0)]})
     trades: int = 0
+    units: Decimal = D(0)  # cuotas en circulacion (D15)
+    fundings: int = 0  # cobros de funding emitidos: da el instante de cada uno (`source` unico)
 
     def c(self, sleeve: str, market: str) -> Decimal:
         return self.cash.get((sleeve, market), D(0))
@@ -179,6 +186,83 @@ class VenueModel:
         self.trades += 1
         return f"t{self.trades}"
 
+    def funding_ms(self) -> int:
+        """Instante del proximo cobro de funding, cada 8 h: el `source` de cada uno es unico."""
+        self.fundings += 1
+        return self.fundings * 28_800_000
+
+
+# ---------------------------------------------------------------------------
+# Vista comparable del modelo y del libro (atribucion por sleeve y por estrategia)
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class ModelView:
+    cash: tuple[tuple[str, str, Decimal], ...]  # (sleeve, mercado, caja en quote)
+    positions: tuple[tuple[str, Decimal, Decimal, Decimal, Decimal, bool, int], ...]
+    # (estrategia, qty, cost_basis, entry_notional, margin, is_open, lado si tiene cantidad)
+    holdings: tuple[tuple[str, Decimal, Decimal], ...]  # (mercado, qty, costo) del BNB de la cuenta
+    units: Decimal
+
+
+_POCKETS = tuple((s, mkt) for s in (*SLEEVES, CUENTA) for mkt in (SPOT, USDM))
+
+
+def model_view(m: VenueModel) -> ModelView:
+    positions = []
+    for sd in STRATEGIES:
+        p = m.pos[sd.name]
+        spot = sd.instrument.market == SPOT
+        positions.append(
+            (
+                sd.name,
+                p.qty,
+                p.cost if spot else D(0),
+                D(0) if spot else p.en,
+                D(0) if spot else p.margin,
+                p.is_open,
+                p.side if p.qty > 0 else 0,
+            )
+        )
+    return ModelView(
+        cash=tuple((s, mkt, m.c(s, mkt)) for s, mkt in _POCKETS),
+        positions=tuple(positions),
+        holdings=tuple((mkt, m.hold[mkt][0], m.hold[mkt][1]) for mkt in (SPOT, USDM)),
+        units=m.units,
+    )
+
+
+def book_view(book) -> ModelView:
+    positions = []
+    for sd in STRATEGIES:
+        p = book.position(sd.instrument)
+        if p is None:
+            positions.append((sd.name, D(0), D(0), D(0), D(0), False, 0))
+            continue
+        assert p.strategy_id == sd.name and p.sleeve == sd.sleeve, p
+        positions.append(
+            (
+                sd.name,
+                p.qty,
+                p.cost_basis,
+                p.entry_notional,
+                p.margin,
+                p.is_open,
+                p.side_sign if p.qty > 0 else 0,
+            )
+        )
+    holdings = []
+    for mkt in (SPOT, USDM):
+        h = book.holding(mkt, "BNB")
+        holdings.append((mkt, D(0), D(0)) if h is None else (mkt, h.qty, h.cost_basis))
+    return ModelView(
+        cash=tuple((s, mkt, book.sleeve_balance(s, mkt, QUOTE)) for s, mkt in _POCKETS),
+        positions=tuple(positions),
+        holdings=tuple(holdings),
+        units=book.units(),
+    )
+
 
 @dataclass(frozen=True)
 class Step:
@@ -186,6 +270,7 @@ class Step:
     events: tuple[LedgerEvent, ...] = ()
     batch: bool = False
     note: str = ""
+    expect: ModelView | None = None  # el modelo despues del paso
 
 
 class _Skip(Exception):
@@ -316,6 +401,7 @@ def act_deposit(draw, m: VenueModel, at: int) -> list[LedgerEvent]:
     amount = D(cents) / 100 + D(extra) * U
     units = _units(draw, amount)
     m.add_cash(sleeve, market, amount)
+    m.units += units
     return [Deposit(header(sleeve, None, at, "schedule"), market, QUOTE, amount, amount, units)]
 
 
@@ -328,6 +414,7 @@ def act_deposit_bnb(draw, m: VenueModel, at: int) -> list[LedgerEvent]:
     m.hold[market][0] += amount
     m.hold[market][1] += valued
     units = _units(draw, valued)
+    m.units += units
     return [Deposit(header(CUENTA, None, at, "bnb"), market, "BNB", amount, valued, units)]
 
 
@@ -340,7 +427,10 @@ def act_withdrawal(draw, m: VenueModel, at: int) -> list[LedgerEvent]:
     if amount <= 0:
         raise _Skip
     m.add_cash(sleeve, market, -amount)
-    return [Withdrawal(header(sleeve, None, at, "out"), market, QUOTE, amount, amount, _units(draw, amount))]
+    # Se rescatan a lo sumo las cuotas en circulacion (I3).
+    units = money.ratio(m.units * draw(st.integers(0, 1000)), D(1000), UNITS_STEP, Rule.CREDIT)
+    m.units -= units
+    return [Withdrawal(header(sleeve, None, at, "out"), market, QUOTE, amount, amount, units)]
 
 
 def act_transfer(draw, m: VenueModel, at: int) -> list[LedgerEvent]:
@@ -736,7 +826,7 @@ def act_funding(draw, m: VenueModel, at: int) -> list[LedgerEvent]:
     pos.margin += md
     return [
         FundingPayment(
-            header(sd.sleeve, sd.name, at, f"funding:{sd.instrument.symbol}:{at}"),
+            header(sd.sleeve, sd.name, at, f"funding:{sd.instrument.symbol}:{m.funding_ms()}"),
             sd.instrument,
             rate,
             ref,
@@ -795,6 +885,10 @@ def invalid_events(draw, m: VenueModel, at: int) -> tuple[list[LedgerEvent], str
                 "liquidation_split",
                 "deposit_btc",
                 "commission_other_sleeve",
+                "commission_other_strategy",
+                "commission_twice",
+                "funding_twice",
+                "liquidation_quote_qty",
                 "wrong_base",
                 "withdraw_bnb",
                 "intruder",
@@ -811,7 +905,15 @@ def invalid_events(draw, m: VenueModel, at: int) -> tuple[list[LedgerEvent], str
         return [Withdrawal(header(CUENTA, None, at), SPOT, "BNB", D("0.01"), D("6"), D(0))], kind
     if kind == "orphan_commission":
         return [_commission_event("conservador", "sb", SPOT, "no-existe", QUOTE, D("1"), at)], kind
-    if kind in ("zero_qty", "quote_qty_off", "money_side", "spot_realized", "commission_other_sleeve"):
+    if kind in (
+        "zero_qty",
+        "quote_qty_off",
+        "money_side",
+        "spot_realized",
+        "commission_other_sleeve",
+        "commission_other_strategy",
+        "commission_twice",
+    ):
         events = act_spot_buy(draw, clone, at) if kind != "zero_qty" else act_perp_open(draw, clone, at)
         fill = _first_fill(events)
         assert fill is not None
@@ -830,6 +932,10 @@ def invalid_events(draw, m: VenueModel, at: int) -> tuple[list[LedgerEvent], str
             bad = replace(fill, realized_pnl=D("1"))
         else:
             fee = events[events.index(fill) + 1]
+            if kind == "commission_twice":
+                return [fill, fee, fee], kind
+            if kind == "commission_other_strategy":
+                return [fill, replace(fee, header=replace(fee.header, strategy_id="otra"))], kind
             other = "agresivo" if fee.header.sleeve != "agresivo" else "conservador"
             return [fill, replace(fee, header=replace(fee.header, sleeve=other))], kind
         return [bad], kind
@@ -878,6 +984,25 @@ def invalid_events(draw, m: VenueModel, at: int) -> tuple[list[LedgerEvent], str
         if type(f) is not FundingPayment or f.wallet_flow == 0:
             raise _Skip
         return [replace(f, wallet_flow=-f.wallet_flow, margin_delta=D(0))], kind
+    if kind == "funding_twice":
+        events = act_funding(draw, clone, at)
+        if type(events[0]) is not FundingPayment:
+            raise _Skip
+        return [events[0], events[0]], kind
+    if kind == "liquidation_quote_qty":
+        # Un quote_qty corrido dos unidades hacia el lado que crea dinero, con el PnL y el cargo
+        # movidos juntos: la suma y la cota c cierran, solo la cota b lo ve.
+        events = act_liquidation(draw, clone, at)
+        liq = events[0]
+        side = next(m.pos[s.name].side for s in STRATEGIES if s.instrument == liq.instrument)
+        return [
+            replace(
+                liq,
+                quote_qty=liq.quote_qty + side * 2 * U,
+                realized_pnl=liq.realized_pnl + 2 * U,
+                liquidation_fee=liq.liquidation_fee + 2 * U,
+            )
+        ], kind
     if kind == "liquidation_split":
         events = act_liquidation(draw, clone, at)
         liq = events[0]
@@ -936,7 +1061,7 @@ def flatten(draw, m: VenueModel, at: int) -> list[Step]:
             events = _perp_close(draw, m, sd, at, close=True)
         except _Skip:
             events = _liquidation(draw, m, sd, at)
-        steps.append(Step("valid", tuple(events), batch=True, note="flatten"))
+        steps.append(Step("valid", tuple(events), batch=True, note="flatten", expect=model_view(m)))
     return steps
 
 
@@ -956,10 +1081,12 @@ def scenarios(draw, max_steps: int = 40, flat_at_end: bool = True) -> Scenario:
             for market in (SPOT, USDM):
                 amount = D(draw(st.integers(100_000, 1_000_000))) / 100
                 m.add_cash(sleeve, market, amount)
+                m.units += amount
                 steps.append(
                     Step(
                         "valid",
                         (Deposit(header(sleeve, None, 0, "inicial"), market, QUOTE, amount, amount, amount),),
+                        expect=model_view(m),
                     )
                 )
         if draw(st.booleans()):  # caja de la cuenta, para comprar BNB a su nombre
@@ -967,7 +1094,9 @@ def scenarios(draw, max_steps: int = 40, flat_at_end: bool = True) -> Scenario:
             m.add_cash(CUENTA, SPOT, amount)
             steps.append(
                 Step(
-                    "valid", (Deposit(header(CUENTA, None, 0, "cuenta"), SPOT, QUOTE, amount, amount, D(0)),)
+                    "valid",
+                    (Deposit(header(CUENTA, None, 0, "cuenta"), SPOT, QUOTE, amount, amount, D(0)),),
+                    expect=model_view(m),
                 )
             )
         n = draw(st.integers(1, max_steps))
@@ -975,7 +1104,7 @@ def scenarios(draw, max_steps: int = 40, flat_at_end: bool = True) -> Scenario:
             at = draw(st.integers(0, 10**12))  # reloj desordenado: `at` no es monotono
             roll = draw(st.integers(0, 99))
             if roll < 5:
-                steps.append(Step("restart"))
+                steps.append(Step("restart", expect=model_view(m)))
                 continue
             if roll < 15:
                 try:
@@ -983,7 +1112,13 @@ def scenarios(draw, max_steps: int = 40, flat_at_end: bool = True) -> Scenario:
                 except _Skip:
                     continue
                 steps.append(
-                    Step("invalid", tuple(events), batch=len(events) > 1 or draw(st.booleans()), note=note)
+                    Step(
+                        "invalid",
+                        tuple(events),
+                        batch=len(events) > 1 or draw(st.booleans()),
+                        note=note,
+                        expect=model_view(m),
+                    )
                 )
                 continue
             action = draw(st.sampled_from(_WEIGHTED))
@@ -991,7 +1126,15 @@ def scenarios(draw, max_steps: int = 40, flat_at_end: bool = True) -> Scenario:
                 events = action(draw, m, at)
             except _Skip:
                 continue
-            steps.append(Step("valid", tuple(events), batch=draw(st.booleans()), note=action.__name__))
+            steps.append(
+                Step(
+                    "valid",
+                    tuple(events),
+                    batch=draw(st.booleans()),
+                    note=action.__name__,
+                    expect=model_view(m),
+                )
+            )
         if flat_at_end:
             steps.extend(flatten(draw, m, draw(st.integers(0, 10**12))))
         return Scenario(tuple(steps), m)

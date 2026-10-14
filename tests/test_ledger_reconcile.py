@@ -154,6 +154,20 @@ def test_zero_on_one_side_and_missing_on_the_other_is_not_a_divergence():
     assert diff(book, venue) == ()
 
 
+def test_repeated_key_in_the_venue_snapshot_names_its_kind():
+    """V7: una clave repetida en la foto del venue levanta con el `kind` de esa clave."""
+    book = _book()
+    venue = _venue()
+    twice = AccountSnapshot(venue.at, venue.wallets, venue.positions + venue.positions)
+    with pytest.raises(ReconciliationError) as err:
+        diff(book, twice)
+    assert [(d.kind, d.key) for d in err.value.divergences] == [("position_qty", ("usdm_perp", "BTCUSDT"))]
+    twice = AccountSnapshot(venue.at, venue.wallets + venue.wallets[:1], venue.positions)
+    with pytest.raises(ReconciliationError) as err:
+        diff(book, twice)
+    assert [(d.kind, d.key) for d in err.value.divergences] == [("wallet", ("spot", "USDT"))]
+
+
 def test_reconciler_is_an_injectable_piece():
     assert issubclass(ExactReconciler, Reconciler)
     assert inspect.isabstract(Reconciler)

@@ -38,10 +38,14 @@ def _tally(ledger: Ledger) -> Tally:
 def run_scenario(
     scenario: H.Scenario,
     after_event: Callable[[Ledger, object, LedgerEvent, object], None] | None = None,
+    *,
+    against_model: bool = False,
 ) -> Ledger:
     """
     Corre el escenario. `after_event(ledger, antes, evento, despues)` corre despues de
     cada evento valido, con las posiciones antes y despues (dicts por instrumento).
+    Con `against_model`, despues de cada paso el libro se compara contra el modelo
+    independiente del generador (`Step.expect`).
     """
     ledger = H.make_ledger()
     for step in scenario.steps:
@@ -49,8 +53,7 @@ def run_scenario(
             state = H.book_state(ledger.book)
             ledger = H.replay(ledger.journal)
             assert H.book_state(ledger.book) == state
-            continue
-        if step.kind == "invalid":
+        elif step.kind == "invalid":
             n = len(ledger.journal)
             state = H.book_state(ledger.book)
             with pytest.raises(LedgerError):
@@ -61,16 +64,18 @@ def run_scenario(
                         ledger.append(event)
             assert len(ledger.journal) == n, step.note
             assert H.book_state(ledger.book) == state, step.note
-            continue
-        if step.batch and after_event is None:
+        elif step.batch and after_event is None:
             ledger.append_batch(step.events)
-            continue
-        for event in step.events:
-            before = {p.instrument: p for p in ledger.book.positions()}
-            ledger.append(event)
-            if after_event is not None:
-                after = {p.instrument: p for p in ledger.book.positions()}
-                after_event(ledger, before, event, after)
+        else:
+            for event in step.events:
+                before = {p.instrument: p for p in ledger.book.positions()}
+                ledger.append(event)
+                if after_event is not None:
+                    after = {p.instrument: p for p in ledger.book.positions()}
+                    after_event(ledger, before, event, after)
+        if against_model:
+            assert step.expect is not None, step.note
+            assert H.book_view(ledger.book) == step.expect, step.note
     return ledger
 
 
@@ -85,6 +90,19 @@ def test_invariants_hold_after_every_event(scenario):
         ledger = run_scenario(scenario, after_event=check)
         check_all(ledger.book, _tally(ledger), H.ASSETS)
         assert_clean_flags()
+
+
+@PROPERTY
+@given(H.scenarios())
+def test_book_matches_the_independent_model_after_every_step(scenario):
+    """
+    Atribucion: despues de cada paso (valido, rechazado o reinicio), la caja de
+    cada sleeve en cada billetera, la posicion de cada estrategia (cantidad,
+    costo, nocional, margen, abierta, lado), las tenencias de la cuenta y las
+    cuotas son las del modelo del generador, que no usa el libro.
+    """
+    with money_context():
+        run_scenario(scenario, against_model=True)
 
 
 @PROPERTY

@@ -155,6 +155,9 @@ class _State:
         "fills",
         "fill_totals",
         "trips",
+        "trade_ids",
+        "commissioned",
+        "funding_sources",
     )
 
     def __init__(self) -> None:
@@ -167,6 +170,11 @@ class _State:
         self.fills: dict[str, Fill] = {}
         self.fill_totals: dict[InstrumentId, FillTotals] = {}
         self.trips: dict[InstrumentId, TripView] = {}
+        # Registros de lo ya asentado (D26: no se repite un evento). Los trade_id de fills y de
+        # liquidaciones comparten espacio; a lo sumo una comision por fill; un funding por `source`.
+        self.trade_ids: set[str] = set()
+        self.commissioned: set[str] = set()
+        self.funding_sources: set[str] = set()
 
     def copy(self) -> _State:
         other = _State()
@@ -176,8 +184,8 @@ class _State:
         other.holdings = dict(self.holdings)
         other.totals = dict(self.totals)
         other.units = self.units
-        # `fills` no se copia: crece con la corrida, no tiene lector en la foto y la foto se toma
-        # en cada tick.
+        # `fills` y los registros de ids no se copian: crecen con la corrida, no tienen lector en
+        # la foto y la foto se toma en cada tick.
         other.fill_totals = dict(self.fill_totals)
         other.trips = dict(self.trips)
         return other
@@ -363,7 +371,19 @@ def _side_sign_ok(side: int) -> bool:
 class _Pending:
     """Los cambios de un evento, juntados despues de validar y aplicados de una vez."""
 
-    __slots__ = ("moves", "positions", "holdings", "totals", "units", "fills", "fill_totals", "trips")
+    __slots__ = (
+        "moves",
+        "positions",
+        "holdings",
+        "totals",
+        "units",
+        "fills",
+        "fill_totals",
+        "trips",
+        "trade_id",
+        "commission_of",
+        "funding_source",
+    )
 
     def __init__(self) -> None:
         self.moves: list[tuple[str, str, str, Amount]] = []  # (sleeve, market, asset, delta)
@@ -374,6 +394,9 @@ class _Pending:
         self.fills: dict[str, Fill] = {}
         self.fill_totals: dict[InstrumentId, FillTotals] = {}
         self.trips: dict[InstrumentId, TripView] = {}
+        self.trade_id: str | None = None  # trade_id de un Fill o de una Liquidation
+        self.commission_of: str | None = None  # fill_trade_id de una Commission
+        self.funding_source: str | None = None  # source de un FundingPayment
 
 
 class Book(_Reader):
@@ -437,6 +460,12 @@ class Book(_Reader):
         s.fills.update(p.fills)
         s.fill_totals.update(p.fill_totals)
         s.trips.update(p.trips)
+        if p.trade_id is not None:
+            s.trade_ids.add(p.trade_id)
+        if p.commission_of is not None:
+            s.commissioned.add(p.commission_of)
+        if p.funding_source is not None:
+            s.funding_sources.add(p.funding_source)
 
     # -- chequeos comunes ----------------------------------------------------
 
@@ -553,9 +582,34 @@ def _apply_transfer(book: Book, e: Transfer, p: _Pending) -> None:
         raise LedgerError(f"Transfer con monto no positivo: {e.amount}")
     if e.from_market == e.to_market:
         raise LedgerError(f"Transfer dentro de la misma billetera: {e.from_market}")
+    if e.asset != book.account_quote:
+        raise LedgerError(
+            f"Transfer de {e.asset}: solo se transfiere la moneda de la cuenta ({book.account_quote}); "
+            "mover una posicion o una tenencia entre billeteras no tiene asiento"
+        )
     sleeve = e.header.sleeve
     p.moves.append((sleeve, e.from_market, e.asset, -e.amount))
     p.moves.append((sleeve, e.to_market, e.asset, e.amount))
+
+
+def _check_quote_bound(
+    book: Book, what: str, qty: Amount, price: Amount, quote_qty: Amount, side: int
+) -> None:
+    """
+    Cota b: `quote_qty` a menos de una unidad de `qty x price`, del lado que no
+    crea dinero (en una compra, `side = +1`, por encima; en una venta, por
+    debajo). La usan el Fill y la Liquidation (que es una venta del lado de la
+    posicion: `side = -lado`).
+    """
+    unit = _frac(book._quote_unit())
+    exact = _frac(qty) * _frac(price)
+    gap = (_frac(quote_qty) - exact) * side
+    if not (0 <= gap < unit):
+        raise LedgerError(
+            f"{what}: quote_qty {quote_qty} no sale de {qty} x {price} "
+            f"(cota b: en una {'compra' if side > 0 else 'venta'} tiene que quedar en [0, {unit}) "
+            f"{'por encima' if side > 0 else 'por debajo'})"
+        )
 
 
 def _check_fill_common(book: Book, e: Fill) -> None:
@@ -567,8 +621,8 @@ def _check_fill_common(book: Book, e: Fill) -> None:
         raise LedgerError(f"Fill {e.trade_id}: precio no positivo {e.price}")
     if e.quote_qty <= 0:
         raise LedgerError(f"Fill {e.trade_id}: quote_qty no positivo {e.quote_qty}")
-    if e.trade_id in book._state.fills:
-        raise LedgerError(f"Fill con trade_id repetido: {e.trade_id}")
+    if e.trade_id in book._state.trade_ids:
+        raise LedgerError(f"Fill con trade_id repetido (de un fill o de una liquidacion): {e.trade_id}")
     if e.quote != book.account_quote:
         raise LedgerError(
             f"Fill {e.trade_id}: quote {e.quote} no es la moneda de la cuenta {book.account_quote} (D13)"
@@ -576,16 +630,7 @@ def _check_fill_common(book: Book, e: Fill) -> None:
     if e.base == e.quote:
         raise LedgerError(f"Fill {e.trade_id}: base y quote iguales ({e.base})")
     book._require_asset(e.base, e)
-    # Cota b: quote_qty a menos de una unidad de qty x price, del lado que no crea dinero.
-    unit = _frac(book._quote_unit())
-    exact = _frac(e.qty) * _frac(e.price)
-    gap = (_frac(e.quote_qty) - exact) * e.side_sign
-    if not (0 <= gap < unit):
-        raise LedgerError(
-            f"Fill {e.trade_id}: quote_qty {e.quote_qty} no sale de {e.qty} x {e.price} "
-            f"(cota b: en una {'compra' if e.side_sign > 0 else 'venta'} tiene que quedar en [0, {unit}) "
-            f"{'por encima' if e.side_sign > 0 else 'por debajo'})"
-        )
+    _check_quote_bound(book, f"Fill {e.trade_id}", e.qty, e.price, e.quote_qty, e.side_sign)
     pos = book._state.positions.get(e.instrument)
     if pos is not None and (pos.base, pos.quote) != (e.base, e.quote):
         raise LedgerError(
@@ -605,6 +650,7 @@ def _apply_fill(book: Book, e: Fill, p: _Pending) -> None:
         book._require_owner(e.instrument.market, e.base, e.header.sleeve, strategy, e)
         _market_rules(e.instrument.market).apply_fill(book, e, p, strategy)
     p.fills[e.trade_id] = e
+    p.trade_id = e.trade_id
 
 
 def _apply_account_purchase(book: Book, e: Fill, p: _Pending) -> None:
@@ -786,6 +832,8 @@ class _PerpRules:
             _split_reduce(book, e, pos)
             if role is FillRole.REDUCE and e.qty == pos.qty:
                 raise _role_error(e, "deja la cantidad en cero: es un CLOSE")
+            if role is FillRole.CLOSE and e.qty != pos.qty:
+                raise _role_error(e, f"CLOSE de USD-M que no deja plano: la posicion tiene {pos.qty}")
             if e.margin_delta > 0:
                 raise _role_error(e, f"reduce con margin_delta {e.margin_delta} positivo")
             assigned = money.split(pos.entry_notional, e.qty, pos.qty, unit)
@@ -852,6 +900,14 @@ def _apply_commission(book: Book, e: Commission, p: _Pending) -> None:
             f"Commission del sleeve {sleeve!r} sobre un fill del sleeve {fill.header.sleeve!r} "
             f"({e.fill_trade_id})"
         )
+    if e.header.strategy_id != fill.header.strategy_id:
+        raise LedgerError(
+            f"Commission de la estrategia {e.header.strategy_id!r} sobre un fill de "
+            f"{fill.header.strategy_id!r} ({e.fill_trade_id})"
+        )
+    if e.fill_trade_id in book._state.commissioned:
+        raise LedgerError(f"Commission repetida: el fill {e.fill_trade_id} ya tiene su comision")
+    p.commission_of = e.fill_trade_id
     if e.market != fill.instrument.market:
         raise LedgerError(f"Commission en {e.market} de un fill en {fill.instrument.market}")
     quote = book.account_quote
@@ -879,11 +935,19 @@ def _apply_base_commission(book: Book, e: Commission, fill: Fill, p: _Pending) -
         holding = book._state.holdings.get(key)
         if holding is None:
             raise LedgerError(f"Commission en {e.asset} sin tenencia de la cuenta")
+        if holding.qty < e.amount:
+            raise LedgerError(
+                f"Commission de {e.amount} {e.asset} mayor que la tenencia de la cuenta ({holding.qty})"
+            )
         p.holdings[key] = replace(holding, qty=holding.qty - e.amount, cost_basis=holding.cost_basis - value)
     else:
         pos = book._state.positions.get(fill.instrument)
         if pos is None:
             raise LedgerError(f"Commission en {e.asset} sin posicion en {fill.instrument}")
+        if pos.qty < e.amount:
+            raise LedgerError(
+                f"Commission de {e.amount} {e.asset} mayor que la posicion en {fill.instrument} ({pos.qty})"
+            )
         p.positions[fill.instrument] = replace(pos, qty=pos.qty - e.amount, cost_basis=pos.cost_basis - value)
     p.moves.append((sleeve, e.market, e.asset, -e.amount))
     p.totals.append((sleeve, "commissions", value))
@@ -912,6 +976,8 @@ def _apply_third_asset_commission(book: Book, e: Commission, p: _Pending) -> Non
 
 
 def _apply_funding(book: Book, e: FundingPayment, p: _Pending) -> None:
+    if e.header.source in book._state.funding_sources:
+        raise LedgerError(f"FundingPayment repetido: source {e.header.source!r} ya asentado")
     pos = book._open_perp_position(e)
     if e.asset != pos.quote:
         raise LedgerError(f"FundingPayment en {e.asset} sobre una posicion en {pos.quote}")
@@ -941,14 +1007,17 @@ def _apply_funding(book: Book, e: FundingPayment, p: _Pending) -> None:
     p.totals.append((sleeve, "funding_paid", -e.wallet_flow))
     p.positions[e.instrument] = replace(pos, margin=margin)
     p.fill_totals[e.instrument] = _fill_totals_after(book, e.instrument, ZERO, e.margin_delta)
+    p.funding_source = e.header.source
 
 
 def _apply_liquidation(book: Book, e: Liquidation, p: _Pending) -> None:
     pos = book._open_perp_position(e)
     if e.quote != pos.quote:
         raise LedgerError(f"Liquidation en {e.quote} sobre una posicion en {pos.quote}")
-    if e.trade_id in book._state.fills:
-        raise LedgerError(f"Liquidation con trade_id de un fill: {e.trade_id}")
+    if e.trade_id in book._state.trade_ids:
+        raise LedgerError(
+            f"Liquidation con trade_id repetido (de un fill o de una liquidacion): {e.trade_id}"
+        )
     if e.qty != pos.qty:
         raise LedgerError(f"Liquidation de {e.qty} sobre una posicion de {pos.qty}")
     if e.price <= 0 or e.quote_qty <= 0:
@@ -962,6 +1031,8 @@ def _apply_liquidation(book: Book, e: Liquidation, p: _Pending) -> None:
             f"Liquidation: realized_pnl - liquidation_fee = {e.realized_pnl - e.liquidation_fee}, "
             f"tiene que ser {e.margin_delta} (se pierde todo el margen, D8)"
         )
+    # Sin esta cota, la c es circular: un quote_qty inventado mueve realizado y cargo por el mismo monto.
+    _check_quote_bound(book, f"Liquidation {e.trade_id}", e.qty, e.price, e.quote_qty, -pos.side_sign)
     expected = pos.side_sign * (e.quote_qty - pos.entry_notional)
     if e.realized_pnl != expected:
         raise LedgerError(
@@ -984,6 +1055,7 @@ def _apply_liquidation(book: Book, e: Liquidation, p: _Pending) -> None:
         reduce_quote=trip_view.reduce_quote + e.quote_qty,
         closed=True,
     )
+    p.trade_id = e.trade_id
 
 
 def _apply_adjustment(book: Book, e: Adjustment, p: _Pending) -> None:
@@ -1067,7 +1139,9 @@ class Ledger:
             )
 
     def _reproject(self) -> None:
-        """Libro y Tally desde cero, desde el diario."""
+        """Libro y Tally desde cero, desde el diario. Con diario no vacio, exige el contexto de dinero."""
+        if len(self._journal):
+            require_money_context()
         self._book = Book(self._assets, account_quote=self._account_quote, adjustments=self._adjustments)
         self._tally = invariants.Tally()
         for event in self._journal:

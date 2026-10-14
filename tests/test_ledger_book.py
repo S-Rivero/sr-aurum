@@ -11,6 +11,7 @@ atomicidad del lote y la politica de ajustes. Los property tests estan en
 from __future__ import annotations
 
 import inspect
+import itertools
 from dataclasses import replace
 from decimal import Decimal, localcontext
 
@@ -167,13 +168,35 @@ def fee(tid, amount, asset="USDT", *, market="spot", sleeve="default", strat="s1
     return Commission(hd(sleeve, strat), tid, market, asset, D(amount))
 
 
-def funding(rate, wallet_flow, margin_delta, *, inst=PERP_BTC, sleeve="default", strat="p1", ref="60000"):
-    return FundingPayment(hd(sleeve, strat), inst, D(rate), D(ref), D(wallet_flow), D(margin_delta), "USDT")
+# Cada funding tiene su `source` ("funding:<symbol>:<ms>"): el libro rechaza uno repetido (V4).
+_FUNDING_MS = itertools.count(1)
 
 
-def liq(qty, price, quote_qty, rp, fee_, md, *, inst=PERP_BTC, sleeve="default", strat="p1", quote="USDT"):
+def funding(
+    rate, wallet_flow, margin_delta, *, inst=PERP_BTC, sleeve="default", strat="p1", ref="60000", source=None
+):
+    if source is None:
+        source = f"funding:{inst.symbol}:{next(_FUNDING_MS) * 28_800_000}"
+    header = H.header(sleeve, strat, 1, source=source)
+    return FundingPayment(header, inst, D(rate), D(ref), D(wallet_flow), D(margin_delta), "USDT")
+
+
+def liq(
+    qty,
+    price,
+    quote_qty,
+    rp,
+    fee_,
+    md,
+    *,
+    inst=PERP_BTC,
+    sleeve="default",
+    strat="p1",
+    quote="USDT",
+    tid="liq-1",
+):
     return Liquidation(
-        hd(sleeve, strat), inst, quote, D(qty), D(price), D(quote_qty), D(rp), D(fee_), D(md), "liq-1"
+        hd(sleeve, strat), inst, quote, D(qty), D(price), D(quote_qty), D(rp), D(fee_), D(md), tid
     )
 
 
@@ -434,6 +457,15 @@ def test_book_bounds_on_what_the_venue_reports():
     rp = q - D("8940")
     with pytest.raises(LedgerError, match="cota c"):
         led.append(liq("0.149", "40239.0", q, rp + 1, D("2980") + rp + 1, "-2980"))
+    # c sobre un quote_qty inventado: realizado y cargo se mueven juntos y la c sola cierra (V1).
+    # Monto real 5.995,611; el venue informa 13.940 y un PnL de +5.000 con la cuenta sin margen.
+    with pytest.raises(LedgerError, match="Liquidation liq-1: quote_qty .*cota b"):
+        led.append(liq("0.149", "40239", "13940", "5000", "7980", "-2980"))
+    # Un centavo de mas en la liquidacion de un largo (una venta): crea dinero.
+    with pytest.raises(LedgerError, match="cota b"):
+        led.append(liq("0.149", "40239", q + U, rp + U, D("2980") + rp + U, "-2980"))
+    led.append(liq("0.149", "40239", q, rp, D("2980") + rp, "-2980"))
+    assert led.book.totals("default").realized == rp
     # d. Un fill que reduce y pierde mas que el margen que libera.
     led = perp_long()
     qty = D("0.0745")
@@ -442,6 +474,37 @@ def test_book_bounds_on_what_the_venue_reports():
     assigned = D("4470")
     with pytest.raises(LedgerError, match="cota d"):
         led.append(perp("r1", -1, qty, price, role=REDUCE, rp=quote_qty - assigned, md="-1490"))
+
+
+def test_usdm_close_must_take_the_whole_quantity():
+    """V2: un CLOSE parcial cuyo nocional asignado redondea al total no deja una posicion trabada."""
+    led = ledger_with(dep("100", market="usdm_perp"))
+    led.append(perp("o1", 1, "100", "0.1", role=OPEN, md="10", inst=PERP_ETH, base="ETH", strat="p2"))
+    led.append(fee("o1", "0", market="usdm_perp", strat="p2"))
+    pos = led.book.position(PERP_ETH)
+    qty = D("99.99999999")
+    assert money.split(pos.entry_notional, qty, pos.qty, U) == pos.entry_notional  # 9,999999999 -> 10
+    quote_qty = money.quantize(qty * D("0.1"), U, Rule.CREDIT)
+    close = perp(
+        "c1",
+        -1,
+        qty,
+        "0.1",
+        role=CLOSE,
+        rp=quote_qty - D("10"),
+        md="-10",
+        inst=PERP_ETH,
+        base="ETH",
+        strat="p2",
+    )
+    n, state = len(led.journal), H.book_state(led.book)
+    with pytest.raises(LedgerError, match="CLOSE de USD-M que no deja plano"):
+        led.append(close)
+    assert (len(led.journal), H.book_state(led.book)) == (n, state)
+    # El mismo fill como REDUCE pasa: el viaje sigue abierto con 1e-8, margen y nocional en cero.
+    led.append(replace(close, role=REDUCE))
+    pos = led.book.position(PERP_ETH)
+    assert (pos.qty, pos.is_open) == (U, True)
 
 
 def test_usdm_realized_must_match_the_notional():
@@ -484,13 +547,78 @@ def test_usdm_realized_must_match_the_notional():
         pytest.param(lambda: Transfer(hd(), "USDT", D("1"), "spot", "spot"), id="transfer_misma_billetera"),
         pytest.param(lambda: dep("0"), id="deposito_cero"),
         pytest.param(lambda: dep("1", units="-1"), id="cuotas_negativas"),
+        # V3: la comision es de otra estrategia del mismo sleeve.
+        pytest.param(
+            lambda: [spot("t9", 1, "0.001", "60000", role=INCREASE), fee("t9", "0.06", strat="OTRA")],
+            id="comision_de_otra_estrategia",
+        ),
+        # V4: eventos repetidos.
+        pytest.param(lambda: fee("t1", "0.6"), id="comision_repetida"),
+        # V7: rechazos que ningun test ejercitaba.
+        pytest.param(
+            lambda: [spot("t9", -1, "0.005", "60000", role=REDUCE), fee("t9", "0.000005", "BTC")],
+            id="comision_en_base_de_una_venta",
+        ),
+        pytest.param(
+            lambda: [
+                dep("100", sleeve="cuenta"),
+                spot("b9", 1, "0.01", "600", sleeve="cuenta", strat="s1", inst=H.BNB_SPOT, base="BNB"),
+            ],
+            id="fill_de_la_cuenta_con_estrategia",
+        ),
+        pytest.param(
+            lambda: [
+                dep("100", sleeve="cuenta"),
+                replace(
+                    spot("b9", 1, "0.01", "600", sleeve="cuenta", strat=None, inst=H.BNB_SPOT, base="BNB"),
+                    realized_pnl=D("1"),
+                ),
+            ],
+            id="fill_de_la_cuenta_con_realizado",
+        ),
+        pytest.param(
+            lambda: [
+                dep("100", sleeve="cuenta"),
+                replace(
+                    spot("b9", 1, "0.01", "600", sleeve="cuenta", strat=None, inst=H.BNB_SPOT, base="BNB"),
+                    margin_delta=D("1"),
+                ),
+            ],
+            id="fill_de_la_cuenta_con_margen",
+        ),
+        # V8: lo que no corresponde al estado es LedgerError, no InvariantViolation.
+        pytest.param(
+            lambda: Transfer(hd(), "BTC", D("0.01"), "spot", "usdm_perp"), id="transfer_de_otro_activo"
+        ),
+        pytest.param(
+            lambda: [
+                spot("t8", 1, "0.001", "60000", role=INCREASE),
+                spot("t9", -1, "0.011", "60000", role=CLOSE),
+                fee("t9", "0"),
+                fee("t8", "0.00001", "BTC"),
+            ],
+            id="comision_en_base_despues_del_cierre",
+        ),
+        pytest.param(
+            lambda: [
+                dep("100", sleeve="cuenta"),
+                spot("b9", 1, "0.01", "600", sleeve="cuenta", strat=None, inst=H.BNB_SPOT, base="BNB"),
+                fee("b9", "0.02", "BNB", sleeve="cuenta", strat=None),
+            ],
+            id="comision_en_base_mayor_que_la_tenencia",
+        ),
     ],
 )
 def test_rejected_event_leaves_journal_and_book_unchanged(bad):
+    """`bad()` es el evento rechazado, o una lista de eventos validos que termina en el rechazado."""
     led = ledger_with(dep("1000"), spot("t1", 1, "0.01", "60000"), fee("t1", "0"))
+    events = bad()
+    *prefix, last = events if isinstance(events, list) else [events]
+    for event in prefix:
+        led.append(event)
     n, state = len(led.journal), H.book_state(led.book)
     with pytest.raises(LedgerError):
-        led.append(bad())
+        led.append(last)
     assert len(led.journal) == n
     assert H.book_state(led.book) == state
 
@@ -526,6 +654,31 @@ def test_rejected_perp_events_leave_journal_and_book_unchanged():
             led.append(bad)
         assert len(led.journal) == n, bad
         assert H.book_state(led.book) == state, bad
+
+
+def test_repeated_events_are_rejected():
+    """V4 (D26): un trade_id, una comision por fill y un funding por `source`; nada se asienta dos veces."""
+    led = perp_long()
+    paid = funding("0.0001", "-0.894", "-0.894", source="funding:BTCUSDT:28800000")
+    led.append(paid)
+    n, state = len(led.journal), H.book_state(led.book)
+    with pytest.raises(LedgerError, match="FundingPayment repetido"):
+        led.append(paid)
+    with pytest.raises(LedgerError, match="Commission repetida"):
+        led.append(fee("o1", "8.94", market="usdm_perp", strat="p1"))
+    with pytest.raises(LedgerError, match="trade_id repetido"):
+        led.append(liq("0.149", "40239", D("0.149") * D("40239"), "0", "0", "-2979.106", tid="o1"))
+    assert (len(led.journal), H.book_state(led.book)) == (n, state)
+    # La liquidacion registra su trade_id: un fill despues no lo puede reusar.
+    q = D("0.149") * D("40239")
+    rp = q - D("8940")
+    led.append(liq("0.149", "40239", q, rp, D("2979.106") + rp, "-2979.106", tid="LQ"))
+    n, state = len(led.journal), H.book_state(led.book)
+    with pytest.raises(LedgerError, match="trade_id repetido"):
+        led.append(perp("LQ", 1, "0.01", "60000", role=OPEN, md="20"))
+    assert (len(led.journal), H.book_state(led.book)) == (n, state)
+    # Lo rechazado no queda registrado: el replay acepta el mismo diario.
+    assert H.book_state(H.replay(led.journal).book) == state
 
 
 def test_account_fill_on_usdm_is_rejected():
@@ -680,6 +833,17 @@ def test_units_live_in_the_journal():
     assert H.replay(led.journal).book.units() == expected
 
 
+def test_units_cannot_go_negative():
+    """V9: no se rescatan mas cuotas que las emitidas (I3)."""
+    led = ledger_with(dep("100", units="10"))
+    with pytest.raises(InvariantViolation, match="I3 cuotas negativas"):
+        led.append(wd("50", units="50"))
+    assert led.book.units() == D("10")
+    assert len(led.journal) == 1
+    led.append(wd("50", units="10"))
+    assert led.book.units() == 0
+
+
 def test_adjustment_is_an_error_in_backtest():
     led = ledger_with(dep("100"))
     adj = Adjustment(hd(strategy=None), "spot", "USDT", D("-1.788"), D("-1.788"), "arreglo", "f-1")
@@ -720,6 +884,20 @@ def test_ledger_requires_the_money_context():
         with pytest.raises(MoneyError):
             led.append_batch([dep("1")])
     assert len(led.journal) == 0
+
+
+def test_replay_requires_the_money_context():
+    """V5: la reconstruccion (F3.3) corre en el contexto del motor, igual que el alta."""
+    led = ledger_with(dep("1000", units="1000"), spot("t1", 1, "0.01", "60000"), fee("t1", "0.6"))
+    with localcontext() as ctx:
+        ctx.prec = 28
+        with pytest.raises(MoneyError):
+            H.replay(led.journal)
+        with pytest.raises(MoneyError):
+            Ledger(led.journal, H.ASSETS, account_quote="USDT", adjustments=ForbidAdjustments())
+        # Con el diario vacio no hay nada que reconstruir.
+        H.make_ledger()
+    assert H.book_state(H.replay(led.journal).book) == H.book_state(led.book)
 
 
 def test_conservation_uses_an_independent_tally():
@@ -1024,6 +1202,20 @@ def _tamper_i6d(book):
     book._state.positions[PERP_BTC] = replace(pos, margin=pos.margin + D("0.000000001"))
 
 
+def _tamper_i6a_flat_but_open(book):
+    pos = book._state.positions[SPOT_BTC]
+    book._state.positions[SPOT_BTC] = replace(pos, is_open=True)
+
+
+def _tamper_i6a_perp_closed_with_qty(book):
+    pos = book._state.positions[PERP_BTC]
+    book._state.positions[PERP_BTC] = replace(pos, is_open=False)
+
+
+def _tamper_i3_units(book):
+    book._state.units = -U
+
+
 def _tamper_i3_holding(book):
     h = book._state.holdings[("spot", "BNB")]
     book._state.holdings[("spot", "BNB")] = replace(h, cost_basis=D("-1"))
@@ -1040,6 +1232,13 @@ def _tamper_i3_holding(book):
         (_tamper_i5, invariants.check_sleeves, "I5"),
         (_tamper_i6a, lambda b: invariants.check_content(b, H.ASSETS), "I6a"),
         (_tamper_i6a_holding, lambda b: invariants.check_content(b, H.ASSETS), "I6a tenencia"),
+        (_tamper_i6a_flat_but_open, lambda b: invariants.check_content(b, H.ASSETS), "I6a .*viaje abierto"),
+        (
+            _tamper_i6a_perp_closed_with_qty,
+            lambda b: invariants.check_content(b, H.ASSETS),
+            "I6a .*USD-M con cantidad",
+        ),
+        (_tamper_i3_units, invariants.check_no_negative, "I3 cuotas"),
         (_tamper_i6d, lambda b: invariants.check_content(b, H.ASSETS), "I6d"),
         (_tamper_i3_holding, invariants.check_no_negative, "I3 tenencia"),
     ],
