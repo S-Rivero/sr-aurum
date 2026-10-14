@@ -1402,7 +1402,18 @@ def test_flip_hands_the_event_at_its_open_to_the_new_position():
     "overrides",
     [
         {"market": "usdm_perp", "direction": "short"},
-        {"entry": "dca"},
+        {
+            "entry": {
+                "kind": "ladder",
+                "step_pct": "0.02",
+                "step_multiplier": "1.5",
+                "max_rungs": 5,
+                "initial_order": "10",
+                "rung_order": "10",
+                "size_multiplier": "1.5",
+                "stop_pct": "0.30",
+            }
+        },
         {"market": "usdm_perp", "leverage": 3},
     ],
 )
