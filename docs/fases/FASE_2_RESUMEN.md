@@ -118,6 +118,11 @@ sale de la caja de su propio sleeve: si no alcanza, ese intervalo no compra y
 queda anotado (no compra a medias ni acumula). Un escalon por debajo del
 nocional minimo de Binance hace rechazar la config antes de correr. Se
 construye en el paso 26b. Te quedan dos preguntas (A3 y A4, seccion 5).
+**En revision:** los gates (ledger-auditor v0.6, design-reviewer v0.5)
+marcaron dos arreglos de texto antes del 26b. Uno: hoy, si otra estrategia del
+mismo sleeve gasta primero en la misma vela, la compra se achicaria; el
+arreglo deja una sola regla, todo o nada. Otro: los porcentajes de los
+escalones van como umbrales, no como dinero. Se corrigen junto con A3 y A4.
 
 **Comisiones (D13).** Tu tabla real, con y sin BNB, en
 `config/venue/costs.yaml` como escenarios. Ejemplo: spot contra USDT 0,10% sin

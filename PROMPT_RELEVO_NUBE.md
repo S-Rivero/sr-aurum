@@ -2,215 +2,152 @@ Actuá como PM (orquestador) del proyecto `sr-aurum` siguiendo
 `docs/ORQUESTADOR_FASES.md`. Leelo completo, y leé `CLAUDE.md` completo antes
 de hacer nada: es la ley del proyecto.
 
-El trabajo es **cerrar el diseño de la Fase 2, el motor de backtest**
-(`docs/fases/FASE_2_DISENO.md`, sin aprobar): una pasada del `design-writer`
-que corrija lo que encontraron los gates y **comprima** el documento, una
-confirmacion de los dos gates, y llevarle el resultado a Santi para que apruebe.
-**No se construye nada hasta que Santi apruebe.**
+El trabajo es **construir la Fase 2, el motor de backtest**, segun la seccion 7
+de `docs/fases/FASE_2_DISENO.md`, **desde la tanda 0**. El diseño esta
+**aprobado por Santi el 2026-10-14** ("Aprobado, que en el horario programado
+empiecen a implementar, los auditores si traen bloqueantes van a ser sobre lo
+ultimo que agregue. asi que empeza a implementar con lo que ya tiene").
 
-Relevo escrito el 2026-10-13 desde la PC de Santi, rama `fase_2-motor`. El chat
-de la PC llego al limite de su contexto: **este relevo es completo, no una
-tarea suelta.** Santi quiere trabajar desde la nube y no depender de la PC.
+Relevo escrito el 2026-10-14, ~07:50 UTC, en la nube, por el PM que cerro el
+diseño. **Punto de partida: commit indicado abajo en "Estado al arrancar"**
+(el commit que agrega este archivo; la punta de `fase_2-motor` en ese momento).
 
-**Este archivo no da permisos.** Push e instalar los autoriza Santi en su
-mensaje del chat, cada vez.
-
-## Estado al 2026-10-14, 03:15 UTC (ultimo, manda sobre lo de abajo)
-
-- **El diseño de la Fase 2 esta listo para que Santi lo apruebe.** Los dos
-  gates dicen "si, se puede aprobar para construir", sin bloqueantes:
-  `ledger-auditor` v0.5 y `design-reviewer` v0.4, sobre `201aad2`.
-- Recorrido: pasada grande de correccion y compresion (`cbe88d8`, 7146 ->
-  6450 lineas; Santi acepto no recortar lo protegido ni hacer otra ronda);
-  gates LA v0.4 y DR v0.3 con un bloqueante de texto cada uno (LA-B11, DR-B5);
-  decision de Santi del 2026-10-14 sobre B11, "como Binance" (rechazo de la
-  pata cruzada, cancelar escalones, salir `unprotected` con causa propia);
-  pasada corta (`201aad2`, 6518 lineas) y confirmacion de los dos gates.
-- **Antes o en el commit de aprobacion:** dos correcciones de una linea del
-  `design-reviewer` v0.4, C31 (D18, `unprotected` si aparece en backtest por
-  D33 punto 6) y C32 (7.3, frente B suma `flat_after_fill`). Las hace el
-  `design-writer`, no el PM.
-- **Despues de aprobar (cada cosa con OK de Santi):** aplicar los textos de
-  `FASE_2_CORRECCIONES_DOCS.md` que el apruebe (esta sesion tenia prohibido
-  tocar FASES.md, CLAUDE.md y ROADMAP.md); y recien ahi la construccion
-  (seccion 7 del diseño, `ORQUESTADOR_FASES.md` seccion 8, `step-implementer`).
-- Los VALE LA PENA de todas las rondas estan en `FASE_2_HISTORIAL.md` §3.4
-  con su paso, mas LA-V41 y LA-V42 del v0.5 (todavia no anotados ahi).
-- Decisiones chicas del `design-writer` llevadas a Santi el 2026-10-14 (sin
-  objecion de los gates): orden en un salto (escalones, liquidacion, stop);
-  limit llenado por salto = taker; carteras solo spot; flip cuenta como
-  plano; `superseded_by_exit`; ExitState de la lista confirmada;
-  `RebalanceBuy.budget`; retiros programados a la Fase 5; columna Paso en
-  6.1; §10 sin items cubiertos por test; `LegPlan` en intents.py; etiqueta de
-  NavRow; `PocketReconciler` con el venue directo; contador
-  `protection_crossed_at_fill` aparte; firma de `flat_after_fill`.
+**Este archivo no da permisos.** Los da Santi en su mensaje. Lo vigente al
+2026-10-14: push a `fase_2-motor` autorizado de forma permanente, solo esa
+rama; pushear despues de cada paso terminado y mantener este relevo al dia.
 
 ## Estado al arrancar (verificalo vos)
 
 ```bash
-git branch --show-current     # fase_2-motor
-git log --oneline -8
-git status --short            # limpio
-wc -l docs/fases/FASE_2_DISENO.md   # unas 7.150 lineas
+git checkout fase_2-motor && git pull
+git log --oneline -6      # la punta es el commit "relevo: construir la Fase 2 desde la tanda 0"
+git status --short        # limpio
+python -m pytest -n auto --dist loadfile -q   # 2076 verdes antes del paso 1
 ```
 
-- El diseño paso por tres pasadas de un agente de diseño y por tres rondas de
-  gates. Todos los reportes estan en `docs/reportes_agentes/`:
-  `ledger-auditor` v0.1, v0.2 y **v0.3**; `design-reviewer` v0.1 y **v0.2**.
-- Los dos ultimos (2026-10-13) dicen lo mismo: **sin REDISEÑO, todavia no se
-  aprueba, y lo que falta es texto.** Bloqueantes: LA-B9, LA-B10, DR-B3, DR-B4.
-- El encabezado del diseño tiene una nota del PM con las decisiones de Santi
-  del 2026-10-13 que todavia no estan en el cuerpo.
-- No hay `data/` en la nube. No hace falta: en este tramo solo cambian
-  documentos. La suite (2076 verdes en `a4d546f`) no se toca.
+- Dependencias instaladas en la nube (pytest, pandas, pydantic; la suite
+  corre). No hay `data/` en la nube.
+- Diseño: `docs/fases/FASE_2_DISENO.md` (~6660 lineas). Historia y
+  trazabilidad: `docs/fases/FASE_2_HISTORIAL.md`. Textos propuestos para
+  FASES/CLAUDE/ROADMAP: `docs/fases/FASE_2_CORRECCIONES_DOCS.md` (se aplican
+  en el paso 32, con OK de Santi). Resumen para Santi:
+  `docs/fases/FASE_2_RESUMEN.md` (mantenelo al dia si algo del diseño cambia).
+- Ultimos reportes de gates: `ledger-auditor` v0.6 y `design-reviewer` v0.5
+  (sobre `96354b2`). Ninguno pide REDISEÑO. Los dos dicen: **se construye del
+  paso 1 al 26; el 26b (D38, compra escalonada) esta frenado.**
 
-## Que leer antes de hacer nada
+## Lo que esta frenado y por que (no lo construyas)
 
-1. El encabezado de `docs/fases/FASE_2_DISENO.md` (las primeras 110 lineas) y
-   sus secciones 7 y 12.4. No hace falta que leas las 7.000 lineas: las lee el
-   `design-writer`.
-2. `REPORTE_LEDGER_FASE2_DISENO_v0.3.md`: veredicto, B9, B10 y V31.
-3. `REPORTE_DISENO_FASE2_DISENO_v0.2.md`: veredicto, B3, B4 y la seccion
-   "Tamaño (punto 6)", que es el plan de compresion.
-4. `.claude/agents/design-writer.md`: las reglas que ya trae ese agente.
+**Paso 26b, compra escalonada por caida (D38).** Lo frenan:
 
-## Decisiones ya tomadas por Santi (no las vuelvas a preguntar)
+- Dos decisiones de Santi, preguntadas en el hilo "Orquestador Fase 2" el
+  2026-10-14: **A3** (ventana del maximo `auto`; recomendado N en cada config)
+  y **A4** (como se alimenta la reserva; recomendado aportes dirigidos).
+- Dos bloqueantes de texto, solo de D38: **LA-B12** (los `drop` y el nivel fijo
+  tienen que ser `float`, umbrales de decision, no `Decimal`, porque el
+  escaneo prohibe `float(` en `engine/`) y **DR-B6** (la regla "si la caja no
+  alcanza, no compra" esta en la estrategia y en `risk.plan` con reglas
+  opuestas; tiene que vivir solo en `risk.plan`, por ejemplo con un intent
+  `FixedBuy` todo o nada).
+- Ademas, para la misma pasada: DR-V43 a V45, LA-V43 a V47 y las
+  contradicciones 1 a 3 del `ledger-auditor` v0.6.
 
-Estan en el cuerpo del diseño (seccion 2) y listadas en 13.5 a 13.7. Las que
-mas idas y vueltas tuvieron, para que no revivas una version vieja:
+**Consecuencia para pasos anteriores, por la instruccion de Santi de construir
+"con lo que ya tiene":**
 
-- **Stop loss** = % de la plata puesta en esa operacion que se acepta perder
-  por movimiento del precio. Con apalancamiento es obligatorio; sin
-  apalancamiento, opcional y sin tope. Tope **fijo**: no se explora mas alla.
-- **Tope: 30% escrito, 31% tolerado** (2026-10-13). La estrategia escribe a lo
-  sumo 30%; al llevar el nivel al tick se tolera hasta 31% de perdida por
-  precio; por encima, esa entrada se saltea. La formula exacta de D8 sigue
-  detras. Antes fue "un tercio"; ya no.
-- **Unidades:** sobre lo puesto van stop, take profit, escalones de ganancia,
-  activacion del trailing, caidas y stop de la escalera a la baja. Sobre el
-  precio, solo la distancia del trailing y la del trinquete.
-- **Una sola forma de escribir el tamaño** (parte del capital de la estrategia,
-  apalancamiento, stop). El sizing por riesgo salio de la fase; el motor
-  informa el riesgo por operacion.
-- **Escalera a la baja:** seis parametros al estilo de los bots de DCA de
-  Binance; pesos relativos dentro de una operacion; caidas sumadas desde la
-  orden inicial; el 30% se mide sobre la operacion completa. A medio llenar
-  (A2): opcion (a) con los dos cambios de LA-V31. Principio: el stop nunca
-  queda despues de la liquidacion.
-- **Los escalones pendientes se cancelan cuando la posicion se cierra, por
-  cualquier causa** (2026-10-13).
-- **Rebalanceo:** vende, y en la vela siguiente compra con la caja real. Sin
-  inmediatez; el tick tiene una sola pasada.
-- **B y C** (piso fijo y escalones de ganancia) se manejan al cierre de la vela
-  base. Un segundo reloj del motor quedo fuera de alcance.
-- **Comisiones:** la tabla real de Santi, con y sin BNB; BNB aproximado en
-  backtest y fiel en vivo; moneda de la cuenta USDT.
-- **Nombres:** "compra periodica" (aportar y mantener) y "escalera a la baja"
-  (agrandar una posicion en perdida). No se dice DCA.
+- **Paso 8:** construilo **sin `DrawdownBuySpec`** ni
+  `test_drawdown_buy_spec_is_validated`; todo lo demas del paso 8 entra,
+  incluido `PortfolioSpec` solo spot (`market: Literal["spot"]`) y
+  `test_portfolio_market_is_spot_only`. `DrawdownBuySpec` entra con el 26b,
+  despues de la pasada de D38 (B12 cambia sus tipos).
+- **Paso 28** depende del 26b en la tabla, pero no usa nada de el (LA v0.6).
+  Si al llegar al 28 el 26b sigue frenado, elevalo a Santi con esa
+  recomendacion (que el 28 dependa del 26); no reordenes por tu cuenta.
 
-## Decisiones abiertas
+Cuando Santi conteste A3 y A4: una pasada acotada del `design-writer` sobre
+D38 con sus respuestas, B6, B12, los VALE LA PENA y las contradicciones de
+arriba; despues confirmacion de los dos gates sobre ese diff, y recien ahi el
+26b. Esa pasada toca el diseño: no la corras mientras un frente este
+escribiendo en la rama sin coordinarlo.
 
-- Ninguna que frene este tramo.
-- Para antes de la Fase 4 (no ahora): que se hace en vivo con dos sleeves en
-  una misma billetera (LA-V28, DR-V22). Hoy solo se declara.
-- Al final: la aprobacion del diseño y de los textos propuestos para
-  `FASES.md`, `CLAUDE.md` y `ROADMAP.md`.
+## Tareas de Santi que frenan pasos (en su PC o con su OK)
+
+- **Paso 9** (warmup del PSAR): el recorte nuevo del store lo corta Santi
+  `[SANTI]`. El test y la tabla se pueden escribir; el recorte no. El 10
+  depende del 9 porque comparten archivos de test, y el 23 depende del 9.
+  Preguntale a Santi temprano y decile que comando correr.
+- **Paso 11** (metricas contra `quantstats`): Santi autoriza instalar
+  `quantstats` en un entorno aparte y descartable `[SANTI]`; no entra a
+  `requirements.lock`. Pedile el OK; sin el, no instales.
+- **Pasos 30 y 31:** en la PC de Santi (reproduccion real, fotos de
+  `exchangeInfo`, tramos de margen). Frena y avisale cuando llegues.
 
 ## Que hacer, en orden
 
-1. Verificá el estado.
-2. Lanzá **`design-writer`** (trae sus reglas; pasale solo esto):
-   - Archivo: `docs/fases/FASE_2_DISENO.md`. Tarea: **pasada de correccion y
-     compresion.**
-   - Decisiones a incorporar: las de la nota del PM del encabezado
-     (2026-10-13). Despues se saca la nota.
-   - Reportes a incorporar: `ledger-auditor` v0.3 entero (B9, B10, V26 a V37,
-     T14 a T20, y los tres "a medias" V13, V18, V19) y `design-reviewer` v0.2
-     entero (B3, B4, V15 a V25, C18 en adelante). LA-B10 y DR-B3 son el mismo
-     problema: una sola regla, en el venue.
-   - Compresion: el plan de la seccion "Tamaño" del `design-reviewer` v0.2,
-     seccion por seccion. Objetivo 4.000 a 4.500 lineas; no bajar de 3.800.
-     **Mover y borrar repeticiones, no reescribir contratos.** Cada regla vive
-     en un solo lugar y los demas la citan por su codigo.
-   - Excepcion a "un solo archivo": puede crear
-     `docs/fases/FASE_2_HISTORIAL.md` (la historia de las rondas: 13.2 a 13.7 y
-     lo historico del encabezado) y
-     `docs/fases/FASE_2_CORRECCIONES_DOCS.md` (los textos propuestos de la
-     seccion 12). En el diseño queda 13.1 y 12.4.
-   - Orden dentro de la pasada: primero las correcciones, despues la
-     compresion.
-   - No se puede recortar: firmas de la seccion 3, tabla de DM1, tablas y
-     reglas de D7, formula y tramos de D8, formulas y tabla de la escalera de
-     D37, 4.2 entera, 4.5, 5.2, 6.3, 6.4, 7.1 a 7.4, 8.3, tabla de la 11.
-   - Pedile en el reporte una tabla "que movi y adonde" y la lista de lo que
-     borro por repetido, con el lugar donde quedo dicho.
-3. **Verificá vos** el resultado contra las decisiones de arriba: que cada una
-   siga en el documento, que no queden tildes ni restos de la nota, y que las
-   firmas de la seccion 3 no hayan cambiado salvo donde un hallazgo lo pedia
-   (`git diff` sobre los bloques de codigo).
-4. Commit del diseño comprimido y de los dos archivos nuevos (`docs: diseño de
-   la Fase 2, pasada de correccion y compresion (sin aprobar)`), y push si
-   Santi lo autorizo. Los gates leen del repo.
-5. Lanzá los dos gates **en paralelo**, con el modelo mas capaz, como
-   **confirmacion acotada**:
-   - `ledger-auditor`: que B9 y B10 quedaron resueltos; que V26 a V37 y los
-     tres "a medias" estan o tienen paso asignado; y que la compresion no
-     toco 4.2, DM1, D8 ni D37 (comparando contra `d1cdedc`). Veredicto: se
-     puede aprobar para construir, si o no.
-   - `design-reviewer`: que B3 y B4 quedaron resueltos; C18 en adelante; que
-     la compresion no perdio contratos, tests ni pasos y no dejo dos lugares
-     que digan cosas distintas; y si el documento quedo implementable.
-     Veredicto: se puede aprobar para construir, si o no.
-   - Deciles que miren el diff contra `d1cdedc` y las secciones tocadas, no
-     las 7.000 lineas de nuevo.
-6. Transcribí sus reportes textuales a `docs/reportes_agentes/`
-   (`REPORTE_LEDGER_FASE2_DISENO_v0.4.md` y
-   `REPORTE_DISENO_FASE2_DISENO_v0.3.md`), commit y push.
-7. Reportale a Santi y **frená**. La aprobacion es suya.
-8. Actualizá este archivo con el estado nuevo y commitealo.
-
-Si Santi aprueba: commit "diseño de la Fase 2 aprobado", aplicar las
-correcciones de `FASE_2_CORRECCIONES_DOCS.md` que el apruebe, y recien ahi la
-construccion segun la seccion 7 del diseño y `ORQUESTADOR_FASES.md` seccion 8,
-con `step-implementer`. Eso es otro tramo: pedile el OK antes.
+1. Verificá el estado (arriba).
+2. Seguí la seccion 7 del diseño por tandas, con `ORQUESTADOR_FASES.md`
+   seccion 8 ("Avanzar sin frenar por paso"): tandas pares en serie, impares
+   con frentes en paralelo en worktrees creados por vos desde la punta de la
+   rama. Un commit por paso, tests en el mismo commit, `pytest` completo y
+   `ruff` verdes antes de cada commit. Push despues de cada paso integrado.
+3. Gates en los puntos de 7.5 (ledger-auditor y mutation-tester tras el 4;
+   design-reviewer tras el 13; ledger-auditor tras el 18; mutation-tester tras
+   el 18 y el 20; ledger-auditor tras el 22; design-reviewer tras el 24;
+   mutation-tester tras el 26b; strategy-validator tras el 30). Invocalos por
+   nombre, con el rango de commits, Opus y exigencia alta. **Fijate que cada
+   encargo vaya al agente correcto** (en la ronda v0.6/v0.5 se cruzaron).
+   Transcribí cada reporte textual a `docs/reportes_agentes/`.
+4. **A cada implementador pasale los VALE LA PENA de su paso** de
+   `FASE_2_HISTORIAL.md` §3.4 (y los de los reportes v0.6 y v0.5 que caigan
+   en su paso). Ojo con **LA-V41** (antes del paso 22: `run_checked` verifica
+   cada `protection_crossed_at_fill`; la pata rechazada tiene `level` y
+   `would_trigger_immediately` da verdadero): hoy solo esta en el historial,
+   no en la seccion 6 del diseño.
+5. Elegí el modelo del implementador por paso (Sonnet vale para pasos
+   simples con procedimiento escrito, por ejemplo el 10 con la skill
+   `registrar-indicador`) y decile a Santi cual usaste.
+6. Al terminar cada tanda: reporte corto a Santi con la tabla de siempre
+   (paso, commit, que hizo, que lo cubre, modelo) y actualizá este archivo.
 
 ## Donde frenar
 
-- Un gate con REDISEÑO o con un bloqueante nuevo: no lances otra pasada por tu
-  cuenta; llevaselo a Santi.
-- El `design-writer` marca algo `[SANTI]` o dice que una decision no se puede
-  implementar como esta dicha.
-- La compresion pierde algo de la lista "no se puede recortar".
-- Push, instalar, PR, merge: con OK explicito. El holdout no se toca.
-- Un agente se corta por limite de uso: relanzalo una vez; si se corta de
-  nuevo, commiteá lo que haya, decilo y frená.
+- Un gate con REDISEÑO o con un bloqueante nuevo: no lances otra pasada;
+  llevaselo a Santi (frena solo lo que depende de eso).
+- Un test rojo que no es del paso, o un implementador con una consulta de
+  diseño: frena ese frente y elevalo tal cual.
+- Una decision de Santi (`CLAUDE.md` seccion 10, A2, A3, A4, `[SANTI]` del
+  diseño).
+- Instalar o bajar algo, el holdout, `data/`, PR y merge: con OK explicito.
+- No toques `FASES.md`, `CLAUDE.md` ni `ROADMAP.md` hasta el paso 32 con OK.
+- Un agente se corta por limite de uso: relanzalo una vez cuando se renueve;
+  si se corta de nuevo, commiteá lo verde, decilo y frená.
+
+## Decisiones ya tomadas por Santi (no las vuelvas a preguntar)
+
+Estan en el diseño (seccion 2) y en `FASE_2_HISTORIAL.md` §3.1 y 13.5 a 13.7.
+Las mas recientes: tope del stop 30% escrito y 31% tolerado; unidades sobre lo
+puesto salvo distancias de trailing y trinquete; una sola forma de tamaño;
+escalera a la baja de D37 con A2 opcion (a); escalones pendientes cancelados
+al quedar plana por cualquier causa; B11 "como Binance" (pata adjunta cruzada
+al llenar se rechaza, escalones cancelados, salida con contador
+`protection_crossed_at_fill`); rebalanceo vende y compra en la vela
+siguiente; comisiones con la tabla real con y sin BNB; **carteras solo spot**
+(decision 7); **compra escalonada por caida** (decision 8: maximo que se
+actualiza por defecto y fijo por config; la plata sale de una reserva).
+Nombres: "compra periodica" y "escalera a la baja"; no se dice DCA.
 
 ## Como trabajamos
 
-- A Santi, en criollo y corto: que se hizo, por que, que tiene que decidir.
-  Separá "lo que tenes que decidir" de "para que sepas". Con ejemplos de
-  numeros cuando la pregunta es tecnica: si no la entiende, no la puede
-  decidir. Contesta por tema; si dice "lo vemos mas adelante", volve a traerlo
-  cuando cierre el tema en curso.
-- Una decision de Santi no vive solo en el chat: va al diseño.
-- El PM no diseña: los cambios al diseño los hace `design-writer`; el PM
-  verifica y eleva. Los gates revisan; no se les pide que arreglen.
-- Sin plazos ni recortes de alcance por fecha.
-- Modelo: el mas capaz para `design-writer` y para los gates. Decí en el
-  reporte que uso cada uno.
+- A Santi, en criollo y corto. Separá "lo que tenes que decidir" de "para que
+  sepas". Preguntas con una recomendacion y opciones de una linea.
+- Una decision de Santi no vive solo en el chat: va al diseño (por el
+  `design-writer`).
+- El PM no diseña ni implementa: `design-writer` y `step-implementer`.
 - En la nube, lo que no se pushea se pierde.
 
 ## Lo que no se o no verifique
 
-- La tercera pasada del diseño y los reportes v0.3 y v0.2 no los verifico nadie
-  linea por linea desde el PM: se leyeron veredicto, bloqueantes y las
-  secciones que tocan decisiones de Santi.
-- La suite no corrio desde el 2026-10-09; desde ahi cambiaron solo documentos
-  y `.claude/agents/`.
-- Tareas que solo se pueden hacer en la PC de Santi, mas adelante, durante la
-  construccion: las fotos de `exchangeInfo`, la transcripcion de los tramos de
-  margen (el archivo fuente esta en `data/referencia/`, fuera de git), el
-  recorte del PSAR lento, la reproduccion contra el registro real del
-  exploratorio 1 y la instalacion de `quantstats` en un entorno aparte.
-- Las corridas del research (Fase 3) necesitan `data/`, que no esta en git:
-  son de la PC.
+- La suite: desde el 2026-10-09 cambiaron solo
+  documentos y `.claude/agents/`. Corrio verde el 2026-10-14 en la nube: 2076 en ~60 s.
+- El `minNotional` real de BTCUSDT spot contra un escalon de 10 USDT (D38):
+  `[VERIFICAR]` con la foto del paso 31.
