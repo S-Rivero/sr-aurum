@@ -4,12 +4,13 @@ de hacer nada: es la ley del proyecto.
 
 El trabajo es **seguir construyendo la Fase 2, el motor de backtest**, segun la
 seccion 7 de `docs/fases/FASE_2_DISENO.md`. El diseño esta **aprobado por Santi
-el 2026-10-14**. Las tandas 0 y 1 (salvo los pasos 9, 10 y 11) ya estan
-integradas.
+el 2026-10-14**. Las tandas 0, 1 (salvo los pasos 9, 10 y 11) y 2 ya estan
+integradas, mas el paso 4b (arreglos del `ledger-auditor`).
 
-Relevo escrito el 2026-10-14 ~19:40 UTC, en la nube, por el PM del hilo
-"Orquestador construccion Fase 2", que se detuvo porque Santi pidio una pausa
-y va a seguir en otro orquestador.
+Relevo escrito el 2026-10-14 ~23:00 UTC, en la nube, por el PM del segundo
+hilo de construccion. Santi lo corto porque el consumo fue muy alto (85% del
+limite semanal en un dia, ver "Consumo" abajo) y va a seguir en otro
+orquestador.
 
 **Este archivo no da permisos.** Los da Santi en su mensaje. Lo vigente al
 2026-10-14: push a `fase_2-motor` autorizado de forma permanente, solo esa
@@ -25,11 +26,14 @@ git status --short        # limpio
 ```
 
 - **No corras la suite al arrancar** si la punta es el commit de este relevo:
-  el ultimo codigo integrado es `efceb2e` (paso 4) y la suite dio **2704
+  el ultimo codigo integrado es `0d59a8a` (paso 13) y la suite dio **2760
   verdes** ahi. Los commits posteriores son solo de documentos.
-- **No instales nada.** En la nube ya estan pytest, pytest-xdist, hypothesis,
-  pandas y pydantic (`python` del sistema, 3.13, sin `.venv`, con el paquete
-  instalado en modo editable). Si falta algo, frena y avisale a Santi.
+- **Dependencias:** el 2026-10-14 el contenedor de nube arranco SIN pytest,
+  hypothesis, xdist ni pandas. Santi autorizo instalarlas para correr los
+  tests: `python -m pip install --break-system-packages --ignore-installed
+  PyYAML==6.0.3` y despues `python -m pip install --break-system-packages -e
+  ".[dev]"` (solo lo de `pyproject.toml`). Si faltan de nuevo, decíselo a
+  Santi antes de instalar. Nada fuera de `pyproject.toml`.
 - No hay `data/` en la nube.
 
 ## Reglas de tokens (Santi, 2026-10-14)
@@ -93,7 +97,10 @@ cortaba pusheo un paso rojo; se revirtio y Santi autorizo limpiar la historia).
 | 5 | `ff88fad` | Opus | integrado |
 | 6 | `de67c6f` | Opus | integrado |
 | 3 | `6737aec` | Opus | integrado |
-| 4 | `efceb2e` | Opus | integrado, **suite 2704 verde** |
+| 4 | `efceb2e` | Opus | integrado, suite 2704 verde |
+| 4b | `92b62a8` | Opus alta (~200k tokens) | integrado: V1-V9 del `ledger-auditor` |
+| 12 | `60aaa3e` | Opus media (>137k; se corto por limite, total desconocido) | integrado |
+| 13 | `0d59a8a` | Opus media (313k) | integrado, **suite 2760 verde** |
 | 9-10 (frente E) | — | — | espera el recorte del PSAR de la PC de Santi (`[SANTI]`) |
 | 11 (frente G) | — | — | espera OK de Santi para instalar `quantstats` aparte |
 
@@ -101,30 +108,68 @@ Ademas: `106ea20` corrigio dos huecos de contrato del frente A en el diseño
 (`quote` en `Liquidation` y `VenueLiquidation`; `fill` en
 `check_unit_cost_step`; historial §3.5).
 
-## Que sigue, en orden
+## Lo hecho en el segundo hilo (2026-10-14, 19:45 a 23:00 UTC)
 
-1. **Gates tras el paso 4, de a uno:** `ledger-auditor` sobre `ledger/`
-   (rango `582c923..efceb2e`; el libro, los eventos, las invariantes, las
-   cotas, la comparacion y el generador de property tests; y los avisos del
-   libro de abajo), despues `mutation-tester` sobre `ledger/`. Opus, alta.
-   Transcribí cada reporte a `docs/reportes_agentes/` y elevalo completo.
-2. **Pasada del `design-writer` sobre D38** (Opus, alta), solo documentos:
-   A3 = (b) con **N por defecto = 730 dias** que cada config puede cambiar;
-   A4 = **"dirigidos y mover"** (aportes dirigidos a un sleeve y mover plata
-   entre sleeves durante la corrida; LA v0.6 sugiere (b) sin rama, con pesos
-   por aporte); LA-B12, DR-B6, LA-V43 a V47, DR-V43 a V45, contradicciones 1
-   a 4 del LA v0.6 (la 4 es pasar LA v0.5 V41 a la seccion 6). Lo nuevo va en
-   pasos posteriores (por ejemplo un "26a"), sin reescribir los pasos 1 a 8 ya
-   construidos. No cambiar la dependencia del 28 (lo decide Santi). Despues,
-   `ledger-auditor` (A4 toca 4.2) y `design-reviewer` sobre ese diff, de a uno.
-   Las tres respuestas estan verificadas (tarjetas de Santi en el hilo
-   "Orquestador Fase 2", 11:02 y 12:25 UTC).
-3. **Tanda 2, en serie:** paso 12 (Opus media, medir tokens) y paso 13 (Opus
-   media). Despues `design-reviewer` tras el 13.
-4. **Tanda 3:** frente H (14 a 18) y frente I (19, 20) a la vez, y el J (21)
-   cuando termine uno (tope de 2). Gates de 7.5 de a uno.
-5. Seguí la seccion 7 y 7.5 hasta el 29; los pasos 30 y 31 corren en la PC
+- `ledger-auditor` sobre `ledger/` (`582c923..efceb2e`): sin REDISEÑO ni
+  bloqueantes; V1-V9 arreglados en el 4b; D1-D7 "a declarar" para la Fase 5.
+  `docs/reportes_agentes/ledger-auditor/REPORTE_LEDGER_FASE2_PASOS3-4_v0.1.md`.
+- `design-writer` sobre D38 (`cfcc9af`): A3 y A4 escritos, D39 nueva (aportes
+  dirigidos y movimientos entre sleeves), paso nuevo **26c** (ahora 35 pasos),
+  `min_fill` en `RebalanceBuy`, LA v0.6 y DR v0.5 incorporados (historial
+  §3.6). Sus gates (`ledger-auditor` y `design-reviewer` sobre ese diff) **no
+  corrieron**.
+- `mutation-tester` sobre `ledger/` (HEAD 92b62a8, vale para 0d59a8a): 44 de
+  55 atrapadas, **un BLOQUEANTE (M51: `ExactReconciler` con una sola
+  divergencia sin test)** y 10 VALE LA PENA, todos tests que faltan.
+  `docs/reportes_agentes/mutation-tester/REPORTE_MUTACION_FASE2_LEDGER_v0.1.md`.
+  El paso "4c" (solo tests, Sonnet alta) se lanzo y se corto sin commit.
+- Pasos 12 y 13 integrados.
+
+## Que sigue, en orden (todo pendiente de lo que Santi decida sobre consumo)
+
+1. **Paso 4c** (Santi lo aprobo; arrancarlo con Sonnet alta): los tests del
+   reporte del `mutation-tester` (M51 primero, M15, M14, M19, M53, M09,
+   M42-M44, M30, E03, ejemplos fijos de M03, M26, M27, y `match=` en los
+   rechazos), sin tocar codigo de produccion. E03 puede pedir validar
+   `strategy_id` en `events.py`: si es asi, frena y avisale.
+2. **Gates pendientes**, solo si Santi los confirma (ver "Consumo"):
+   `design-reviewer` tras el 13 (con las consultas C1-C3 de abajo), y
+   `ledger-auditor` / `design-reviewer` sobre el diff de D38 (`cfcc9af`).
+3. **Tanda 3:** frente H (14 a 18) y frente I (19, 20) a la vez, y el J (21)
+   cuando termine uno (tope de 2). C2 tiene que estar resuelta antes.
+4. Seguí la seccion 7 y 7.5 hasta el 29; los pasos 30 y 31 corren en la PC
    de Santi: frena y avisale.
+
+## Consumo (por que se corto)
+
+Santi: "En 1 dia estamos haciendo 1 cuarto de la fase 2 y ya consumimos el
+85% del limite semanal. Hay algo mal". En este hilo los subagentes sumaron
+~1,3 M tokens, todos Opus: auditor 186k, 4b 200k, design-writer 208k,
+mutation-tester >158k, paso 12 >137k, paso 13 313k. El PM le propuso:
+implementadores en Sonnet salvo 14, 18, 20 y 22; un gate por tanda grande; el
+`mutation-tester` una vez antes del PR; sin gates sobre cambios de diseño.
+**Santi dijo que no** y que va a seguir "como venia haciendo antes" para
+comprobar que cambio. No apliques esa propuesta: segui las reglas de abajo y
+lo que Santi diga en su mensaje.
+
+## Preguntas abiertas a Santi (no frenan nada antes del 26b)
+
+1. **Arranque del maximo de 730 dias.** Santi aclaro (21:45 UTC) que el
+   maximo es el de los ultimos 730 dias y se corre, pero que desde el primer
+   dia tiene que usar el maximo de lo que haya, sin esperar a llenar la
+   ventana. Hoy D38 devuelve `None` hasta llenarla (primera compra BTC en
+   2019-08). El PM recomendo cambiarlo; falta su si, y despues una pasada del
+   `design-writer` sobre D38 (ojo con la invariante 6 / D30: el vivo carga la
+   ventana entera).
+2. **A5:** movimiento entre sleeves con lo libre del origen insuficiente:
+   (a) error, (b) no mover, contarlo e informarlo (recomendado), (c) mover lo
+   libre.
+3. **Sleeve que arranca en 0** y vive de aportes y movimientos: hoy
+   `SleeveSpec.weight` debe ser positivo; se habilitaria en el 26c.
+4. **Paso 28:** Santi dijo "supongo que esta bien cambiarlo" (que dependa del
+   26 y no del 26b). Confirmalo con el antes de tocar el diseño.
+5. **Comision en base igual a toda la posicion spot** (aviso A2 del 4b): hoy
+   da `InvariantViolation I6a`; el PM recomendo rechazo con `LedgerError`.
 
 ## Avisos de los implementadores (para los gates y los pasos que siguen)
 
@@ -163,10 +208,30 @@ Ademas: `106ea20` corrigio dos huecos de contrato del frente A en el diseño
   21b lo tiene que mirar); `PortfolioSpec` sin `priority` (D4.4 ordena por
   prioridad); 4.4 cita un catalogo de grupos del `RunSpec` que no existe.
 
+- **Paso 4b (libro):** el libro ahora exige `trade_id` unico entre fills y
+  liquidaciones, una sola `Commission` por fill y un `source` de funding
+  unico (`"funding:<symbol>:<ms>"`, lo arma el traductor); CLOSE de USD-M con
+  la cantidad entera; `Transfer` solo de la moneda de la cuenta; cuotas >= 0.
+- **Paso 12 (venue/base):** ids `sao-`/`sal-` + 32 hex del sha256 (D17 no
+  fijaba prefijo); forma de `OrderRequest` y `AttachedProtection` validada al
+  construir (`ValueError`), la de `OrderList` en `validate_order_list`
+  (`INVALID_ORDER_LIST`); catalogo `ORDER_TYPE_SHAPES`; el precio de
+  activacion de un trailing no se compara contra el ultimo precio.
+- **Paso 13 (engine):** consultas resueltas a criterio del implementador,
+  para el `design-reviewer`: **C1** `signal_bar_ms` deduce la duracion de la
+  vela de la estrategia de `prepared.index` (el contrato de `attach` no la
+  trae); **C2** `OrderTag.complement` de una pata de proteccion: el contrato
+  dice "none" y D4.2 dice que un stop disparado se complementa como salida
+  (`until_flat`); la transcripcion usa "none": **resolver antes de la tanda
+  3**; **C3** aportes fuera de `[first_open, end)` no entran, y uno sin
+  cierre posterior da `ValueError`. Convenciones de `PROTECTION_TRANSCRIPT`
+  (comentario sobre `TRANSCRIPT_ACCOUNT`) que el frente H tiene que emitir tal
+  cual.
+
 ## Lo que esta frenado y por que
 
-- **Paso 26b (D38):** espera la pasada del punto 2 de "Que sigue" y sus dos
-  gates. `DrawdownBuySpec` entra ahi (B12 cambia sus tipos).
+- **Pasos 26b y 26c (D38, D39):** el diseño ya esta escrito (`cfcc9af`);
+  esperan las preguntas abiertas 1 a 3 y lo que Santi decida sobre sus gates.
 - **Paso 28** depende del 26b en la tabla, pero no usa nada de el (LA v0.6).
   Si al llegar al 28 el 26b sigue frenado, elevalo a Santi con esa
   recomendacion (que el 28 dependa del 26); no reordenes por tu cuenta.
