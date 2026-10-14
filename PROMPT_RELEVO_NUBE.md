@@ -48,7 +48,11 @@ PM de construccion: hilo "Orquestador construccion Fase 2", arranco el
 |---|---|---|---|
 | 1 | `6edebf7` | Opus | integrado, suite 2234 verde |
 | 2 | `582c923` | Opus | integrado, suite 2245 verde |
-| 3-4 (A), 5-6 (B), 7 (C), 8 (D) | — | Opus | tanda 1 en curso desde `582c923` |
+| 7 | `e737c5c` | Opus | integrado |
+| 8 | `fbb9ee7` | Opus | integrado (sin `DrawdownBuySpec`) |
+| 5 | `f7c0094` | Opus | integrado (un primer intento `d7b28c2` quedo rojo y se revirtio en `ab5fdb1`) |
+| 6 | `afe1b2a` | Opus | integrado, suite 2600 verde |
+| 3-4 (A) | — | Opus | en curso |
 | 9-10 (E) | — | — | espera a Santi (medicion y recorte en su PC) |
 | 11 (G) | — | — | espera OK de Santi para instalar quantstats aparte |
 
