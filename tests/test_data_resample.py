@@ -25,10 +25,21 @@ from hypothesis import strategies as st
 import sr_aurum.data.resample as resample_mod
 from sr_aurum.config.loader import resolve
 from sr_aurum.config.schema import StrategySpec
-from sr_aurum.data.candles import SCALE, Candle, insert_candles, to_scaled
+from sr_aurum.data.candles import (
+    SCALE,
+    Candle,
+    _candle_index,
+    _exact_frame,
+    _float_frame,
+    insert_candles,
+    read_candles,
+    to_scaled,
+)
 from sr_aurum.data.gaps import GapError, find_gaps
 from sr_aurum.data.resample import FrameCache, UnsupportedTimeframe, load_frames, resample
 from sr_aurum.data.schema import open_market_db
+from sr_aurum.data.timeframes import TIMEFRAMES, timeframe_ms
+from sr_aurum.domain.series import ExactBars
 from sr_aurum.pipeline.indicators import populate_indicators
 from sr_aurum.rules.rule_classes import evaluate_tree
 
@@ -386,6 +397,244 @@ def test_load_frames_reads_float_and_validates_timeframes(conn):
     assert cache.get("1h")["close"].dtype == np.float64
     with pytest.raises(UnsupportedTimeframe):
         load_frames(conn, "spot", "BTCUSDT", ["1w"], _S, _S + 120 * _MIN)
+
+
+# ---------------------------------------------------------------------------
+# OHLCV entero (FASE_2_DISENO.md, D5; paso 7)
+# ---------------------------------------------------------------------------
+
+_RESAMPLEABLE = [name for name, tf in TIMEFRAMES.items() if tf.pandas_freq is not None]
+_EXACT = ["open", "high", "low", "close", "volume"]
+_OHLC = ["open", "high", "low", "close"]
+
+
+def _values(df: pd.DataFrame) -> np.ndarray:
+    """La matriz que devuelve `_read_array`: columnas en el orden del store."""
+    return df[_COLS].to_numpy(dtype=np.int64)
+
+
+def _cache_from_ints(df: pd.DataFrame) -> FrameCache:
+    """Lo que arma `load_frames` con una lectura, sin pasar por la base."""
+    index = _candle_index(df.index.as_unit("ms").asi8)
+    values = _values(df)
+    return FrameCache(_float_frame(index, values), exact_base=_exact_frame(index, values))
+
+
+def _random_ints(seed: int, n: int, start_min: int, drop: list[int], magnitude: int) -> pd.DataFrame:
+    """1m al azar en enteros de 1e-8, de 1e-8 a ~10^magnitude, con huecos."""
+    rng = np.random.default_rng(seed)
+    scale = 10**magnitude
+    close = rng.integers(1, scale, n, dtype=np.int64)
+    open_ = rng.integers(1, scale, n, dtype=np.int64)
+    high = np.maximum(open_, close) + rng.integers(0, scale, n, dtype=np.int64)
+    low = np.maximum(np.minimum(open_, close) - rng.integers(0, scale, n, dtype=np.int64), 1)
+    volume = rng.integers(0, 10**15, n, dtype=np.int64)
+    df = pd.DataFrame(
+        {
+            "open": open_,
+            "high": high,
+            "low": low,
+            "close": close,
+            "volume": volume,
+            "quote_volume": rng.integers(0, 10**15, n, dtype=np.int64),
+            "trades": rng.integers(0, 500, n, dtype=np.int64),
+            "taker_buy_volume": volume // 2,
+            "taker_buy_quote_volume": rng.integers(0, 10**15, n, dtype=np.int64),
+        },
+        index=pd.date_range(
+            _T0 + pd.Timedelta(minutes=start_min), periods=n, freq="1min", tz="UTC", name="ts"
+        ),
+    )
+    keep = np.ones(n, dtype=bool)
+    keep[[d for d in drop if d < n]] = False
+    return df[keep]
+
+
+_random_bases = st.builds(
+    _random_ints,
+    seed=st.integers(0, 2**32 - 1),
+    n=st.integers(0, 3 * 1440),
+    start_min=st.integers(0, 1440),
+    drop=st.lists(st.integers(0, 3 * 1440), max_size=40),
+    magnitude=st.integers(1, 15),
+)
+
+
+@pytest.mark.slow
+@settings(max_examples=40, deadline=None, suppress_health_check=[HealthCheck.too_slow])
+@given(df=_random_bases)
+def test_exact_bars_match_float_frames_bitwise(df):
+    """
+    D5: para cada timeframe, `exact(tf)` tiene las mismas velas que `get(tf)` y
+    su OHLC dividido por SCALE es BIT A BIT el del frame `float` de
+    indicadores. Si alguno de los dos cambia, la reproduccion se desalinea.
+    """
+    cache = _cache_from_ints(df)
+    for tf in _RESAMPLEABLE:
+        exact, floats = cache.exact(tf), cache.get(tf)
+        assert list(exact.columns) == _EXACT
+        assert (exact.dtypes == np.int64).all()
+        assert exact.index.equals(floats.index)
+        assert exact.index.name == "ts"
+        for c in _OHLC:
+            got = (exact[c].to_numpy() / SCALE).view(np.uint64)
+            assert np.array_equal(got, floats[c].to_numpy().view(np.uint64)), (tf, c)
+
+
+@pytest.mark.slow
+@settings(max_examples=40, deadline=None, suppress_health_check=[HealthCheck.too_slow])
+@given(df=_random_bases)
+def test_base_bar_is_the_aggregate_of_its_minutes(df):
+    """
+    D5, D7: cada vela de `exact(tf)` es el agregado de las velas de
+    `exact("1m")` con etiqueta en `[L, L + dur)`, calculado aparte con enteros
+    de Python. El venue baja de la vela base a sus minutos y se apoya en esto.
+    """
+    cache = _cache_from_ints(df)
+    minutes = cache.exact("1m")
+    assert minutes.equals(df[_EXACT])
+    m_ms = minutes.index.as_unit("ms").asi8
+    rows = [tuple(int(v) for v in r) for r in minutes[_EXACT].itertuples(index=False)]
+    for tf in _RESAMPLEABLE:
+        dur = timeframe_ms(tf)
+        exact = cache.exact(tf)
+        for label, bar in zip(exact.index.as_unit("ms").asi8, exact.itertuples(index=False), strict=True):
+            inside = [rows[k] for k in np.flatnonzero((m_ms >= label) & (m_ms < label + dur))]
+            assert inside, (tf, label)
+            expected = (
+                inside[0][0],
+                max(r[1] for r in inside),
+                min(r[2] for r in inside),
+                inside[-1][3],
+                sum(r[4] for r in inside),
+            )
+            assert tuple(int(v) for v in bar) == expected, (tf, label)
+
+
+def test_exact_volume_overflow_raises():
+    """
+    D5: un volumen diario que no entra en `int64` levanta `OverflowError`, no
+    da la vuelta. Justo debajo del limite, la suma es exacta.
+    """
+    near = 2**63 - 2**44  # por debajo de la cota del chequeo
+    df = _synthetic(1440)
+    df["taker_buy_volume"] = 0
+    per_minute, rest = divmod(near, 1440)
+    df["volume"] = np.int64(per_minute)
+    df.iloc[0, df.columns.get_loc("volume")] = per_minute + rest
+    cache = _cache_from_ints(df)
+    assert int(cache.exact("1d")["volume"].iloc[0]) == near
+    assert int(cache.exact("1h")["volume"].iloc[0]) == 60 * per_minute + rest
+
+    wraps = df.copy()
+    wraps.iloc[1, wraps.columns.get_loc("volume")] = per_minute + 2**44  # la suma exacta es 2**63
+    cache = _cache_from_ints(wraps)
+    cache.exact("1h")  # una hora entra
+    with pytest.raises(OverflowError, match="1d"):
+        cache.exact("1d")
+
+
+def _read_candles_before_step_7(conn, venue, symbol, start_ms, end_ms) -> pd.DataFrame:
+    """`read_candles` tal como estaba antes de extraer la lectura (paso 7), copiada literal."""
+    from sr_aurum.data.candles import _SELECT_SQL, _VALUE_FIELDS, CANDLE_FIELDS
+
+    rows = conn.execute(_SELECT_SQL, (venue, symbol, start_ms, end_ms)).fetchall()
+    arr = np.array([tuple(r) for r in rows], dtype=np.int64).reshape(len(rows), len(CANDLE_FIELDS))
+    index = pd.DatetimeIndex(pd.to_datetime(arr[:, 0], unit="ms", utc=True), name="ts")
+    data: dict[str, np.ndarray] = {}
+    for j, name in enumerate(_VALUE_FIELDS, start=1):
+        col = arr[:, j]
+        data[name] = col if name == "trades" else col / SCALE
+    return pd.DataFrame(data, index=index)
+
+
+def _assert_identical(got: pd.DataFrame, ref: pd.DataFrame) -> None:
+    pd.testing.assert_frame_equal(got, ref, check_exact=True, check_freq=False)
+    assert list(got.dtypes) == list(ref.dtypes)
+    assert got.index.dtype == ref.index.dtype and got.index.name == ref.index.name
+    for c in ref.columns:
+        assert np.array_equal(got[c].to_numpy().view(np.uint64), ref[c].to_numpy().view(np.uint64)), c
+
+
+def test_read_candles_output_unchanged(conn):
+    """
+    D5: la extraccion de la lectura no cambia ni un bit de `read_candles` ni de
+    la base de 1m de `load_frames`: mismos valores, dtypes e indice.
+    """
+    df = _synthetic(300, drop=[3, 4, 200])
+    df.iloc[7, df.columns.get_loc("high")] = 9_000_000 * SCALE + 12_345_678  # precio grande, ocho decimales
+    _store(conn, df)
+    for start, end in ((_S, _S + 300 * _MIN), (_S + 10 * _MIN, _S + 11 * _MIN), (_S, _S)):
+        ref = _read_candles_before_step_7(conn, "spot", "BTCUSDT", start, end)
+        _assert_identical(read_candles(conn, "spot", "BTCUSDT", start, end), ref)
+    cache = load_frames(conn, "spot", "BTCUSDT", ["1m"], _S, _S + 300 * _MIN, on_gap="allow")
+    ref = _read_candles_before_step_7(conn, "spot", "BTCUSDT", _S, _S + 300 * _MIN)
+    _assert_identical(cache.get("1m").drop(columns="n_base"), ref)
+
+
+@pytest.mark.parametrize("tf", ["1m", "1h", "4h"])
+def test_exact_frames_feed_exact_bars(conn, tf):
+    """
+    Contrato con el paso 13: lo que devuelve `exact(tf)` de un cache de
+    `load_frames` entra tal cual en `ExactBars.from_scaled_frame`, con el mismo
+    entero que guardo el store.
+    """
+    df = _synthetic(8 * 60, drop=[100])
+    _store(conn, df)
+    cache = load_frames(conn, "spot", "BTCUSDT", [tf], _S, _S + 8 * 60 * _MIN, on_gap="allow")
+    bars = ExactBars.from_scaled_frame(cache.exact(tf), timeframe_ms(tf))
+    assert len(bars) == len(cache.get(tf)) > 0
+    assert bars.duration_ms == timeframe_ms(tf)
+    assert bars.volume is not None
+    assert bars.labels[0] == _S
+    first_minutes = df.loc[df.index < _T0 + pd.Timedelta(milliseconds=timeframe_ms(tf))]
+    assert bars.ohlc(0) == (
+        int(first_minutes["open"].iloc[0]),
+        int(first_minutes["high"].max()),
+        int(first_minutes["low"].min()),
+        int(first_minutes["close"].iloc[-1]),
+    )
+    assert bars.volume_sum(0, 1) == int(first_minutes["volume"].sum())
+
+
+def test_exact_needs_the_integer_base_and_matches_its_index():
+    df = _synthetic(120)
+    with pytest.raises(ValueError, match="OHLCV entero"):
+        FrameCache(df.astype("float64") / SCALE).exact("1h")
+    index = _candle_index(df.index.as_unit("ms").asi8)
+    floats = _float_frame(index, _values(df))
+    exact = _exact_frame(index, _values(df))
+    with pytest.raises(TypeError, match="int64"):
+        FrameCache(floats, exact_base=exact.astype({"close": "float64"}))
+    with pytest.raises(ValueError, match="columnas"):
+        FrameCache(floats, exact_base=exact[["open", "high", "low", "close"]])
+    with pytest.raises(ValueError, match="indice"):
+        FrameCache(floats, exact_base=exact.iloc[1:])
+    with pytest.raises(UnsupportedTimeframe):
+        FrameCache(floats, exact_base=exact).exact("1w")
+
+
+def test_exact_returns_independent_frames():
+    cache = _cache_from_ints(_synthetic(120))
+    a = cache.exact("1h")
+    a["extra"] = 1
+    assert "extra" not in cache.exact("1h").columns
+
+
+def test_load_frames_reads_the_store_once(conn, monkeypatch):
+    """D5: el frame float y el OHLCV entero salen de una sola lectura."""
+    _store(conn, _synthetic(120))
+    calls = []
+    real = resample_mod._read_array
+
+    def counting(*args, **kw):
+        calls.append(args[1:])
+        return real(*args, **kw)
+
+    monkeypatch.setattr(resample_mod, "_read_array", counting)
+    cache = load_frames(conn, "spot", "BTCUSDT", ["1h"], _S, _S + 120 * _MIN)
+    assert len(calls) == 1
+    assert len(cache.exact("1h")) == len(cache.get("1h")) == 2
 
 
 # ---------------------------------------------------------------------------

@@ -14,12 +14,16 @@ Estas funciones son la UNICA puerta de los scripts del exploratorio a
 2. Delega en el cargador de `data`, sin cambiar su semantica.
 3. Afirma DESPUES sobre lo devuelto, por si el cargador cambia o tiene un bug:
    - Velas: ninguna CIERRA pasado el corte (`apertura + duracion <= cutoff`),
-     en la base de 1m y en cada timeframe pedido. La vela 1d del 2023-09-30
-     cierra el 2023-10-01T00:00Z y vale; la del 2023-10-01, no.
+     en la base de 1m y en cada timeframe pedido, y en la base de 1m del OHLCV
+     entero del cache (`FrameCache.exact`), de la que sale todo `exact(tf)`.
+     La vela 1d del 2023-09-30 cierra el 2023-10-01T00:00Z y vale; la del
+     2023-10-01, no.
    - Externas: indexadas por disponibilidad (`available_at = fecha +
      publication_lag_days`), que es el eje sobre el que `read_daily` aplica el
      rango. Ninguna barra esta disponible pasado el corte, y ninguna cierra
      pasado el corte por la fecha de la fuente (`fecha + 1 dia <= cutoff`).
+   - Externas exactas (`read_daily_exact_sealed`): las mismas, y ademas cada
+     barra, etiquetada por la fecha de la fuente, cierra en el corte o antes.
    - Funding: ningun evento en el corte o despues (`funding_time < cutoff`).
      Un evento es un instante, no un intervalo: el corte es exclusivo, y el del
      2023-10-01T00:00Z ya es holdout.
@@ -243,13 +247,20 @@ def load_frames_sealed(
     cutoff = db.holdout.cutoff_ms
     # La base de 1m primero: todo timeframe que se le pida despues al cache sale de ella.
     for tf in dict.fromkeys([BASE_TF, *timeframes]):
-        frame = cache.get(tf)
-        if len(frame) == 0:
-            continue
-        close_ms = _max_ms(frame.index) + timeframe_ms(tf)
-        if close_ms > cutoff:
-            raise HoldoutViolation(f"{what} {tf}: hay una vela que cierra en {close_ms} ms, pasado el corte")
+        _check_candles_close(what, tf, cache.get(tf), cutoff)
+    # El OHLCV entero: su base de 1m, de la que sale todo `exact(tf)` que se pida
+    # despues. Solo la base: agregar aca cada timeframe adelantaria un `OverflowError`
+    # de volumen de un timeframe que nadie pide exacto.
+    _check_candles_close(f"{what} (OHLCV entero)", BASE_TF, cache.exact(BASE_TF), cutoff)
     return cache
+
+
+def _check_candles_close(what: str, tf: str, frame: pd.DataFrame, cutoff: int) -> None:
+    if len(frame) == 0:
+        return
+    close_ms = _max_ms(frame.index) + timeframe_ms(tf)
+    if close_ms > cutoff:
+        raise HoldoutViolation(f"{what} {tf}: hay una vela que cierra en {close_ms} ms, pasado el corte")
 
 
 def read_daily_sealed(db: SealedDB, source: str, symbol: str, start_ms: int, end_ms: int) -> pd.DataFrame:
@@ -273,6 +284,51 @@ def read_daily_sealed(db: SealedDB, source: str, symbol: str, start_ms: int, end
                 f"{source_close_ms} ms, pasado el corte"
             )
     return df
+
+
+_EXACT_DAILY_COLS: Final = ("open", "high", "low", "close")
+
+
+def read_daily_exact_sealed(
+    db: SealedDB, source: str, symbol: str, start_ms: int, end_ms: int
+) -> pd.DataFrame:
+    """
+    Velas diarias exactas de una serie externa de precios (el oro de Stooq),
+    con el sello: la entrada de `ExactBars.from_scaled_frame(df, DAY_MS)`.
+
+    El rango y los chequeos son los de `read_daily_sealed` (sobre la
+    disponibilidad). La salida cambia de eje: cada barra es la vela del dia que
+    dice la fuente, etiquetada por esa fecha (apertura, `DatetimeIndex` UTC
+    `ts`) y que cierra un dia despues; OHLC `int64` en 1e-8, sin volumen.
+
+    Levanta `ValueError`, sin inventar nada, si la serie no es de precios
+    (`kind`), si le falta algun valor de OHLC (las de FRED solo traen cierre),
+    o si su `publication_lag_days` no es 1: con otro lag la vela cerraria antes
+    de que el dato estuviera disponible, y el motor la usaria antes de tiempo.
+    """
+    df = read_daily_sealed(db, source, symbol, start_ms, end_ms)
+    what = f"externa exacta {source}:{symbol}"
+    kind = df.attrs["kind"]
+    if kind != "price":
+        raise ValueError(f"{what}: kind {kind!r}; una vela de precio necesita kind 'price'")
+    lag = df.attrs["publication_lag_days"]
+    if lag != 1:
+        raise ValueError(
+            f"{what}: publication_lag_days {lag}; la vela del dia cierra un dia despues de su fecha "
+            "y solo coincide con la disponibilidad con lag 1"
+        )
+    missing = [c for c in _EXACT_DAILY_COLS if bool(df[c].isna().any())]
+    if missing:
+        raise ValueError(f"{what}: faltan valores en {missing}; no se inventan")
+    labels = pd.DatetimeIndex(df["date"], name="ts")
+    if not (labels.is_unique and labels.is_monotonic_increasing):
+        raise ValueError(f"{what}: fechas de la fuente repetidas o desordenadas")
+    out = pd.DataFrame({c: df[c].to_numpy(dtype="int64") for c in _EXACT_DAILY_COLS}, index=labels)
+    if len(out):
+        close_ms = _max_ms(out.index) + DAY_MS
+        if close_ms > db.holdout.cutoff_ms:
+            raise HoldoutViolation(f"{what}: hay una vela que cierra en {close_ms} ms, pasado el corte")
+    return out
 
 
 def read_funding_sealed(db: SealedDB, venue: str, symbol: str, start_ms: int, end_ms: int) -> pd.DataFrame:

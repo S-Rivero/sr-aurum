@@ -6,8 +6,13 @@ bordes de salida y ninguno mas:
 
 - `read_candles`: DataFrame `float64` para indicadores. Es el UNICO lugar del
   paquete donde un precio se vuelve float.
-- `iter_candles`: enteros. Es el camino para quien necesite `Decimal` (el
-  SimulatedVenue de la Fase 4 llena a precios de vela: tiene que usar este).
+- `iter_candles`: enteros. Es el camino para quien necesite `Decimal` vela por
+  vela.
+
+`load_frames` (resample.py) lee una sola vez con `_read_array` y arma de ese
+mismo arreglo el frame `float` (`_float_frame`, el de `read_candles`) y el
+OHLCV entero (`_exact_frame`) del que sale el precio exacto del venue
+simulado (FASE_2_DISENO.md, D5).
 
 Rangos: `start_ms` inclusivo, `end_ms` exclusivo, siempre.
 """
@@ -314,6 +319,44 @@ def iter_candles(
         yield Candle(*row)
 
 
+# Columnas del OHLCV entero (`_exact_frame`), en 1e-8: lo que necesita el venue simulado.
+EXACT_FIELDS: Final = ("open", "high", "low", "close", "volume")
+
+
+def _read_array(
+    conn: sqlite3.Connection, venue: str, symbol: str, start_ms: int, end_ms: int
+) -> tuple[np.ndarray, np.ndarray]:
+    """
+    Velas de `[start_ms, end_ms)` como enteros: `(ts_ms, valores)`.
+
+    `ts_ms` es `int64` de forma `(n,)`; `valores`, `int64` de forma
+    `(n, len(_VALUE_FIELDS))` en el orden de `_VALUE_FIELDS`, sin escalar ni
+    redondear: lo que guarda el store.
+    """
+    rows = conn.execute(_SELECT_SQL, (venue, symbol, start_ms, end_ms)).fetchall()
+    arr = np.array([tuple(r) for r in rows], dtype=np.int64).reshape(len(rows), len(CANDLE_FIELDS))
+    return arr[:, 0], arr[:, 1:]
+
+
+def _candle_index(ts: np.ndarray) -> pd.DatetimeIndex:
+    return pd.DatetimeIndex(pd.to_datetime(ts, unit="ms", utc=True), name="ts")
+
+
+def _float_frame(index: pd.DatetimeIndex, values: np.ndarray) -> pd.DataFrame:
+    """El frame de `read_candles` desde el arreglo de `_read_array`."""
+    data: dict[str, np.ndarray] = {}
+    for j, name in enumerate(_VALUE_FIELDS):
+        col = values[:, j]
+        data[name] = col if name == "trades" else col / SCALE
+    return pd.DataFrame(data, index=index)
+
+
+def _exact_frame(index: pd.DatetimeIndex, values: np.ndarray) -> pd.DataFrame:
+    """OHLCV `int64` en 1e-8 desde el arreglo de `_read_array`, sin pasar por float."""
+    data = {name: np.ascontiguousarray(values[:, _VALUE_FIELDS.index(name)]) for name in EXACT_FIELDS}
+    return pd.DataFrame(data, index=index)
+
+
 def read_candles(
     conn: sqlite3.Connection, venue: str, symbol: str, start_ms: int, end_ms: int
 ) -> pd.DataFrame:
@@ -323,14 +366,8 @@ def read_candles(
     Indice `DatetimeIndex` UTC etiquetado por apertura. Precios y volumenes en
     `float64` (division por SCALE); `trades` en `int64`, sin dividir.
     """
-    rows = conn.execute(_SELECT_SQL, (venue, symbol, start_ms, end_ms)).fetchall()
-    arr = np.array([tuple(r) for r in rows], dtype=np.int64).reshape(len(rows), len(CANDLE_FIELDS))
-    index = pd.DatetimeIndex(pd.to_datetime(arr[:, 0], unit="ms", utc=True), name="ts")
-    data: dict[str, np.ndarray] = {}
-    for j, name in enumerate(_VALUE_FIELDS, start=1):
-        col = arr[:, j]
-        data[name] = col if name == "trades" else col / SCALE
-    return pd.DataFrame(data, index=index)
+    ts, values = _read_array(conn, venue, symbol, start_ms, end_ms)
+    return _float_frame(_candle_index(ts), values)
 
 
 def series_bounds(conn: sqlite3.Connection, venue: str, symbol: str) -> tuple[int, int] | None:

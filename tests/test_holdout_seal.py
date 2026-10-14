@@ -12,6 +12,9 @@ Sello del holdout (EXPLORATORIO_DISENO.md, seccion 3): tests (1) a (6).
     `data`, `sqlite3` ni los fixtures.
 (6) `known_exposure` coincide con los recortes posteriores al corte que listan
     `sources.json` y `warmup_sources.json`.
+(7) Los cargadores exactos (FASE_2_DISENO.md, paso 7): el OHLCV entero del
+    cache y las velas diarias exactas de una serie externa respetan el corte,
+    y la verificacion posterior los cubre.
 
 Bases sinteticas en `tmp_path`: ningun dato real.
 """
@@ -35,6 +38,7 @@ from sr_aurum.data.funding import FundingEvent, insert_funding
 from sr_aurum.data.manifest import ExternalSeries
 from sr_aurum.data.schema import open_external_db, open_market_db
 from sr_aurum.data.timeframes import DAY_MS, timeframe_ms
+from sr_aurum.domain.series import ExactBars
 from sr_aurum.research.holdout import (
     HOLDOUT_PATH,
     HoldoutViolation,
@@ -42,6 +46,7 @@ from sr_aurum.research.holdout import (
     load_frames_sealed,
     load_holdout,
     open_sealed,
+    read_daily_exact_sealed,
     read_daily_sealed,
     read_funding_sealed,
 )
@@ -106,7 +111,20 @@ def _build_external(path: Path) -> None:
     px = 1900 * SCALE
     ohlc = [DailyBar(_ms(d), px, px, px, px) for d in days]
     close_only = [DailyBar(_ms(d), None, None, None, px) for d in days]
+    # El esquema pide los tres nulos o ninguno: un dia de Stooq con solo cierre.
+    one_close_only = [
+        DailyBar(_ms(d), None, None, None, px) if i == 3 else DailyBar(_ms(d), px, px, px, px)
+        for i, d in enumerate(days)
+    ]
     metas = [
+        (
+            ExternalSeries(source="stooq", symbol="XAGUSD", name="plata", kind="price", role="crossval"),
+            one_close_only,
+        ),
+        (
+            ExternalSeries(source="stooq", symbol="^VIX", name="vix", kind="level", role="crossval"),
+            ohlc,
+        ),
         (
             ExternalSeries(source="stooq", symbol="XAUUSD", name="oro", kind="price", role="gold_validation"),
             ohlc,
@@ -149,6 +167,10 @@ def dbs(tmp_path_factory):
 LOADERS = {
     "velas": ("load_frames", lambda d, s, e: load_frames_sealed(d.market, VENUE, SYMBOL, ["1m", "1h"], s, e)),
     "externas": ("read_daily", lambda d, s, e: read_daily_sealed(d.external, "stooq", "XAUUSD", s, e)),
+    "externas_exactas": (
+        "read_daily",
+        lambda d, s, e: read_daily_exact_sealed(d.external, "stooq", "XAUUSD", s, e),
+    ),
     "funding": ("read_funding", lambda d, s, e: read_funding_sealed(d.market, VENUE, SYMBOL, s, e)),
 }
 
@@ -182,7 +204,7 @@ def test_range_touching_the_cutoff_is_rejected_before_delegating(dbs, monkeypatc
 @pytest.mark.parametrize("loader", list(LOADERS))
 def test_range_ending_at_the_cutoff_passes(dbs, loader):
     _, call = LOADERS[loader]
-    start = DAILY_START if loader == "externas" else MARKET_START
+    start = DAILY_START if loader.startswith("externas") else MARKET_START
     out = call(dbs, start, CUTOFF)
     frame = out.get("1m") if loader == "velas" else out
     assert len(frame) > 0
@@ -292,6 +314,81 @@ def test_post_check_catches_a_funding_event_at_the_cutoff(dbs, monkeypatch):
         read_funding_sealed(dbs.market, VENUE, SYMBOL, MARKET_START, CUTOFF)
 
 
+# ---------------------------------------------------------------------------
+# (7) Cargadores exactos
+# ---------------------------------------------------------------------------
+
+
+class _ExactLeaks:
+    """Un cache cuyos frames float respetan el corte y cuyo OHLCV entero no."""
+
+    def __init__(self, ok, leaky) -> None:
+        self._ok, self._leaky = ok, leaky
+
+    def get(self, tf: str) -> pd.DataFrame:
+        return self._ok.get(tf)
+
+    def exact(self, tf: str) -> pd.DataFrame:
+        return self._leaky.exact(tf)
+
+
+def test_sealed_exact_loaders_respect_the_cutoff(dbs, monkeypatch):
+    # El OHLCV entero del cache cierra en el corte, en 1m y en cada timeframe.
+    cache = load_frames_sealed(dbs.market, VENUE, SYMBOL, ["1h", "1d"], MARKET_START, CUTOFF)
+    for tf in ("1m", "1h", "1d"):
+        exact = cache.exact(tf)
+        assert _last_ms(exact.index) + timeframe_ms(tf) == CUTOFF
+        assert ExactBars.from_scaled_frame(exact, timeframe_ms(tf)).close[-1] == 100 * SCALE
+
+    # Velas diarias exactas: etiquetadas por la fecha de la fuente, cierran en el
+    # corte o antes. Con lag 1 la del 2023-09-30 esta disponible justo en el corte
+    # (afuera, fin exclusivo): la ultima es la del 2023-09-29.
+    daily = read_daily_exact_sealed(dbs.external, "stooq", "XAUUSD", DAILY_START, CUTOFF)
+    assert daily.index[-1] == pd.Timestamp("2023-09-29", tz="UTC")
+    assert daily.index.name == "ts" and list(daily.columns) == ["open", "high", "low", "close"]
+    bars = ExactBars.from_scaled_frame(daily, DAY_MS)
+    assert bars.volume is None
+    assert bars.ohlc(len(bars) - 1) == (1900 * SCALE,) * 4
+    assert int(bars.labels[-1]) + DAY_MS <= CUTOFF
+
+    # La verificacion posterior mira el OHLCV entero aunque los frames float esten bien.
+    real = _DELEGATES["load_frames"]
+
+    def leaky_exact(conn, venue, symbol, timeframes, start, end, **kw):
+        ok = real(conn, venue, symbol, timeframes, start, end, **kw)
+        return _ExactLeaks(ok, real(conn, venue, symbol, timeframes, start, end + MIN_MS, **kw))
+
+    monkeypatch.setattr(holdout_mod, "load_frames", leaky_exact)
+    with pytest.raises(HoldoutViolation, match="OHLCV entero"):
+        load_frames_sealed(dbs.market, VENUE, SYMBOL, ["1h"], MARKET_START, CUTOFF)
+
+    # Y una vela diaria exacta que cierra pasado el corte, aunque el cargador
+    # que envuelve la deje pasar.
+    real_daily = holdout_mod.read_daily_sealed
+
+    def shifted(*args, **kw):
+        df = real_daily(*args, **kw)
+        df["date"] = df["date"] + pd.Timedelta(days=2)
+        return df
+
+    monkeypatch.setattr(holdout_mod, "read_daily_sealed", shifted)
+    with pytest.raises(HoldoutViolation, match="exacta"):
+        read_daily_exact_sealed(dbs.external, "stooq", "XAUUSD", DAILY_START, CUTOFF)
+
+
+@pytest.mark.parametrize(
+    "source, symbol, match",
+    [
+        ("fred", "DEXUSEU", "publication_lag_days 14"),  # lag 14: la vela cerraria antes de conocerse
+        ("stooq", "XAGUSD", "faltan valores en \\['open', 'high', 'low'\\]"),  # no se inventan
+        ("stooq", "^VIX", "kind 'level'"),  # un nivel no es un precio
+    ],
+)
+def test_daily_exact_rejects_what_is_not_an_exact_price_bar(dbs, source, symbol, match):
+    with pytest.raises(ValueError, match=match):
+        read_daily_exact_sealed(dbs.external, source, symbol, DAILY_START, CUTOFF)
+
+
 def test_sealed_loaders_only_take_their_own_sealed_db(dbs):
     with pytest.raises(sqlite3.OperationalError):
         dbs.market._conn.execute("DELETE FROM candles")  # solo lectura
@@ -299,6 +396,8 @@ def test_sealed_loaders_only_take_their_own_sealed_db(dbs):
         load_frames_sealed(dbs.external, VENUE, SYMBOL, ["1h"], MARKET_START, CUTOFF)
     with pytest.raises(ValueError):
         read_daily_sealed(dbs.market, "stooq", "XAUUSD", DAILY_START, CUTOFF)
+    with pytest.raises(ValueError):
+        read_daily_exact_sealed(dbs.market, "stooq", "XAUUSD", DAILY_START, CUTOFF)
     with pytest.raises(ValueError):
         read_funding_sealed(dbs.external, VENUE, SYMBOL, MARKET_START, CUTOFF)
     with pytest.raises(TypeError):
