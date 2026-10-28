@@ -1,0 +1,7 @@
+name: sr_aurum_proto
+description: Prototipo de sr-aurum en Dart 3 para comparacion de tokens, legibilidad y rendimiento.
+version: 0.1.0
+publish_to: none
+
+environment:
+  sdk: ^3.3.0
