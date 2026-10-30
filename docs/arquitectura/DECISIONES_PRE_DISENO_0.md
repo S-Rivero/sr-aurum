@@ -101,6 +101,13 @@ Para eliminar los errores de contención `SQLITE_BUSY`:
 - Las rutas se resuelven a través de variables de configuración o variables de entorno (`AURUM_DATA_DIR`, default: `./data`).
 - Si se modifica la ubicación de los datos en el archivo de configuración, la actualización se propaga automáticamente a todo el sistema sin tocar ningún archivo de lógica de negocio.
 
+### 5. INVARIANTE 13: Tipado Centralizado en Domain y Abstracción Dinámica
+> **Regla Invariante:** Todos los tipos numéricos monetarios y entidades de negocio (`Price`, `Qty`, `Amount`, `Timestamp`, `OrderID`, `TradeID`) deben definirse **exclusivamente en `pkg/domain/types.go`**.
+- **Prohibido el uso de primitivos crudos desparramados:** Ningún módulo del motor puede declarar variables de dinero o precios usando `int64`, `float64` o `string` sueltos. Se usan siempre los tipos de dominio.
+- **Constructores y Primitivas Universales:** Toda instanciación y extracción se realiza mediante primitivas estándar (`NewPrice`, `PriceFromRaw`, `p.ToFloat()`, `p.Raw()`).
+- **Encapsulamiento Restrictivo:** Los identificadores opacos (`OrderID`, `TradeID`) prohíben operaciones aritméticas. Las operaciones matemáticas de dinero se restringen a métodos seguros (`Mul()`, `Add()`, `Sub()`, `MulRate()`).
+- **Propagación Dinámica:** Si se altera la representación interna de un tipo (ej. migrar de `int64` a `string` en `OrderID`, cambiar la escala $10^8$ o el tipo base de `Amount`), el cambio se realiza en un único archivo de origen (`pkg/domain/types.go`) y se propaga automáticamente a todo el proyecto sin refactorizaciones colaterales.
+
 ---
 
 ## BLOQUE 3: Granularidad, Estilo y Convención de Archivos (CERRADO)
