@@ -13,6 +13,7 @@ El documento constitucional que rige todo el código, pruebas y arquitectura:
 ## 1. 📌 Referencias Rápidas (`referencias/`)
 Fichas técnicas y contratos de consulta directa:
 - **[`TIPOS_Y_FORMATOS.md`](referencias/TIPOS_Y_FORMATOS.md):** Diccionario de tipos de dominio (`Price`, `Qty`, `Amount`), escala $10^{-8}$, métodos seguros y layout de la vela (`Candle`).
+- **[`TIPOS_DE_DATOS_ESTIMADOS.md`](referencias/TIPOS_DE_DATOS_ESTIMADOS.md):** Mapa panorámico de tipos de datos estimados para todas las capas del sistema.
 - **[`SNIPPETS_DISENO.md`](referencias/SNIPPETS_DISENO.md):** Biblioteca de lógica conceptual y fragmentos explicados (`MulDiv` 128-bit, `Result`, `EMA`, etc.).
 
 ---
