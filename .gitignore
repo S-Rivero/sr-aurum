@@ -10,6 +10,7 @@ secrets/
 # Ninguna .db entra a git. El estado es local y reconstruible; ademas
 # guarda credenciales y PnL real.
 *.db
+*.db.bak*
 *.db-wal
 *.db-shm
 *.db-journal
@@ -21,6 +22,7 @@ secrets/
 *.CHECKSUM
 # Anclado a la raiz: sin la barra inicial ignora tambien src/sr_aurum/data/.
 /data/
+/z_legacy_python/data/
 
 # === Entornos ===
 .venv/
