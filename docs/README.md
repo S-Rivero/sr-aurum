@@ -6,7 +6,7 @@ Bienvenido a la documentación del nuevo motor cuantitativo de **sr-aurum** en G
 
 ## ⚖️ Las Reglas Inquebrantables del Sistema
 El documento constitucional que rige todo el código, pruebas y arquitectura:
-- **[`INVARIANTES.md`](INVARIANTES.md):** Las 12 Invariantes Duras no negociables (contabilidad exacta, causalidad sin look-ahead, dinero en escala $10^{-8}$, servidor de Binance con Stop Loss en reposo).
+- **[`INVARIANTES.md`](INVARIANTES.md):** Las 13 Invariantes Duras no negociables (contabilidad exacta, causalidad sin look-ahead, dinero en escala $10^{-8}$, servidor de Binance con Stop Loss en reposo, tipado centralizado en domain).
 
 ---
 
@@ -35,4 +35,5 @@ Investigaciones profundas y fundamentos de bajo nivel:
 
 ## 4. 🚀 Fases de Construcción (`fases/`)
 Documentos de diseño detallado y criterios de aceptación para cada fase:
+- **[`INDICE_FASES.md`](fases/INDICE_FASES.md):** Hoja de ruta maestra de las 6 fases del sistema.
 - *(En construcción: `FASE_1_DATOS_DISENO.md`, `FASE_2_MOTOR_DISENO.md`, etc.)*

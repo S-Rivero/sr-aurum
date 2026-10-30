@@ -4,7 +4,7 @@
 ---
 
 > **Aviso para Desarrolladores y Modelos de IA:**  
-> Las siguientes 12 reglas son **invariantes duras no negociables**. Ninguna optimización, refactorización o cambio de código que viole una sola de estas reglas puede ser aceptado, aunque todos los tests compilen o pasen. Si una invariante contable o de datos se rompe en tiempo de ejecución, el sistema dispara un `panic(...)` inmediato (HALT de emergencia).
+> Las siguientes 13 reglas son **invariantes duras no negociables**. Ninguna optimización, refactorización o cambio de código que viole una sola de estas reglas puede ser aceptado, aunque todos los tests compilen o pasen. Si una invariante contable, de datos o de tipado se rompe en tiempo de ejecución o en revisión de código, el sistema dispara un `panic(...)` inmediato (HALT de emergencia) o se rechaza el commit.
 
 ---
 
@@ -24,6 +24,7 @@
 | **10**| **Cero Secretos ni Bases en Git** | Seguridad / CI | `.gitignore` estricto; nada de `.db`, `.env` ni claves en Git. |
 | **11**| **Single Source of Truth para Rutas** | Configuración / Paths | Prohibido hardcodear rutas. Todo path es dinámico y centralizado. |
 | **12**| **Blindaje de Posición (Server-Side Stops)**| Seguridad Financiera | Toda posición abierta debe tener Stop Loss en reposo en Binance. |
+| **13**| **Tipado Centralizado en Domain** | Dominio / Tipado | Prohibido usar primitivos crudos. Tipos y constructores únicos en `pkg/domain`. |
 
 ---
 
@@ -80,3 +81,10 @@ $$\text{Capital Inicial} + \text{PnL Realizado} - \text{Comisiones} - \text{Fund
 ### Invariante 12: Blindaje de Posición en Exchange (Server-Side Stop Loss)
 - Ninguna posición abierta puede existir en el exchange sin que su correspondiente orden de Stop Loss (y Take Profit si aplica) esté **registrada y activa del lado del servidor de Binance (`STOP_MARKET` / `STOP_LOSS_LIMIT`) en reposo**.
 - Si el proceso local en Go sufre un pánico, un corte de energía o una desconexión total, el capital **nunca queda desprotegido**: el motor de matching de Binance ejecutará el Stop Loss en el exchange automáticamente.
+
+### Invariante 13: Tipado Centralizado en Domain y Abstracción Dinámica
+- **Single Source of Truth para Tipos:** Todos los tipos numéricos y entidades de negocio (`Price`, `Qty`, `Amount`, `Timestamp`, `OrderID`, `TradeID`) deben definirse **exclusivamente en `pkg/domain/types.go`**.
+- **Prohibido el uso de primitivos crudos desparramados:** Ningún módulo (`ledger`, `venue`, `storage`, `engine`) puede declarar variables de dinero o precios usando `int64`, `float64` o `string` sueltos. Debe utilizar siempre los tipos de dominio definidos.
+- **Constructores y Primitivas Universales Obligatorios:** Toda instanciación y conversión debe realizarse mediante constructores estándar (`NewPrice`, `PriceFromRaw`, `p.ToFloat()`, `p.Raw()`).
+- **Encapsulamiento y Restricción Funcional:** Los identificadores opacos (`OrderID`, `TradeID`) no permiten operaciones aritméticas. Las operaciones matemáticas de dinero se restringen a métodos seguros (`Mul()`, `Add()`, `Sub()`, `MulRate()`).
+- **Propagación Dinámica:** Si en el futuro se altera la representación interna (por ejemplo, migrar `OrderID` de `int64` a UUID `string`, cambiar `Amount` de `int64` a un nuevo tipo, o ajustar la escala base), **la modificación se realiza en un único archivo de origen (`pkg/domain/types.go`) y se propaga automáticamente a todo el sistema sin refactorizaciones colaterales**.
