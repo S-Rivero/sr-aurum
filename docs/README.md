@@ -1,0 +1,37 @@
+# ÍNDICE GENERAL DE DOCUMENTACIÓN (SR-AURUM GO 1.23)
+
+Bienvenido a la documentación del nuevo motor cuantitativo de **sr-aurum** en Go 1.23.
+
+---
+
+## ⚖️ Las Reglas Inquebrantables del Sistema
+El documento constitucional que rige todo el código, pruebas y arquitectura:
+- **[`INVARIANTES.md`](docs/INVARIANTES.md):** Las 12 Invariantes Duras no negociables (contabilidad exacta, causalidad sin look-ahead, dinero en escala $10^{-8}$, servidor de Binance con Stop Loss en reposo).
+
+---
+
+## 1. 📌 Referencias Rápidas (`docs/referencias/`)
+Fichas técnicas y contratos de consulta directa:
+- **[`TIPOS_Y_FORMATOS.md`](docs/referencias/TIPOS_Y_FORMATOS.md):** Diccionario de tipos de dominio (`Price`, `Qty`, `Amount`), escala $10^{-8}$, métodos seguros y layout de la vela (`Candle`).
+- **[`SNIPPETS_DISENO.md`](docs/referencias/SNIPPETS_DISENO.md):** Biblioteca de lógica conceptual y fragmentos explicados (`MulDiv` 128-bit, `Result`, `EMA`, etc.).
+
+---
+
+## 2. 🏛️ Arquitectura y Acuerdos (`docs/arquitectura/`)
+Estructura global, mapa de capas y acuerdos de pre-diseño:
+- **[`PANORAMA_INICIAL_GO.md`](docs/arquitectura/PANORAMA_INICIAL_GO.md):** Mapa del sistema en 6 capas desacopladas y hoja de ruta modular para el desarrollo en chats independientes.
+- **[`DECISIONES_PRE_DISENO_0.md`](docs/arquitectura/DECISIONES_PRE_DISENO_0.md):** Acuerdos normativos cerrados (Bloques 1 al 6: persistencia, testing, carpetas de IA, logging).
+
+---
+
+## 3. 🔬 Análisis y Estudios Técnicos (`docs/analisis_y_estudios/`)
+Investigaciones profundas y fundamentos de bajo nivel:
+- **[`REPORTE_ARQUITECTURA_MIGRACION_GO.md`](docs/analisis_y_estudios/REPORTE_ARQUITECTURA_MIGRACION_GO.md):** Análisis de hardware (Caché L1/L2, líneas de 64 bytes) y evaluación detallada de **AoS vs SoA**.
+- **[`ANALISIS_SISTEMICO_VENUE_LEDGER.md`](docs/analisis_y_estudios/ANALISIS_SISTEMICO_VENUE_LEDGER.md):** Auditoría preventiva del ciclo de vida del trade, resolución intra-vela en 1m y prevención de desbordes en el Ledger.
+- **[`PERSISTENCIA_SQLITE_GO.md`](docs/analisis_y_estudios/PERSISTENCIA_SQLITE_GO.md):** Consulta técnica sobre drivers Pure Go (`modernc.org/sqlite`), doble pool y modo WAL.
+
+---
+
+## 4. 🚀 Fases de Construcción (`docs/fases/`)
+Documentos de diseño detallado y criterios de aceptación para cada fase:
+- *(En construcción: `FASE_1_DATOS_DISENO.md`, `FASE_2_MOTOR_DISENO.md`, etc.)*

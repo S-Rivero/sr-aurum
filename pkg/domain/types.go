@@ -1,0 +1,246 @@
+package domain
+
+import (
+	"fmt"
+	"math"
+	"math/bits"
+	"strconv"
+)
+
+// ============================================================================
+// CONSTANTES GLOBALES Y ESCALAS DE PUNTO FIJO
+// ============================================================================
+
+// Scale es la escala de punto fijo estándar para precios, cantidades y montos monetarios.
+// 1 unidad real = 100_000_000 unidades en crudo (10^8, satoshis / octas).
+const Scale int64 = 100_000_000
+const scaleFloat float64 = 100_000_000.0
+
+// ============================================================================
+// 1. TIPOS MONETARIOS Y NUMÉRICOS CENTRALIZADOS (Requisitos 2a, 2b y 2c)
+// ============================================================================
+
+// Price representa un precio unitario de mercado en escala fija de 1e-8.
+// No se puede sumar con cantidades (Qty) ni con saldos (Amount) de forma directa.
+type Price int64
+
+// Qty representa un volumen o cantidad de activo (ej. 0.05 BTC) en escala de 1e-8.
+type Qty int64
+
+// Amount representa dinero, saldo en caja, margen, comisiones o nocional en escala de 1e-8.
+type Amount int64
+
+// Timestamp representa una estampa de tiempo en milisegundos Unix UTC.
+type Timestamp int64
+
+// ============================================================================
+// 2. IDENTIFICADORES OPACOS Y RESTRINGIDOS (Requisito 2c)
+// ============================================================================
+
+// OrderID representa un identificador único de orden.
+// Su campo interno es privado: no permite operaciones matemáticas (+, -, *, /)
+// y puede migrar de int64 a string (ej. UUID o Binance clientOrderId) sin romper el código.
+type OrderID struct {
+	id string
+}
+
+// NewOrderID crea un OrderID a partir de una cadena o identificador de exchange.
+func NewOrderID(id string) OrderID {
+	return OrderID{id: id}
+}
+
+// OrderIDFromInt genera un OrderID a partir de un entero determinístico.
+func OrderIDFromInt(id int64) OrderID {
+	return OrderID{id: strconv.FormatInt(id, 10)}
+}
+
+// String devuelve la representación textual del OrderID.
+func (o OrderID) String() string {
+	return o.id
+}
+
+// IsEmpty indica si el identificador no ha sido inicializado.
+func (o OrderID) IsEmpty() bool {
+	return o.id == ""
+}
+
+// TradeID representa el identificador único de una operación ejecutada.
+type TradeID struct {
+	id string
+}
+
+// NewTradeID crea un TradeID a partir de una cadena.
+func NewTradeID(id string) TradeID {
+	return TradeID{id: id}
+}
+
+// TradeIDFromInt crea un TradeID a partir de un entero.
+func TradeIDFromInt(id int64) TradeID {
+	return TradeID{id: strconv.FormatInt(id, 10)}
+}
+
+// String devuelve la representación textual del TradeID.
+func (t TradeID) String() string {
+	return t.id
+}
+
+// ============================================================================
+// 3. PRIMITIVAS Y CONSTRUCTORES UNIVERSALES (Requisito 2b)
+// ============================================================================
+
+// NewPrice crea un Price a partir de un float64 con redondeo estricto.
+func NewPrice(f float64) Price {
+	return Price(math.Round(f * scaleFloat))
+}
+
+// PriceFromRaw crea un Price directamente desde su valor entero crudo (1e-8).
+func PriceFromRaw(raw int64) Price {
+	return Price(raw)
+}
+
+// NewQty crea un Qty a partir de un float64 con redondeo estricto.
+func NewQty(f float64) Qty {
+	return Qty(math.Round(f * scaleFloat))
+}
+
+// QtyFromRaw crea un Qty directamente desde su valor entero crudo (1e-8).
+func QtyFromRaw(raw int64) Qty {
+	return Qty(raw)
+}
+
+// NewAmount crea un Amount a partir de un float64 con redondeo estricto.
+func NewAmount(f float64) Amount {
+	return Amount(math.Round(f * scaleFloat))
+}
+
+// AmountFromRaw crea un Amount directamente desde su valor entero crudo (1e-8).
+func AmountFromRaw(raw int64) Amount {
+	return Amount(raw)
+}
+
+// NewTimestamp crea un Timestamp desde milisegundos Unix.
+func NewTimestamp(ms int64) Timestamp {
+	return Timestamp(ms)
+}
+
+// ============================================================================
+// 4. MÉTODOS Y OPERACIONES SEGURAS (Requisitos 2a y 2c)
+// ============================================================================
+
+// --- Métodos para Price ---
+
+func (p Price) Raw() int64 {
+	return int64(p)
+}
+
+func (p Price) ToFloat() float64 {
+	return float64(p) / scaleFloat
+}
+
+func (p Price) String() string {
+	return fmt.Sprintf("%.8f", p.ToFloat())
+}
+
+// Mul calcula el nocional resultante: (Price * Qty) / Scale.
+// Utiliza registros nativos de 128 bits para evitar overflow si los valores son altos.
+func (p Price) Mul(q Qty) Amount {
+	return Amount(MulDiv(int64(p), int64(q), Scale))
+}
+
+// --- Métodos para Qty ---
+
+func (q Qty) Raw() int64 {
+	return int64(q)
+}
+
+func (q Qty) ToFloat() float64 {
+	return float64(q) / scaleFloat
+}
+
+func (q Qty) String() string {
+	return fmt.Sprintf("%.8f", q.ToFloat())
+}
+
+func (q Qty) Add(other Qty) Qty {
+	return q + other
+}
+
+func (q Qty) Sub(other Qty) Qty {
+	return q - other
+}
+
+// --- Métodos para Amount ---
+
+func (a Amount) Raw() int64 {
+	return int64(a)
+}
+
+func (a Amount) ToFloat() float64 {
+	return float64(a) / scaleFloat
+}
+
+func (a Amount) String() string {
+	return fmt.Sprintf("%.8f", a.ToFloat())
+}
+
+func (a Amount) Add(other Amount) Amount {
+	return a + other
+}
+
+func (a Amount) Sub(other Amount) Amount {
+	return a - other
+}
+
+// MulRate multiplica un Amount por una tasa en float (ej. comisión de 0.0004 = 0.04%).
+func (a Amount) MulRate(rate float64) Amount {
+	rateRaw := int64(math.Round(rate * scaleFloat))
+	return Amount(MulDiv(int64(a), rateRaw, Scale))
+}
+
+// --- Métodos para Timestamp ---
+
+func (t Timestamp) Raw() int64 {
+	return int64(t)
+}
+
+// ============================================================================
+// 5. ARITMÉTICA EXACTA DE 128 BITS (Hardware Accelerated)
+// ============================================================================
+
+// MulDiv calcula (a * b) / div sin desborde intermedio.
+// Si ambos números son de 64 bits, su producto cabe exactamente en un entero de 128 bits.
+func MulDiv(a, b, div int64) int64 {
+	if a == 0 || b == 0 {
+		return 0
+	}
+	if div == 0 {
+		panic("domain.MulDiv: división por cero")
+	}
+
+	// Manejo seguro del signo
+	negative := false
+	if a < 0 {
+		negative = !negative
+		a = -a
+	}
+	if b < 0 {
+		negative = !negative
+		b = -b
+	}
+	if div < 0 {
+		negative = !negative
+		div = -div
+	}
+
+	// Multiplicación completa de 64x64 bits -> resultado exacto en 128 bits (hi, lo)
+	hi, lo := bits.Mul64(uint64(a), uint64(b))
+
+	// División de 128 bits por 64 bits
+	q, _ := bits.Div64(hi, lo, uint64(div))
+
+	res := int64(q)
+	if negative {
+		return -res
+	}
+	return res
+}
