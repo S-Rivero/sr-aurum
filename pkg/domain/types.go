@@ -5,6 +5,7 @@ import (
 	"math"
 	"math/bits"
 	"strconv"
+	"strings"
 )
 
 // ============================================================================
@@ -32,6 +33,21 @@ type Amount int64
 
 // Timestamp representa una estampa de tiempo en milisegundos Unix UTC.
 type Timestamp int64
+
+// Rate representa una tasa porcentual o ratio en escala fija de 1e-8 (ej. funding rate).
+// Admite valores positivos o negativos.
+type Rate int64
+
+// VenueType representa el tipo de venue o mercado (ej. spot o usdm_perp).
+type VenueType string
+
+const (
+	VenueSpot VenueType = "spot"
+	VenuePerp VenueType = "usdm_perp"
+)
+
+// Symbol representa un ticker normalizado de instrumento (ej. BTCUSDT).
+type Symbol string
 
 // ============================================================================
 // 2. IDENTIFICADORES OPACOS Y RESTRINGIDOS (Requisito 2c)
@@ -123,6 +139,25 @@ func NewTimestamp(ms int64) Timestamp {
 	return Timestamp(ms)
 }
 
+// NewRate crea un Rate a partir de un float64 con redondeo estricto.
+func NewRate(f float64) Rate {
+	return Rate(math.Round(f * scaleFloat))
+}
+
+// RateFromRaw crea un Rate directamente desde su valor entero crudo (1e-8).
+func RateFromRaw(raw int64) Rate {
+	return Rate(raw)
+}
+
+// NewSymbol valida y normaliza un símbolo (5..20 caracteres en mayúsculas).
+func NewSymbol(s string) (Symbol, error) {
+	trimmed := strings.ToUpper(strings.TrimSpace(s))
+	if len(trimmed) < 5 || len(trimmed) > 20 {
+		return "", fmt.Errorf("símbolo inválido '%s': longitud debe estar entre 5 y 20 caracteres", s)
+	}
+	return Symbol(trimmed), nil
+}
+
 // ============================================================================
 // 4. MÉTODOS Y OPERACIONES SEGURAS (Requisitos 2a y 2c)
 // ============================================================================
@@ -201,6 +236,36 @@ func (a Amount) MulRate(rate float64) Amount {
 
 func (t Timestamp) Raw() int64 {
 	return int64(t)
+}
+
+// --- Métodos para Rate ---
+
+func (r Rate) Raw() int64 {
+	return int64(r)
+}
+
+func (r Rate) ToFloat() float64 {
+	return float64(r) / scaleFloat
+}
+
+func (r Rate) String() string {
+	return fmt.Sprintf("%.8f", r.ToFloat())
+}
+
+// --- Métodos para VenueType ---
+
+func (v VenueType) String() string {
+	return string(v)
+}
+
+func (v VenueType) IsValid() bool {
+	return v == VenueSpot || v == VenuePerp
+}
+
+// --- Métodos para Symbol ---
+
+func (s Symbol) String() string {
+	return string(s)
 }
 
 // ============================================================================

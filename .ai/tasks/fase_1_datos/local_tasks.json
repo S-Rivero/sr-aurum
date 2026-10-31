@@ -1,0 +1,147 @@
+{
+  "project_config": {
+    "root_dir": ".",
+    "protected_files": [
+      "pkg/domain/types.go",
+      "pkg/domain/types_test.go",
+      "pkg/domain/gap.go",
+      "pkg/domain/gap_test.go",
+      "pkg/domain/timeframe_test.go",
+      "pkg/domain/candle_test.go",
+      "pkg/domain/series_test.go",
+      "internal/config/paths_test.go",
+      "internal/storage/storage.go",
+      "internal/storage/gaps_test.go",
+      "internal/storage/resample_test.go",
+      "internal/storage/sqlite/conn.go",
+      "internal/storage/sqlite/conn_test.go",
+      "internal/storage/sqlite/market_repo_test.go",
+      "go.mod",
+      "go.sum",
+      "data/*.db"
+    ],
+    "global_invariants": [
+      "Invariante 1 (Sin Look-Ahead Bias): Jamás proyectar velas en formación hacia el pasado; descartar colas incompletas.",
+      "Invariante 2 (Ningún float toca dinero): Operar en enteros de escala fija 1e-8 (domain.Price, domain.Qty, domain.Amount, domain.Rate).",
+      "Invariante 6 (Tracking Error Cero): Paridad bit a bit exacta contra el comportamiento oficial de Binance.",
+      "Invariante 10 (Cero .db en Git): data/*.db ignorado en git.",
+      "Invariante 11 (Single Source of Truth para Rutas): Todas las rutas deben resolverse vía internal/config/paths.go.",
+      "Invariante 13 (Tipado Centralizado): Usar siempre domain.VenueType y domain.Symbol para identificar mercados y tickers, nunca primitivos string desnudos.",
+      "Regla de Scope de Paquete en Go: Prohibido redeclarar constantes (como scaleFloat) o tipos que ya existan en el paquete.",
+      "Comentarios y documentación en inglés o español técnico; mensajes de error en español rioplatense.",
+      "Prohibido modificar archivos de test (*_test.go), interfaces (storage.go) o configuraciones de conexión (conn.go)."
+    ]
+  },
+  "tasks": [
+    {
+      "id": "T3_domain_series",
+      "tier": "heavy",
+      "target_file": "pkg/domain/series.go",
+      "context_files": [
+        "pkg/domain/types.go",
+        "pkg/domain/candle.go"
+      ],
+      "skeleton": "package domain\n\nimport (\n\t\"errors\"\n)\n\ntype CandleSeries struct {\n\tVenue     VenueType\n\tSymbol    Symbol\n\tTimeframe Timeframe\n\tCandles   []Candle\n}\n\nfunc NewCandleSeries(venue VenueType, symbol Symbol, tf Timeframe, candles []Candle) CandleSeries {\n\treturn CandleSeries{\n\t\tVenue:     venue,\n\t\tSymbol:    symbol,\n\t\tTimeframe: tf,\n\t\tCandles:   candles,\n\t}\n}\n\nfunc (cs CandleSeries) Len() int {\n\treturn len(cs.Candles)\n}\n\nfunc (cs CandleSeries) IsEmpty() bool {\n\treturn len(cs.Candles) == 0\n}\n\nfunc (cs CandleSeries) First() (Candle, bool) {\n\t// TODO\n\treturn Candle{}, false\n}\n\nfunc (cs CandleSeries) Last() (Candle, bool) {\n\t// TODO\n\treturn Candle{}, false\n}\n\nfunc (cs CandleSeries) OpensFloat() []float64 {\n\t// TODO\n\treturn nil\n}\n\nfunc (cs CandleSeries) HighsFloat() []float64 {\n\t// TODO\n\treturn nil\n}\n\nfunc (cs CandleSeries) LowsFloat() []float64 {\n\t// TODO\n\treturn nil\n}\n\nfunc (cs CandleSeries) ClosesFloat() []float64 {\n\t// TODO\n\treturn nil\n}\n\nfunc (cs CandleSeries) VolumesFloat() []float64 {\n\t// TODO\n\treturn nil\n}\n\nfunc (cs CandleSeries) Timestamps() []int64 {\n\t// TODO\n\treturn nil\n}\n\nfunc (cs CandleSeries) OpensFloatInto(dst []float64) []float64 {\n\t// TODO\n\treturn nil\n}\n\nfunc (cs CandleSeries) HighsFloatInto(dst []float64) []float64 {\n\t// TODO\n\treturn nil\n}\n\nfunc (cs CandleSeries) LowsFloatInto(dst []float64) []float64 {\n\t// TODO\n\treturn nil\n}\n\nfunc (cs CandleSeries) ClosesFloatInto(dst []float64) []float64 {\n\t// TODO\n\treturn nil\n}\n\nfunc (cs CandleSeries) VolumesFloatInto(dst []float64) []float64 {\n\t// TODO\n\treturn nil\n}\n\nfunc (cs CandleSeries) TimestampsInto(dst []int64) []int64 {\n\t// TODO\n\treturn nil\n}\n\nfunc (cs CandleSeries) ValidateSeries(stepMs int64) error {\n\t// TODO\n\treturn nil\n}\n",
+      "prefill": "package domain\n\nimport (\n\t\"errors\"\n\t\"fmt\"\n)\n\n",
+      "spec": "Implementar en pkg/domain/series.go los extractores SoA sobre CandleSeries convirtiendo enteros a float64 dividiendo por scaleFloat (constante ya declarada en types.go; NO redeclararla). Las variantes standard (OpensFloat, HighsFloat, LowsFloat, ClosesFloat, VolumesFloat) retornan nil si len==0, o alocan make([]float64, len(cs.Candles)). Las variantes *Into(dst) reutilizan la capacidad de dst: si len==0 retornan dst; si cap(dst) >= len(cs.Candles) hacen dst = dst[:len(cs.Candles)] sin alocar; si cap(dst) < len(cs.Candles) alocan make([]float64, len(cs.Candles)). Timestamps() y TimestampsInto(dst) extraen int64 crudos. ValidateSeries valida cada vela con c.Validate(stepMs) y verifica orden estrictamente creciente: Candles[i].Timestamp > Candles[i-1].Timestamp (devolviendo error si está vacía o si alguna regla falla). Venue es VenueType y Symbol es Symbol.",
+      "test_cmd": "go test -v ./pkg/domain -run \"TestCandleSeries\"",
+      "commit_msg": "feat(domain): T3 CandleSeries y extractores SoA con variantes Zero-Alloc",
+      "status": "PENDING"
+    },
+    {
+      "id": "T1_domain_timeframe",
+      "tier": "heavy",
+      "target_file": "pkg/domain/timeframe.go",
+      "context_files": [
+        "pkg/domain/types.go",
+        "z_legacy_python/src/sr_aurum/data/timeframes.py"
+      ],
+      "skeleton": "package domain\n\nimport (\n\t\"fmt\"\n)\n\ntype Timeframe string\n\nconst (\n\tTF1m  Timeframe = \"1m\"\n\tTF3m  Timeframe = \"3m\"\n\tTF5m  Timeframe = \"5m\"\n\tTF15m Timeframe = \"15m\"\n\tTF30m Timeframe = \"30m\"\n\tTF1h  Timeframe = \"1h\"\n\tTF2h  Timeframe = \"2h\"\n\tTF4h  Timeframe = \"4h\"\n\tTF6h  Timeframe = \"6h\"\n\tTF8h  Timeframe = \"8h\"\n\tTF12h Timeframe = \"12h\"\n\tTF1d  Timeframe = \"1d\"\n)\n\nvar AllTimeframes = []Timeframe{\n\tTF1m, TF3m, TF5m, TF15m, TF30m,\n\tTF1h, TF2h, TF4h, TF6h, TF8h, TF12h,\n\tTF1d,\n}\n\nfunc (tf Timeframe) String() string {\n\treturn string(tf)\n}\n\nfunc (tf Timeframe) DurationMs() int64 {\n\t// TODO\n\treturn 0\n}\n\nfunc (tf Timeframe) BucketStart(tsMs int64) int64 {\n\t// TODO\n\treturn 0\n}\n\nfunc (tf Timeframe) IsFirstMinute(tsMs int64) bool {\n\t// TODO\n\treturn false\n}\n\nfunc (tf Timeframe) IsLastMinute(tsMs int64) bool {\n\t// TODO\n\treturn false\n}\n\nfunc ParseTimeframe(s string) (Timeframe, error) {\n\t// TODO\n\treturn \"\", fmt.Errorf(\"timeframe no soportado: %s\", s)\n}\n\nfunc FloorToCoarsestBucket(fromTsMs int64, tfs ...Timeframe) int64 {\n\t// TODO\n\treturn fromTsMs\n}\n",
+      "prefill": "package domain\n\nimport (\n\t\"fmt\"\n)\n\n",
+      "spec": "Implementar en pkg/domain/timeframe.go el catálogo formal de Timeframes, duraciones en milisegundos (1m=60_000, 3m=180_000, 5m=300_000, 15m=900_000, 30m=1_800_000, 1h=3_600_000, 2h=7_200_000, 4h=14_400_000, 6h=21_600_000, 8h=28_800_000, 12h=43_200_000, 1d=86_400_000), cálculo de BucketStart(tsMs) anclado a Unix UTC ((tsMs / durMs) * durMs), IsFirstMinute (tsMs % durMs == 0), IsLastMinute ((tsMs + 60_000) % durMs == 0), ParseTimeframe, y FloorToCoarsestBucket(fromTsMs, tfs...) que busca el timeframe con mayor DurationMs y redondea fromTsMs hacia abajo al inicio de su bucket. NO importar paquetes no utilizados.",
+      "test_cmd": "go test -v ./pkg/domain -run \"TestTimeframe|TestFloorToCoarsestBucket\"",
+      "commit_msg": "feat(domain): T1 implementar catalogo Timeframe, duraciones y FloorToCoarsestBucket"
+    },
+    {
+      "id": "T2_domain_candle",
+      "tier": "cascade",
+      "target_file": "pkg/domain/candle.go",
+      "context_files": [],
+      "skeleton": "package domain\n\ntype Candle struct {\n\tTimestamp int64\n\tOpen      int64\n\tHigh      int64\n\tLow       int64\n\tClose     int64\n\tVolume    int64\n}\n\nfunc (c Candle) OpenPrice() Price {\n\treturn Price(c.Open)\n}\n\nfunc (c Candle) HighPrice() Price {\n\treturn Price(c.High)\n}\n\nfunc (c Candle) LowPrice() Price {\n\treturn Price(c.Low)\n}\n\nfunc (c Candle) ClosePrice() Price {\n\treturn Price(c.Close)\n}\n\nfunc (c Candle) VolumeQty() Qty {\n\treturn Qty(c.Volume)\n}\n\nfunc (c Candle) Validate(stepMs int64) error {\n\t// TODO\n\treturn nil\n}\n\nfunc (c Candle) CloseTime(stepMs int64) int64 {\n\t// TODO\n\treturn c.Timestamp\n}\n\nfunc (c Candle) IsBullish() bool {\n\t// TODO\n\treturn false\n}\n\ntype FundingEvent struct {\n\tVenue         VenueType\n\tSymbol        Symbol\n\tFundingTimeMs int64\n\tRate          Rate\n\tMarkPrice     int64\n\tHasMarkPrice  bool\n}\n\ntype QuarantinedCandle struct {\n\tVenue           VenueType\n\tSymbol          Symbol\n\tTsMs            int64\n\tDataset         string\n\tFilename        string\n\tRowNum          int64\n\tReason          string\n\tRawRow          string\n\tQuarantinedAtMs int64\n}\n",
+      "prefill": "package domain\n\nimport (\n\t\"errors\"\n\t\"fmt\"\n)\n\n",
+      "spec": "Implementar en pkg/domain/candle.go los métodos del struct Candle (48 bytes): Validate(stepMs int64) error que valida Timestamp % stepMs == 0, Timestamp >= 1500000000000 y < 4102444800000, Low > 0, High >= Low, High >= Open, High >= Close, Low <= Open, Low <= Close, Volume >= 0 devolviendo error si alguna regla no se cumple (usar fmt.Errorf o errors.New, NO importar librerías no utilizadas); CloseTime(stepMs int64) int64 retornando c.Timestamp + stepMs; e IsBullish() bool retornando c.Close >= c.Open.",
+      "test_cmd": "go test -v ./pkg/domain -run \"^TestCandle(Memory|Validate|Close)\"",
+      "commit_msg": "feat(domain): T2 struct Candle de 48B, Validate, CloseTime e IsBullish",
+      "status": "PASSED",
+      "last_attempt": 1,
+      "model_used": "qwen3-8b-nothink"
+    },
+    {
+      "id": "T4_config_paths",
+      "tier": "cascade",
+      "target_file": "internal/config/paths.go",
+      "context_files": [],
+      "skeleton": "package config\n\nimport (\n\t\"os\"\n\t\"path/filepath\"\n)\n\ntype Paths struct {\n\tDataDir   string\n\tConfigDir string\n\tLegacyDir string\n}\n\nfunc ResolvePaths() Paths {\n\tdataDir := os.Getenv(\"AURUM_DATA_DIR\")\n\tif dataDir == \"\" {\n\t\tdataDir = \"data\"\n\t}\n\tconfigDir := os.Getenv(\"AURUM_CONFIG_DIR\")\n\tif configDir == \"\" {\n\t\tconfigDir = \"config\"\n\t}\n\tlegacyDir := os.Getenv(\"AURUM_LEGACY_DIR\")\n\tif legacyDir == \"\" {\n\t\tlegacyDir = \"z_legacy_python\"\n\t}\n\n\treturn Paths{\n\t\tDataDir:   dataDir,\n\t\tConfigDir: configDir,\n\t\tLegacyDir: legacyDir,\n\t}\n}\n\nfunc (p Paths) MarketDBPath() string {\n\treturn filepath.Join(p.DataDir, \"market.db\")\n}\n\nfunc (p Paths) LegacyMarketDBPath() string {\n\treturn filepath.Join(p.LegacyDir, \"data\", \"market.db\")\n}\n\nfunc (p Paths) BinanceFixturesDir() string {\n\treturn filepath.Join(p.LegacyDir, \"tests\", \"fixtures\", \"binance\")\n}\n\nfunc (p Paths) KnownGapsPath() string {\n\treturn filepath.Join(p.ConfigDir, \"known_gaps.yaml\")\n}\n",
+      "prefill": "package config\n\n",
+      "spec": "Completar y certificar en internal/config/paths.go la resolución de rutas respetando el Invariante 11: lectura de AURUM_DATA_DIR (default 'data'), AURUM_CONFIG_DIR (default 'config'), AURUM_LEGACY_DIR (default 'z_legacy_python'), y los métodos MarketDBPath(), LegacyMarketDBPath(), BinanceFixturesDir(), KnownGapsPath().",
+      "test_cmd": "go test -v ./internal/config -run \"TestResolvePaths\"",
+      "commit_msg": "feat(config): T4 resolvedor de rutas dinamicas AURUM_DATA_DIR (Invariante 11)",
+      "status": "PASSED",
+      "last_attempt": 1,
+      "model_used": "qwen3-8b-nothink"
+    },
+    {
+      "id": "T5_storage_gaps",
+      "tier": "heavy",
+      "target_file": "internal/storage/gaps.go",
+      "context_files": [
+        "internal/storage/storage.go",
+        "pkg/domain/gap.go",
+        "pkg/domain/candle.go",
+        "pkg/domain/types.go",
+        "z_legacy_python/src/sr_aurum/data/gaps.py"
+      ],
+      "skeleton": "package storage\n\nimport (\n\t\"errors\"\n\n\t\"sr-aurum/pkg/domain\"\n)\n\nfunc FindGaps(tsMs []int64, stepMs int64, startMs, endMs *int64) ([]domain.Gap, error) {\n\tif stepMs <= 0 {\n\t\treturn nil, errors.New(\"stepMs debe ser positivo\")\n\t}\n\treturn nil, nil\n}\n\nfunc FindSeriesGaps(series domain.CandleSeries, stepMs int64, startMs, endMs *int64) ([]domain.Gap, error) {\n\treturn nil, nil\n}\n\nfunc ClassifyGaps(gaps []domain.Gap, venue domain.VenueType, symbol domain.Symbol, known []domain.KnownGap) (explained, unexplained []domain.Gap) {\n\treturn nil, nil\n}\n\nfunc QuarantineKnownGaps(quarantined []domain.QuarantinedCandle) []domain.KnownGap {\n\treturn nil\n}\n\nfunc RenderGapReport(unexplained, explained []domain.Gap, quarantined []domain.QuarantinedCandle) string {\n\treturn \"\"\n}\n",
+      "prefill": "package storage\n\nimport (\n\t\"errors\"\n\t\"fmt\"\n\t\"strings\"\n\n\t\"sr-aurum/pkg/domain\"\n)\n\n",
+      "spec": "Migrar e implementar en internal/storage/gaps.go las funciones de detección y reporte de huecos con paridad exacta respecto a z_legacy_python/src/sr_aurum/data/gaps.py usando tipos tipados domain.VenueType y domain.Symbol: FindGaps valida stepMs > 0, timestamps en grilla (ts % stepMs == 0) o devuelve error, orden estrictamente creciente sin duplicados; detecta hueco inicial si startMs < ts[0], huecos intermedios si ts[i] - ts[i-1] > stepMs con Gap{StartMs: ts[i-1]+stepMs, EndMs: ts[i], Missing: (ts[i] - (ts[i-1]+stepMs))/stepMs}, y hueco final si endMs > ts[-1]+stepMs. FindSeriesGaps delega extrayendo Timestamps(). ClassifyGaps separa huecos que coinciden con KnownGap. QuarantineKnownGaps crea KnownGaps a partir de velas en cuarentena. RenderGapReport genera reporte markdown con secciones 'Huecos No Explicados', 'Huecos Explicados' y 'Velas en Cuarentena'.",
+      "test_cmd": "go test -v ./internal/storage -run \"TestFindGaps|TestClassifyGaps|TestRenderGapReport\"",
+      "commit_msg": "feat(storage): T5 detector FindGaps, ClassifyGaps y RenderGapReport"
+    },
+    {
+      "id": "T6_storage_resample",
+      "tier": "heavy",
+      "target_file": "internal/storage/resample.go",
+      "context_files": [
+        "internal/storage/storage.go",
+        "pkg/domain/timeframe.go",
+        "pkg/domain/candle.go",
+        "pkg/domain/gap.go",
+        "pkg/domain/types.go",
+        "z_legacy_python/src/sr_aurum/data/resample.py"
+      ],
+      "skeleton": "package storage\n\nimport (\n\t\"context\"\n\t\"errors\"\n\t\"fmt\"\n\n\t\"sr-aurum/pkg/domain\"\n)\n\nvar ErrVolumeOverflow = errors.New(\"desborde de entero en acumulación de volumen (VolumeOverflow)\")\n\nfunc Resample(base []domain.Candle, targetTF domain.Timeframe) ([]domain.Candle, error) {\n\tcandles, _, err := ResampleWithCounts(base, targetTF)\n\treturn candles, err\n}\n\nfunc ResampleWithCounts(base []domain.Candle, targetTF domain.Timeframe) ([]domain.Candle, []int, error) {\n\tif len(base) == 0 {\n\t\treturn nil, nil, nil\n\t}\n\treturn nil, nil, nil\n}\n\ntype FrameCache struct {\n\tVenue  domain.VenueType\n\tSymbol domain.Symbol\n\tBase   domain.CandleSeries\n\tFrames map[domain.Timeframe]domain.CandleSeries\n\tGaps   []domain.Gap\n}\n\nfunc (fc *FrameCache) Get(tf domain.Timeframe) (domain.CandleSeries, bool) {\n\tif fc == nil || fc.Frames == nil {\n\t\treturn domain.CandleSeries{}, false\n\t}\n\ts, ok := fc.Frames[tf]\n\treturn s, ok\n}\n\nfunc LoadFrames(\n\tctx context.Context,\n\treader CandleReader,\n\tvenue domain.VenueType,\n\tsymbol domain.Symbol,\n\tfromTsMs, toTsMs int64,\n\tpolicy domain.GapPolicy,\n\ttfs ...domain.Timeframe,\n) (*FrameCache, error) {\n\treturn nil, fmt.Errorf(\"LoadFrames no implementado\")\n}\n",
+      "prefill": "package storage\n\nimport (\n\t\"context\"\n\t\"errors\"\n\t\"fmt\"\n\t\"math\"\n\n\t\"sr-aurum/pkg/domain\"\n)\n\n",
+      "spec": "Implementar en internal/storage/resample.go el algoritmo Resample determinista en enteros de escala 1e-8. Si targetTF == TF1m retorna copia. Duración durMs := targetTF.DurationMs(). Agrupa velas continuas por bucketStart := targetTF.BucketStart(c.Timestamp). Regla D5 Head Drop: descarta el primer bucket si base[0].Timestamp != bucketStart. Regla D5/Invariante 1 Tail Drop: descarta el último bucket si la última vela del bucket no tiene (lastTs + 60000) % durMs == 0. Por cada bucket completo: Open es el Open de la primera vela, High es el max(High), Low es el min(Low), Close es el Close de la última vela, Volume es la suma de volúmenes con comprobación 'if accVol > math.MaxInt64 - c.Volume { return nil, nil, ErrVolumeOverflow }'. ResampleWithCounts además devuelve el slice de conteos de velas base por bucket. LoadFrames usa FloorToCoarsestBucket sobre fromTsMs, llama a reader.Load1m con venue y symbol tipados, chequea huecos con FindGaps según policy (si GapPolicyRaise y hay huecos devuelve &domain.GapError{Gaps: gaps}), resamplea cada timeframe solicitado y devuelve *FrameCache.",
+      "test_cmd": "go test -v ./internal/storage -run \"TestResample|TestPartialHeadDrop|TestOpenTailDrop|TestVolumeOverflowGuard\"",
+      "commit_msg": "feat(storage): T6 algoritmo Resample, descarte cabeza/cola y paridad bitwise con Binance"
+    },
+    {
+      "id": "T7_sqlite_repo",
+      "tier": "heavy",
+      "target_file": "internal/storage/sqlite/market_repo.go",
+      "context_files": [
+        "internal/storage/sqlite/conn.go",
+        "internal/storage/storage.go",
+        "pkg/domain/candle.go",
+        "pkg/domain/types.go",
+        "z_legacy_python/src/sr_aurum/data/schema.py",
+        "z_legacy_python/src/sr_aurum/data/candles.py"
+      ],
+      "skeleton": "package sqlite\n\nimport (\n\t\"context\"\n\t\"database/sql\"\n\t\"errors\"\n\t\"iter\"\n\n\t\"sr-aurum/pkg/domain\"\n)\n\ntype MarketRepo struct {\n\tdb       *sql.DB\n\treadOnly bool\n}\n\nfunc NewMarketRepo(db *sql.DB, readOnly bool) *MarketRepo {\n\treturn &MarketRepo{\n\t\tdb:       db,\n\t\treadOnly: readOnly,\n\t}\n}\n\nfunc (r *MarketRepo) Load1m(ctx context.Context, venue domain.VenueType, symbol domain.Symbol, fromTsMs, toTsMs int64) ([]domain.Candle, error) {\n\treturn nil, nil\n}\n\nfunc (r *MarketRepo) Stream(ctx context.Context, venue domain.VenueType, symbol domain.Symbol, fromTsMs, toTsMs int64) iter.Seq2[domain.Candle, error] {\n\treturn func(yield func(domain.Candle, error) bool) {}\n}\n\nfunc (r *MarketRepo) SeriesBounds(ctx context.Context, venue domain.VenueType, symbol domain.Symbol) (minTsMs, maxTsMs int64, count int64, err error) {\n\treturn 0, 0, 0, nil\n}\n\nfunc (r *MarketRepo) LoadFunding(ctx context.Context, venue domain.VenueType, symbol domain.Symbol, fromTsMs, toTsMs int64) ([]domain.FundingEvent, error) {\n\treturn nil, nil\n}\n\nfunc (r *MarketRepo) LoadQuarantined(ctx context.Context, venue domain.VenueType, symbol domain.Symbol) ([]domain.QuarantinedCandle, error) {\n\treturn nil, nil\n}\n\nfunc (r *MarketRepo) InsertCandles(ctx context.Context, venue domain.VenueType, symbol domain.Symbol, candles []domain.Candle) error {\n\tif r.readOnly {\n\t\treturn errors.New(\"operación denegada: MarketRepo en modo solo lectura\")\n\t}\n\treturn nil\n}\n\nfunc (r *MarketRepo) InsertFunding(ctx context.Context, events []domain.FundingEvent) error {\n\tif r.readOnly {\n\t\treturn errors.New(\"operación denegada: MarketRepo en modo solo lectura\")\n\t}\n\treturn nil\n}\n\nfunc (r *MarketRepo) InsertQuarantined(ctx context.Context, records []domain.QuarantinedCandle) error {\n\tif r.readOnly {\n\t\treturn errors.New(\"operación denegada: MarketRepo en modo solo lectura\")\n\t}\n\treturn nil\n}\n\nfunc MigrateFromLegacyDB(ctx context.Context, legacyDBPath, targetDBPath string) error {\n\treturn nil\n}\n",
+      "prefill": "package sqlite\n\nimport (\n\t\"context\"\n\t\"database/sql\"\n\t\"errors\"\n\t\"fmt\"\n\t\"iter\"\n\n\t\"sr-aurum/pkg/domain\"\n)\n\n",
+      "spec": "Implementar en internal/storage/sqlite/market_repo.go los métodos de MarketRepo usando domain.VenueType y domain.Symbol: Load1m pre-aloca capacity := (toTsMs - fromTsMs) / 60000 si toTsMs > fromTsMs, ejecuta 'SELECT ts_ms, open, high, low, close, volume FROM candles_1m WHERE venue = ? AND symbol = ? AND ts_ms >= ? AND ts_ms < ? ORDER BY ts_ms ASC' con venue.String() y symbol.String() escaneando directamente en el slice. Stream provee un iterador iter.Seq2[domain.Candle, error] con cursor activo cerrando rows en defer. SeriesBounds ejecuta 'SELECT COALESCE(MIN(ts_ms),0), COALESCE(MAX(ts_ms),0), COUNT(*) FROM candles_1m WHERE venue = ? AND symbol = ?'. InsertCandles inserta en chunks/batch dentro de una transacción con prepared statement INSERT OR REPLACE INTO candles_1m VALUES (?, ?, ?, ?, ?, ?, ?, ?). MigrateFromLegacyDB abre legacyDBPath en solo lectura, abre/crea targetDBPath con OpenMarketReadWrite, lee de la tabla 'candles' (WHERE timeframe = '1m' o equivalente de Python) e inserta en batches en candles_1m, compactando la base.",
+      "test_cmd": "go test -v ./internal/storage/sqlite -run \"TestMarketRepo|TestMigrateFromLegacyDB\"",
+      "commit_msg": "feat(storage): T7 MarketRepo Load1m, Stream iter.Seq2 y MigrateFromLegacyDB"
+    }
+  ]
+}

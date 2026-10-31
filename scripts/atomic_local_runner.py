@@ -19,6 +19,7 @@ Características principales:
 """
 
 import argparse
+import copy
 import json
 import os
 import re
@@ -253,38 +254,65 @@ def extract_code_block(raw_text: str, prefill: str = "") -> str:
 # ==============================================================================
 
 def build_task_prompt(task: dict, project_cfg: dict, root_dir: Path, prev_error: str = "") -> str:
+    target_path = Path(task["target_file"])
+    is_go = target_path.suffix == ".go"
+
     invariants = project_cfg.get("global_invariants", [])
     inv_block = "\n".join(f"- {item}" for item in invariants) if invariants else "- Escribir código limpio, sin dependencias externas no autorizadas."
 
     parts = [
         "# Especificación de Tarea de Implementación Local",
         f"## Archivo Destino: `{task['target_file']}`",
-        "## Invariantes Obligatorios:",
+        "## Invariantes Obligatorios del Proyecto:",
         inv_block,
-        "\n## Contrato y Requerimientos:",
-        task["spec"]
     ]
 
-    # Incluir archivos de referencia (ej. fuente Python a migrar, skeleton Go o archivo base a editar)
-    for ref_path_str in task.get("context_files", []):
-        ref_path = root_dir / ref_path_str
-        if ref_path.exists():
-            content = ref_path.read_text(encoding="utf-8")
-            parts.append(f"\n## Archivo de Referencia (`{ref_path_str}`):\n```\n{content}\n```")
+    if is_go:
+        parts.append(
+            "\n## Reglas Críticas de Compilación y Tipado Go:\n"
+            "1. **Scope de Paquete:** Estás editando un archivo que convive con otros en el mismo paquete. "
+            "Está ESTRICTAMENTE PROHIBIDO redeclarar constantes (ej. `scaleFloat`), structs o tipos que ya existan en el paquete o en los archivos de contexto.\n"
+            "2. **Tipado Fuerte de Dominio (Cero Primitivos Desnudos):** Usá SIEMPRE los tipos formalmente declarados en el dominio (`VenueType`, `Symbol`, `Price`, `Qty`, `Rate`, `Timestamp`, `Timeframe`). "
+            "Está estrictamente prohibido usar strings o floats primitivos desnudos para representar conceptos que posean un tipo formal en `types.go`.\n"
+            "3. **Fidelidad Absoluta al Skeleton:** Respetá los nombres exactos de campos, firmas de funciones y métodos del Skeleton proporcionado. No alteres ni relajes los tipos.\n"
+            "4. **Imports Mínimos:** Importá ÚNICAMENTE los paquetes estándar o del proyecto necesarios. En Go, cualquier import no usado genera un error de compilación inmediato."
+        )
+
+    parts.append(f"\n## Contrato y Requerimientos de la Tarea:\n{task['spec']}")
+
+    context_files = task.get("context_files", [])
+    go_contexts = [f for f in context_files if f.endswith(".go")]
+    other_contexts = [f for f in context_files if not f.endswith(".go")]
+
+    if go_contexts:
+        parts.append("\n## Contratos Go de Referencia (Tipos e Interfaces del Proyecto - Usar directamente, NO re-declarar):")
+        for ref_str in go_contexts:
+            ref_path = root_dir / ref_str
+            if ref_path.exists():
+                content = ref_path.read_text(encoding="utf-8")
+                parts.append(f"### `{ref_str}`:\n```go\n{content}\n```")
+
+    if other_contexts:
+        parts.append("\n## Referencia de Lógica de Negocio (Código Legacy Python - Traducir a Go idiomático según el Skeleton y el Contrato):")
+        for ref_str in other_contexts:
+            ref_path = root_dir / ref_str
+            if ref_path.exists():
+                content = ref_path.read_text(encoding="utf-8")
+                parts.append(f"### `{ref_str}` (Traducir a Go idiomático según el Skeleton y el Contrato):\n```python\n{content}\n```")
 
     if task.get("skeleton"):
-        parts.append(f"\n## Skeleton / Firmas Exactas a Respetar:\n```\n{task['skeleton']}\n```")
+        parts.append(f"\n## Skeleton / Firmas Exactas a Implementar:\n```go\n{task['skeleton']}\n```")
 
     parts.append(
         "\n## Instrucción de Salida:\n"
-        f"Devolvé ÚNICAMENTE el contenido completo y válido de `{task['target_file']}` dentro de un único bloque de código markdown (``` ... ```), sin explicaciones adicionales."
+        f"Devolvé ÚNICAMENTE el código Go completo y válido de `{task['target_file']}` dentro de un único bloque de código markdown (```go ... ```), sin explicaciones ni texto introductorio."
     )
 
     if prev_error:
         parts.append(
-            "\n### ⚠️ Tu implementación previa falló con el siguiente error de compilación/validación:\n"
-            f"```text\n{prev_error[-1200:]}\n```\n"
-            "Corregí la solución resolviendo ese error exacto y manteniendo intacto el resto del contrato."
+            "\n### ⚠️ Tu intento previo falló con el siguiente error de compilación/test:\n"
+            f"```text\n{prev_error[-1500:]}\n```\n"
+            "Corregí el código resolviendo ese error exacto, manteniendo el tipado fuerte y sin redeclarar símbolos existentes en el paquete."
         )
 
     return "\n".join(parts)
@@ -379,10 +407,10 @@ def run_plan(plan_path: Path, max_attempts: int = 3, auto_commit: bool = False):
                     project_cfg=project_cfg,
                     root_dir=root_dir,
                     protected=protected,
-                    max_attempts=1 if task["_resolved_mode"] == "cascade" else max_attempts,
+                    max_attempts=1 if task.get("_resolved_mode") == "cascade" else max_attempts,
                     auto_commit=auto_commit
                 )
-                if not res["passed"] and task["_resolved_mode"] == "cascade":
+                if not res["passed"] and task.get("_resolved_mode") == "cascade":
                     print(f"  [CASCADE] `{task['id']}` falló k=1 en 'fast' -> Escalando automáticamente a 'heavy' (Qwen3-Coder-30B)...")
                     task["_prev_error"] = res["last_error"]
                     fallbacks_to_heavy.append(task)
@@ -521,10 +549,11 @@ def execute_single_task(
 
 
 def save_progress(plan_path: Path, plan_data: dict, status_path: Path, results_summary: list):
-    for k_clean in plan_data.get("tasks", []):
+    clean_data = copy.deepcopy(plan_data)
+    for k_clean in clean_data.get("tasks", []):
         k_clean.pop("_resolved_mode", None)
         k_clean.pop("_prev_error", None)
-    plan_path.write_text(json.dumps(plan_data, indent=2, ensure_ascii=False), encoding="utf-8")
+    plan_path.write_text(json.dumps(clean_data, indent=2, ensure_ascii=False), encoding="utf-8")
     status_payload = {
         "updated_at": datetime.now().isoformat(),
         "plan_file": str(plan_path),

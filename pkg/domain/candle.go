@@ -91,8 +91,8 @@ func (c Candle) IsBullish() bool {
 }
 
 type FundingEvent struct {
-	Venue         string
-	Symbol        string
+	Venue         VenueType
+	Symbol        Symbol
 	FundingTimeMs int64
 	Rate          Rate
 	MarkPrice     int64
@@ -100,8 +100,8 @@ type FundingEvent struct {
 }
 
 type QuarantinedCandle struct {
-	Venue           string
-	Symbol          string
+	Venue           VenueType
+	Symbol          Symbol
 	TsMs            int64
 	Dataset         string
 	Filename        string
