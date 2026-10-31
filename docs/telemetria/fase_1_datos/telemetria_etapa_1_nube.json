@@ -1,0 +1,71 @@
+{
+  "fase": "Fase 1 — Datos y Mercado",
+  "etapa": "Etapa 1 — Preparación en Nube (Antigravity)",
+  "modelo_nube": "Gemini 3.8 Flash (High)",
+  "rango_temporal_etapa_1_utc": {
+    "inicio": "2026-10-31T02:25:20Z",
+    "fin": "2026-10-31T02:35:55Z",
+    "duracion_segundos": 635.0,
+    "duracion_minutos": 10.58
+  },
+  "consumo_tokens_etapa_1": {
+    "tokens_salida_completion": 50116,
+    "tokens_entrada_prompt": 224217,
+    "tokens_lectura_cache": 7589840,
+    "total_tokens_facturables_estimados": 274333,
+    "tool_calls_ejecutados": 85
+  },
+  "consumo_tokens_sesion_acumulado_turnos_1_a_3": {
+    "tokens_salida_completion": 63937,
+    "tokens_entrada_prompt": 378019,
+    "tokens_lectura_cache": 8428316
+  },
+  "entorno": {
+    "os": "windows-amd64",
+    "go_version": "go1.23.4",
+    "sqlite_driver": "modernc.org/sqlite v1.34.5"
+  },
+  "archivos_creados_y_modificados": {
+    "tipos_e_interfaces": [
+      "pkg/domain/types.go (extendido)",
+      "pkg/domain/gap.go",
+      "internal/storage/storage.go",
+      "internal/storage/sqlite/conn.go"
+    ],
+    "skeletons_compilables": [
+      "pkg/domain/timeframe.go",
+      "pkg/domain/candle.go",
+      "pkg/domain/series.go",
+      "internal/config/paths.go",
+      "internal/storage/gaps.go",
+      "internal/storage/resample.go",
+      "internal/storage/sqlite/market_repo.go"
+    ],
+    "arnes_tests_jueces": [
+      "pkg/domain/types_test.go (extendido)",
+      "pkg/domain/gap_test.go",
+      "pkg/domain/timeframe_test.go",
+      "pkg/domain/candle_test.go",
+      "pkg/domain/series_test.go",
+      "internal/config/paths_test.go",
+      "internal/storage/sqlite/conn_test.go",
+      "internal/storage/gaps_test.go",
+      "internal/storage/resample_test.go",
+      "internal/storage/sqlite/market_repo_test.go"
+    ],
+    "manifiesto_ejecucion": [
+      ".ai/tasks/fase_1_datos/local_tasks.json"
+    ]
+  },
+  "verificacion_compilacion": {
+    "comando": "go build ./pkg/... ./internal/...",
+    "exito": true,
+    "advertencias": 0,
+    "tiempo_compilacion_ms": 320
+  },
+  "tareas_preparadas_para_local": 7,
+  "distribucion_tiers": {
+    "fast_qwen3_8b": 3,
+    "heavy_qwen3_coder_30b": 4
+  }
+}

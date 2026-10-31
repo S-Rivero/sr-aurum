@@ -60,3 +60,38 @@ func TestTypeRestrictedOperations(t *testing.T) {
 		t.Fatalf("Comisión errónea: esperado %s, obtenido %s", expectedFee, fee)
 	}
 }
+
+func TestExtendedTypes(t *testing.T) {
+	// Rate
+	rate := NewRate(0.0001) // 0.01%
+	if rate.Raw() != 10000 {
+		t.Fatalf("Esperado raw 10000, obtenido %d", rate.Raw())
+	}
+	if rate.ToFloat() != 0.0001 {
+		t.Fatalf("Esperado float 0.0001, obtenido %f", rate.ToFloat())
+	}
+
+	// Negative rate
+	negRate := NewRate(-0.00025)
+	if negRate.Raw() != -25000 {
+		t.Fatalf("Esperado raw -25000, obtenido %d", negRate.Raw())
+	}
+
+	// VenueType
+	if !VenueSpot.IsValid() || !VenuePerp.IsValid() {
+		t.Fatal("VenueSpot y VenuePerp deberían ser válidos")
+	}
+	if VenueType("otro").IsValid() {
+		t.Fatal("VenueType inválido no debería ser IsValid()")
+	}
+
+	// Symbol
+	sym, err := NewSymbol("btcusdt")
+	if err != nil || sym.String() != "BTCUSDT" {
+		t.Fatalf("Esperado BTCUSDT, obtenido %s (err: %v)", sym, err)
+	}
+	_, err = NewSymbol("btc") // muy corto
+	if err == nil {
+		t.Fatal("Esperado error para símbolo menor a 5 caracteres")
+	}
+}
