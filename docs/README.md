@@ -37,4 +37,5 @@ Investigaciones profundas y fundamentos de bajo nivel:
 ## 4. 🚀 Fases de Construcción (`fases/`)
 Documentos de diseño detallado y criterios de aceptación para cada fase:
 - **[`INDICE_FASES.md`](fases/INDICE_FASES.md):** Hoja de ruta maestra de las 6 fases del sistema.
-- *(En construcción: `FASE_1_DATOS_DISENO.md`, `FASE_2_MOTOR_DISENO.md`, etc.)*
+- **[`FASE_1_DATOS_DISENO.md`](fases/FASE_1_DATOS_DISENO.md):** Especificación técnica detallada de la Fase 1 (Dominio de vela de 48B, SQLite Read-Only con `mmap`, resampleo determinista y detección de huecos).
+- *(Próximamente: `FASE_2_MOTOR_DISENO.md`, etc.)*
