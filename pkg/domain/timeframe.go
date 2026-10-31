@@ -4,7 +4,6 @@ import (
 	"fmt"
 )
 
-// Timeframe representa un intervalo temporal discreto del catálogo cerrado.
 type Timeframe string
 
 const (
@@ -22,51 +21,87 @@ const (
 	TF1d  Timeframe = "1d"
 )
 
-// AllTimeframes contiene todos los timeframes soportados ordenados de menor a mayor duración.
 var AllTimeframes = []Timeframe{
 	TF1m, TF3m, TF5m, TF15m, TF30m,
 	TF1h, TF2h, TF4h, TF6h, TF8h, TF12h,
 	TF1d,
 }
 
-// String devuelve la representación textual del timeframe.
 func (tf Timeframe) String() string {
 	return string(tf)
 }
 
-// DurationMs devuelve la duración del timeframe en milisegundos.
 func (tf Timeframe) DurationMs() int64 {
-	// TODO: Implementar duración en milisegundos para cada timeframe (1m = 60000, etc.)
-	return 0
+	switch tf {
+	case TF1m:
+		return 60_000
+	case TF3m:
+		return 180_000
+	case TF5m:
+		return 300_000
+	case TF15m:
+		return 900_000
+	case TF30m:
+		return 1_800_000
+	case TF1h:
+		return 3_600_000
+	case TF2h:
+		return 7_200_000
+	case TF4h:
+		return 14_400_000
+	case TF6h:
+		return 21_600_000
+	case TF8h:
+		return 28_800_000
+	case TF12h:
+		return 43_200_000
+	case TF1d:
+		return 86_400_000
+	default:
+		return 0
+	}
 }
 
-// BucketStart calcula el timestamp inicial del bloque al que pertenece tsMs (anclado a Unix UTC).
 func (tf Timeframe) BucketStart(tsMs int64) int64 {
-	// TODO: Implementar cálculo de bucket start: (tsMs / durMs) * durMs
-	return 0
+	durMs := tf.DurationMs()
+	return (tsMs / durMs) * durMs
 }
 
-// IsFirstMinute determina si tsMs corresponde al primer minuto del bucket.
 func (tf Timeframe) IsFirstMinute(tsMs int64) bool {
-	// TODO: Implementar validación: tsMs % durMs == 0
-	return false
+	durMs := tf.DurationMs()
+	return tsMs%durMs == 0
 }
 
-// IsLastMinute determina si tsMs corresponde al último minuto cerrado del bucket (ej. minuto 59 en 1h).
 func (tf Timeframe) IsLastMinute(tsMs int64) bool {
-	// TODO: Implementar validación: (tsMs + 60000) % durMs == 0
-	return false
+	durMs := tf.DurationMs()
+	return (tsMs + 60_000)%durMs == 0
 }
 
-// ParseTimeframe valida y convierte un string en un Timeframe del catálogo.
 func ParseTimeframe(s string) (Timeframe, error) {
-	// TODO: Implementar validación y parseo contra el catálogo
-	return "", fmt.Errorf("timeframe no soportado: %s", s)
+	switch s {
+	case "1m", "3m", "5m", "15m", "30m", "1h", "2h", "4h", "6h", "8h", "12h", "1d":
+		return Timeframe(s), nil
+	default:
+		return "", fmt.Errorf("timeframe no soportado: %s", s)
+	}
 }
 
-// FloorToCoarsestBucket redondea hacia abajo fromTsMs al inicio del bucket del timeframe más grueso.
-// Evita el descarte de la cabeza del timeframe mayor al cargar series compuestas (Decisión D7).
 func FloorToCoarsestBucket(fromTsMs int64, tfs ...Timeframe) int64 {
-	// TODO: Implementar búsqueda del timeframe con max DurationMs y redondeo hacia abajo
-	return fromTsMs
+	if len(tfs) == 0 {
+		return fromTsMs
+	}
+
+	maxDurMs := int64(0)
+	for _, tf := range tfs {
+		durMs := tf.DurationMs()
+		if durMs > maxDurMs {
+			maxDurMs = durMs
+		}
+	}
+
+	if maxDurMs == 0 {
+		return fromTsMs
+	}
+
+	return fromTsMs - fromTsMs%maxDurMs
 }
