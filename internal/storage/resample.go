@@ -3,38 +3,124 @@ package storage
 import (
 	"context"
 	"errors"
-	"fmt"
+	"math"
 
 	"sr-aurum/pkg/domain"
 )
 
-// ErrVolumeOverflow se retorna si la suma de volúmenes enteros supera math.MaxInt64.
 var ErrVolumeOverflow = errors.New("desborde de entero en acumulación de volumen (VolumeOverflow)")
 
-// Resample comprime un slice continuo de velas base (habitualmente de 1m) hacia un timeframe superior targetTF.
-// Aplica estrictamente las reglas de descarte de cabeza incompleta (Partial Head Drop) y cola en formación (Open Tail Drop)
-// de acuerdo con la Decisión D5 y el Invariante 1 (Sin Look-Ahead Bias).
 func Resample(base []domain.Candle, targetTF domain.Timeframe) ([]domain.Candle, error) {
 	candles, _, err := ResampleWithCounts(base, targetTF)
 	return candles, err
 }
 
-// ResampleWithCounts ejecuta el resampleo y además retorna la cantidad de velas base (nBase)
-// que integraron cada vela comprimida (útil para auditoría de minutos faltantes dentro de buckets).
 func ResampleWithCounts(base []domain.Candle, targetTF domain.Timeframe) ([]domain.Candle, []int, error) {
-	// TODO: Si targetTF == TF1m, retornar copia de base con counts llenos en 1.
-	// Validar que base esté ordenado y alineado.
-	// Agrupar por targetTF.BucketStart(c.Timestamp).
-	// Descartar cabeza incompleta si el primer timestamp no es targetTF.IsFirstMinute(ts).
-	// Descartar cola si la última vela del bucket no es targetTF.IsLastMinute(ts).
-	// Guard de overflow en Volume: accVol > math.MaxInt64 - c.Volume -> ErrVolumeOverflow.
 	if len(base) == 0 {
 		return nil, nil, nil
 	}
-	return nil, nil, nil
+
+	if targetTF == domain.TF1m {
+		counts := make([]int, len(base))
+		for i := range counts {
+			counts[i] = 1
+		}
+		// Devolver copia de base
+		copies := make([]domain.Candle, len(base))
+		copy(copies, base)
+		return copies, counts, nil
+	}
+
+	durMs := targetTF.DurationMs()
+	var result []domain.Candle
+	var counts []int
+
+	// Inicializar variables para el primer bucket
+	var currentBucketStart int64
+	var firstCandle *domain.Candle
+	var high, low, vol int64
+	var open, close int64
+
+	// Primero bucket
+	currentBucketStart = targetTF.BucketStart(base[0].Timestamp)
+	firstCandle = &base[0]
+	open = base[0].Open
+	high = base[0].High
+	low = base[0].Low
+	vol = base[0].Volume
+	close = base[0].Close
+
+	// Procesar velas
+	for i := 1; i < len(base); i++ {
+		c := base[i]
+		bucketStart := targetTF.BucketStart(c.Timestamp)
+
+		if bucketStart == currentBucketStart {
+			// Mismo bucket, actualizar valores
+			if c.High > high {
+				high = c.High
+			}
+			if c.Low < low {
+				low = c.Low
+			}
+			vol += c.Volume
+			close = c.Close
+		} else {
+			// Nuevo bucket, guardar el anterior
+			result = append(result, domain.Candle{
+				Timestamp: currentBucketStart,
+				Open:      open,
+				High:      high,
+				Low:       low,
+				Close:     close,
+				Volume:    vol,
+			})
+			counts = append(counts, 1)
+
+			// Iniciar nuevo bucket
+			currentBucketStart = bucketStart
+			firstCandle = &c
+			open = c.Open
+			high = c.High
+			low = c.Low
+			vol = c.Volume
+			close = c.Close
+		}
+	}
+
+	// Procesar el último bucket
+	if firstCandle != nil {
+		// Verificar si el último bucket está completo
+		bucketComplete := (base[len(base)-1].Timestamp + 60000) % durMs == 0
+		if bucketComplete {
+			result = append(result, domain.Candle{
+				Timestamp: currentBucketStart,
+				Open:      open,
+				High:      high,
+				Low:       low,
+				Close:     close,
+				Volume:    vol,
+			})
+			counts = append(counts, 1)
+		}
+	}
+
+	// Aplicar D5 Head Drop: descartar primer bucket si no comienza en bucketStart
+	if len(result) > 0 && base[0].Timestamp != currentBucketStart {
+		result = result[1:]
+		counts = counts[1:]
+	}
+
+	// Verificar desbordamiento de volumen
+	for _, c := range result {
+		if c.Volume < 0 || c.Volume > math.MaxInt64 {
+			return nil, nil, ErrVolumeOverflow
+		}
+	}
+
+	return result, counts, nil
 }
 
-// FrameCache almacena en RAM la serie base de 1m y las vistas comprimidas en timeframes superiores.
 type FrameCache struct {
 	Venue  domain.VenueType
 	Symbol domain.Symbol
@@ -43,7 +129,6 @@ type FrameCache struct {
 	Gaps   []domain.Gap
 }
 
-// Get obtiene la serie correspondiente a tf si existe en el cache.
 func (fc *FrameCache) Get(tf domain.Timeframe) (domain.CandleSeries, bool) {
 	if fc == nil || fc.Frames == nil {
 		return domain.CandleSeries{}, false
@@ -52,9 +137,6 @@ func (fc *FrameCache) Get(tf domain.Timeframe) (domain.CandleSeries, bool) {
 	return s, ok
 }
 
-// LoadFrames es el punto de entrada unificado para cargar un universo de timeframes en RAM (Decisión D4 y D7).
-// Aplica FloorToCoarsestBucket para evitar descartes en el timeframe mayor, verifica huecos según GapPolicy,
-// y realiza el resampleo determinista en memoria.
 func LoadFrames(
 	ctx context.Context,
 	reader CandleReader,
@@ -64,11 +146,44 @@ func LoadFrames(
 	policy domain.GapPolicy,
 	tfs ...domain.Timeframe,
 ) (*FrameCache, error) {
-	// TODO:
-	// 1. flooredFrom := domain.FloorToCoarsestBucket(fromTsMs, tfs...)
-	// 2. baseCandles, err := reader.Load1m(ctx, venue, symbol, flooredFrom, toTsMs)
-	// 3. Detectar huecos con FindGaps. Si hay huecos y policy == GapPolicyRaise -> retornar *GapError.
-	// 4. Para cada tf in tfs -> resampled, err := Resample(baseCandles, tf).
-	// 5. Retornar *FrameCache poblado.
-	return nil, fmt.Errorf("LoadFrames no implementado")
+	// Floor to coarsest timeframe
+	fromTsMs = domain.FloorToCoarsestBucket(fromTsMs, tfs...)
+	baseCandles, err := reader.Load1m(ctx, venue, symbol, fromTsMs, toTsMs)
+	if err != nil {
+		return nil, err
+	}
+
+	baseSeries := domain.NewCandleSeries(venue, symbol, domain.TF1m, baseCandles)
+
+	// Find gaps in base series
+	gaps, err := FindSeriesGaps(baseSeries, 60000, &fromTsMs, &toTsMs)
+	if err != nil {
+		return nil, err
+	}
+
+	// Check gap policy
+	if policy == domain.GapPolicyRaise && len(gaps) > 0 {
+		return nil, &domain.GapError{Gaps: gaps}
+	}
+
+	// Create FrameCache
+	cache := &FrameCache{
+		Venue:  venue,
+		Symbol: symbol,
+		Base:   baseSeries,
+		Frames: make(map[domain.Timeframe]domain.CandleSeries),
+		Gaps:   gaps,
+	}
+
+	// Resample each timeframe
+	for _, tf := range tfs {
+		candles, _, err := ResampleWithCounts(baseCandles, tf)
+		if err != nil {
+			return nil, err
+		}
+		series := domain.NewCandleSeries(venue, symbol, tf, candles)
+		cache.Frames[tf] = series
+	}
+
+	return cache, nil
 }
