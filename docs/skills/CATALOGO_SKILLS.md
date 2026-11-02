@@ -15,6 +15,7 @@ Este documento compendia todas las skills operativas del repositorio `sr-aurum`.
 | [`skill-plan-atomic-tasks`](file:///.agents/skills/skill-plan-atomic-tasks/SKILL.md) | Planificación / Lean | Chat 1 / Dev | Al finalizar el diseño de una fase (`FASE_X_DISENO.md`) para armar `local_tasks.json`. | Reduce el setup de una fase completa de 2 días manuales a 30 minutos interactivos. |
 | [`atomic`](file:///.agents/skills/atomic/SKILL.md) | Flujo / Workflow | Asistente | Flujo general Lean de 2 sesiones (Co-diseño + Ejecución Continua). | Máxima reutilización de prompt cache en nubes (Claude/Gemini). |
 | [`atomic_local`](file:///.agents/skills/atomic_local/SKILL.md) | Flujo / Híbrido | Runner Local | Ejecución autónoma con LLMs locales (Qwen3-8B y Qwen3-30B MoE). | Costo de inferencia cero en hardware local con Régimen C (Reset & Inject). |
+| [`skill-manage-rules`](file:///.agents/skills/skill-manage-rules/SKILL.md) | Reglas / LLM | Dev / Runner | Sincronización automática de reglas humanas (`.ai/rules/human`) a formato LLM (`.ai/rules/compiled`). | Mantiene reglas sincronizadas sin duplicación manual y permite registrar dependencias en modo Append-Only. |
 
 ---
 

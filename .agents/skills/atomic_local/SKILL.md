@@ -2,7 +2,7 @@
 name: atomic_local
 description: >-
   Variante Híbrida Nube + LLM Local (atomic_llm_local): Co-diseño, Skeletons y Arnés de Tests en Nube (Chat 1)
-  y ejecución autónoma en background por LLMs locales (Qwen3-8B / Qwen3-Coder-30B-A3B vía scripts/atomic_local_runner.py)
+  y ejecución autónoma en background por LLMs locales (Qwen3-8B / Qwen3-Coder-30B-A3B vía .ai/runner/atomic_local_runner.py)
   con Régimen C (Single-Turn Reset & Inject, N*=3) y selección automática de modelo según exigencia.
 ---
 
@@ -26,7 +26,7 @@ Para que una LLM local pueda iterar sola en background sin "hacer trampa" (modif
    - La LLM local recibe el contrato y **solo tiene permiso para escribir el archivo de implementación (`target_file`)** hasta que el test dé verde.
 
 ### B. Selección e Invocación Automática del Modelo según Exigencia (`tier`)
-El motor `scripts/atomic_local_runner.py` levanta y gestiona automáticamente `llama-server.exe` agrupando las tareas por lote de modelo (para **no hacer hot-swap en VRAM**):
+El motor `.ai/runner/atomic_local_runner.py` levanta y gestiona automáticamente `llama-server.exe` agrupando las tareas por lote de modelo (para **no hacer hot-swap en VRAM**):
 
 | `tier` en `local_tasks.json` | Modelo GGUF Invocado Automáticamente | Configuración Hardware (RX 6600 8GB + Ryzen 5600G) | Cuándo se asigna |
 | :--- | :--- | :--- | :--- |
@@ -83,7 +83,7 @@ Podés correrla de **dos maneras equivalentes**:
 #### Modo A: Orquestado por Antigravity / Claude (`/atomic_local continue <ruta_carpeta_plan>`)
 1. El agente de Antigravity lanza el runner en background con `run_command`:
    ```powershell
-   python scripts/atomic_local_runner.py --plan <ruta_carpeta_plan>/local_tasks.json --auto-commit
+   python .ai/runner/atomic_local_runner.py --plan <ruta_carpeta_plan>/local_tasks.json --auto-commit
    ```
 2. **Cero Polling y Cero Tokens de Código en Nube:** El proceso corre en local (escribiendo los archivos directo en disco y aplicando el protocolo **Régimen C: Single-Turn Reset & Inject** hasta $N^* = 3$ intentos). Antigravity espera la notificación de finalización del proceso.
 3. **Revisión y Rescate Quirúrgico ($N^* = 3$):**
@@ -93,6 +93,6 @@ Podés correrla de **dos maneras equivalentes**:
 #### Modo B: Ejecución Directa por Consola (0% Nube)
 Si querés cerrar Antigravity y dejar a la máquina trabajando sola mientras hacés otra cosa, corrés directamente en PowerShell:
 ```powershell
-python scripts/atomic_local_runner.py --plan <ruta_carpeta_plan>/local_tasks.json --auto-commit
+python .ai/runner/atomic_local_runner.py --plan <ruta_carpeta_plan>/local_tasks.json --auto-commit
 ```
 Al terminar, tenés todos los archivos creados, testeados, commiteados y el detalle en `<ruta_carpeta_plan>/local_run_status.json`.

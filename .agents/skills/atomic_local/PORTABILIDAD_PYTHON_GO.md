@@ -8,7 +8,7 @@ Este documento separa claramente qué componentes de `/atomic_local` son **100% 
 
 Los siguientes archivos están diseñados sin **ningún acoplamiento** a `App-Control-Financiero` (no tienen rutas ni reglas de SQLite/React cableadas en el código):
 
-1. **`scripts/atomic_local_runner.py` (El Motor Local):**
+1. **`.ai/runner/atomic_local_runner.py` (El Motor Local):**
    - Gestiona `C:\llama.cpp-win\llama-server.exe` y los modelos en `C:\LLM_Models`.
    - Implementa los tiers `"fast"` (`Qwen3-8B-Q4_K_M`), `"heavy"` (`Qwen3-Coder-30B-A3B-Instruct-Q4_K_M`) y `"cascade"`.
    - Implementa el agrupamiento por lotes en VRAM (cero hot-swapping), prioridad `BelowNormal` (`0x00004000`), `-t 5` y `GOMAXPROCS=5`.

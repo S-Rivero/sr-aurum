@@ -1,7 +1,7 @@
 ---
 name: skill-create-domain-type
 description: >-
-  Scaffolding atómico de un nuevo Value Object en `pkg/domain/types.go` y sincronización en `docs_llms/mapeo_de_tipos.md`.
+  Scaffolding atómico de un nuevo Value Object en `pkg/domain/types.go` y sincronización en `.ai/rules/human/tipos_dominio.md`.
   Genera el tipo fuerte en Go (punto fijo 1e-8 o string tipado), constructor canónico simétrico `New<Type>()`,
   métodos auxiliares (`Raw()`, `ToFloat()`, `String()`, `IsValid()`), serialización segura y tabla de tests unitarios en `types_test.go`.
 ---
@@ -93,5 +93,5 @@ Ejemplos: `VenueType`, `Symbol`, `OrderType`, `Side`.
    ```powershell
    go test -v ./pkg/domain -run "TestExtendedTypes"
    ```
-4. **Actualizar Catálogo de Tipos en `docs_llms/mapeo_de_tipos.md`:**
+4. **Actualizar Catálogo de Tipos en `.ai/rules/human/tipos_dominio.md`:**
    - Agregar la fila en la tabla de tipos canónicos con la firma de su constructor para que los LLMs locales lo lean inmediatamente en sus prompts.
