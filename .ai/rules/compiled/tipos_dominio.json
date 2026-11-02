@@ -1,0 +1,65 @@
+{
+  "Price": {
+    "concepto": "Precio",
+    "en_domain": "Price (sin prefijo)",
+    "fuera_domain": "domain.Price (prefijado)",
+    "base": "int64 (1e-8)",
+    "constructores": "NewPrice(f), p.ToFloat(), p.Raw()"
+  },
+  "Qty": {
+    "concepto": "Cantidad / Vol",
+    "en_domain": "Qty (sin prefijo)",
+    "fuera_domain": "domain.Qty (prefijado)",
+    "base": "int64 (1e-8)",
+    "constructores": "NewQty(f), q.ToFloat(), q.Raw()"
+  },
+  "Rate": {
+    "concepto": "Funding / Ratio",
+    "en_domain": "Rate (sin prefijo)",
+    "fuera_domain": "domain.Rate (prefijado)",
+    "base": "int64 (1e-8)",
+    "constructores": "NewRate(f), r.ToFloat(), r.Raw()"
+  },
+  "Amount": {
+    "concepto": "Dinero / Balance",
+    "en_domain": "Amount (sin prefijo)",
+    "fuera_domain": "domain.Amount (prefijado)",
+    "base": "int64 (1e-8)",
+    "constructores": "NewAmount(f), a.ToFloat(), a.Raw()"
+  },
+  "VenueType": {
+    "concepto": "Mercado",
+    "en_domain": "VenueType (sin prefijo)",
+    "fuera_domain": "domain.VenueType (prefijado)",
+    "base": "string enum",
+    "constructores": "NewVenueType(s), VenueSpot (\"spot\"), VenuePerp (\"usdmperp\"), .IsValid()"
+  },
+  "Symbol": {
+    "concepto": "Instrumento",
+    "en_domain": "Symbol (sin prefijo)",
+    "fuera_domain": "domain.Symbol (prefijado)",
+    "base": "string",
+    "constructores": "NewSymbol(s), s.String() (5..20 chars)"
+  },
+  "Timestamp": {
+    "concepto": "Timestamp",
+    "en_domain": "int64 (sin prefijo)",
+    "fuera_domain": "int64 (en DB: opentime)",
+    "base": "int64 ms",
+    "constructores": "opentime (Unix UTC ms)"
+  },
+  "Timeframe": {
+    "concepto": "Timeframe",
+    "en_domain": "Timeframe (sin prefijo)",
+    "fuera_domain": "domain.Timeframe (prefijado)",
+    "base": "string enum",
+    "constructores": "TF1m..TF1d, tf.DurationMs(), tf.BucketStart(ts)"
+  },
+  "OrderID": {
+    "concepto": "ID Orden",
+    "en_domain": "OrderID (sin prefijo)",
+    "fuera_domain": "domain.OrderID (prefijado)",
+    "base": "struct opaco",
+    "constructores": "NewOrderID(s), id.String()"
+  }
+}

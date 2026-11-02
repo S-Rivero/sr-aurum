@@ -2,7 +2,7 @@
 name: skill-plan-atomic-tasks
 description: >-
   Planificador y descompositor lean de documentos de diseño de fase (`docs/fases/FASE_X_DISENO.md`)
-  en tareas atómicas estructuradas para el runner local autónomo (`scripts/atomic_local_runner.py`).
+  en tareas atómicas estructuradas para el runner local autónomo (`.ai/runner/atomic_local_runner.py`).
   Genera el archivo `local_tasks.json`, los skeletons en Go y los tests de aceptación en rojo (`_test.go`).
 ---
 
@@ -76,5 +76,5 @@ description: >-
 4. **Generar Archivo `.ai/tasks/fase_X/local_tasks.json`:** Con los skeletons y specs detalladas.
 5. **Handoff a Ejecución Local (Chat 2):** Informar al usuario el comando para lanzar el runner:
    ```powershell
-   python scripts/atomic_local_runner.py --plan .ai/tasks/fase_X/local_tasks.json --auto-commit
+   python .ai/runner/atomic_local_runner.py --plan .ai/tasks/fase_X/local_tasks.json --auto-commit
    ```

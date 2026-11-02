@@ -31,6 +31,13 @@ import urllib.request
 from datetime import datetime
 from pathlib import Path
 
+# Sincronizador automático de reglas (formato humano -> formato LLM)
+try:
+    from sync_rules import sync_all_rules
+except ImportError:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from sync_rules import sync_all_rules
+
 # ==============================================================================
 # 1. CONFIGURACIÓN GENERALISTA DE HARDWARE Y MODELOS LOCALES (PORTABLE)
 # ==============================================================================
@@ -364,34 +371,22 @@ def build_task_prompt(task: dict, project_cfg: dict, root_dir: Path, prev_error:
                 f"  - Está prohibido usar `Price`, `Qty`, etc. a secas sin prefijo."
             )
 
-        # Cargar catálogo centralizado de tipos desde docs_llms/mapeo_de_tipos.md si existe
-        mapeo_path = root_dir / "docs_llms" / "mapeo_de_tipos.md"
-        if mapeo_path.exists():
-            mapeo_content = mapeo_path.read_text(encoding="utf-8")
-        else:
-            mapeo_content = "Consultar pkg/domain/types.go para todos los tipos canónicos de dominio."
+        # Cargar reglas dinámicamente desde .ai/rules/compiled/
+        llm_rules_dir = root_dir / ".ai" / "rules" / "compiled"
+        types_json = llm_rules_dir / "tipos_dominio.json"
+        types_content = types_json.read_text(encoding="utf-8") if types_json.exists() else "{}"
 
-        deps_path = root_dir / "docs_llms" / "diccionario_dependencias.md"
-        deps_content = deps_path.read_text(encoding="utf-8") if deps_path.exists() else ""
+        deps_json = llm_rules_dir / "dependencias.json"
+        deps_content = deps_json.read_text(encoding="utf-8") if deps_json.exists() else "{}"
+
+        comp_md = llm_rules_dir / "reglas_compilacion.md"
+        comp_content = comp_md.read_text(encoding="utf-8") if comp_md.exists() else ""
 
         parts.append(
-            f"\n## Catálogo de Tipos de Dominio (Fuente: `docs_llms/mapeo_de_tipos.md` y `pkg/domain/types.go`):\n"
-            f"{mapeo_content}\n\n"
+            f"\n## Catálogo de Tipos Fuertes de Dominio (JSON):\n```json\n{types_content}\n```\n\n"
             f"### Regla de Alcance Obligatoria para este archivo:\n{scope_inst}\n\n"
-            f"## Diccionario de Dependencias Autorizadas (Fuente: `docs_llms/diccionario_dependencias.md`):\n"
-            f"{deps_content}\n\n"
-            "### Reglas Críticas de Compilación y Comportamiento Go:\n"
-            "1. **Scope de Paquete:** Estás editando un archivo que convive con otros en el mismo paquete. "
-            "Está ESTRICTAMENTE PROHIBIDO redeclarar constantes (ej. `scaleFloat`), structs o tipos que ya existan en el paquete.\n"
-            "2. **Procesamiento Lineal de Series Temporales:** Las series de velas o eventos ya vienen ordenadas cronológicamente por timestamp de menor a mayor. "
-            "Está TERMINANTEMENTE PROHIBIDO usar mapas (`map[K]V`) para agrupar o reordenar series temporales. "
-            "Procesá siempre mediante un único bucle `for` lineal secuencial O(N).\n"
-            "3. **Protocolo ante `undefined: X` (Símbolo Inexistente):** Si una función o tipo `X` no está declarada ni en el paquete ni en la stdlib, "
-            "NO intentes adivinar ni reinventar. Comentá la llamada que falla, dejá un comentario `// REPORT: X está undefined, simulando respuesta...`, "
-            "creá una variable de ejemplo con el formato/tipo esperado para simular que funcionó, y cerrá el resto del archivo para que compile y sea testeable.\n"
-            "4. **Protocolo ante `declared and not used: V` (Variable Huérfana):** Si una variable calculada no se necesita, "
-            "comentá su declaración y dejá un comentario: `// REPORT: variable V no usada, comentada para compilar.` Nunca dejes una variable declarada sin usar.\n"
-            "5. **Imports Quirúrgicos:** Importá ÚNICAMENTE los paquetes necesarios y autorizados en el diccionario. En Go, cualquier import no usado genera un error de compilación inmediato (`imported and not used`)."
+            f"## Diccionario de Dependencias Autorizadas (JSON):\n```json\n{deps_content}\n```\n\n"
+            f"### Reglas Críticas de Compilación y Comportamiento Go (Markdown):\n{comp_content}"
         )
 
         sibling_sigs = extract_sibling_signatures(root_dir / target_path)
@@ -477,9 +472,61 @@ def run_validation_command(cmd_str: str, cwd: Path) -> dict:
     }
 
 
+KNOWN_STDLIB_PACKAGES = {
+    "errors": "errors",
+    "fmt": "fmt",
+    "math": "math",
+    "strings": "strings",
+    "strconv": "strconv",
+    "time": "time",
+    "context": "context",
+    "sync": "sync",
+    "iter": "iter",
+    "os": "os",
+    "filepath": "path/filepath",
+    "sql": "database/sql",
+    "json": "encoding/json",
+    "csv": "encoding/csv",
+}
+
+
 def auto_sanitize_go_source(code: str, error_text: str) -> tuple[str, bool]:
-    """Corrige automáticamente errores Go triviales de compilación (imports no usados y variables huérfanas)."""
+    """Corrige automáticamente errores Go triviales de compilación (inyección de stdlib faltante, eliminación de imports no usados y variables huérfanas)."""
     modified = False
+
+    # 0. Inyección automática de imports de biblioteca estándar faltantes (undefined: errors, fmt, math, etc.)
+    undefined_symbols = re.findall(r'undefined:\s*([a-zA-Z0-9_]+)', error_text)
+    for sym in set(undefined_symbols):
+        if sym in KNOWN_STDLIB_PACKAGES:
+            pkg_path = KNOWN_STDLIB_PACKAGES[sym]
+            if f'"{pkg_path}"' not in code:
+                # Caso A: Ya existe un bloque import ( ... )
+                if re.search(r'import\s*\([^)]*\)', code, flags=re.DOTALL):
+                    code = re.sub(
+                        r'(import\s*\(\s*\n)',
+                        rf'\1\t"{pkg_path}"\n',
+                        code,
+                        count=1
+                    )
+                    modified = True
+                # Caso B: Import simple (import "algo")
+                elif re.search(r'import\s+"[^"]+"', code):
+                    code = re.sub(
+                        r'import\s+"([^"]+)"',
+                        rf'import (\n\t"{pkg_path}"\n\t"\1"\n)',
+                        code,
+                        count=1
+                    )
+                    modified = True
+                # Caso C: Sin import previo
+                else:
+                    code = re.sub(
+                        r'(package\s+[a-zA-Z0-9_]+\s*\n)',
+                        rf'\1\nimport (\n\t"{pkg_path}"\n)\n',
+                        code,
+                        count=1
+                    )
+                    modified = True
 
     # 1. Imports no usados: e.g. path/file.go:6:2: "fmt" imported and not used
     unused_imports = re.findall(r':\d+:\d+:\s*"([^"]+)" imported and not used', error_text)
@@ -528,6 +575,12 @@ def resolve_initial_tier(task: dict) -> str:
 
 
 def run_plan(plan_path: Path, max_attempts: int = 3, auto_commit: bool = False):
+    # Sincronización automática de reglas (reglas_formato_humano -> reglas_formato_llm)
+    try:
+        sync_all_rules()
+    except Exception as e:
+        print(f"[WARN] Error sincronizando reglas de docs_llms: {e}")
+
     plan_data = json.loads(plan_path.read_text(encoding="utf-8"))
     project_cfg = plan_data.get("project_config", {})
     root_dir = Path(project_cfg.get("root_dir", plan_path.resolve().parent.parent.parent)).resolve()
@@ -707,10 +760,14 @@ def execute_single_task(
         prev_error = val["output"]
         prev_was_compile_err = val["is_compile_err"]
 
-    # Si agotó los intentos (y no es un paso intermedio de cascade), restaurar estado limpio o marcar CIRCUIT_BREAKER
-    if max_attempts >= 3:
-        if backup_content is not None:
-            target_abs.write_text(backup_content, encoding="utf-8")
+    # Si la tarea no pasó, restaurar SIEMPRE el esqueleto limpio para NO envenenar el paquete con errores sintácticos
+    skeleton = task.get("skeleton")
+    if skeleton:
+        target_abs.write_text(skeleton, encoding="utf-8")
+    elif backup_content is not None:
+        target_abs.write_text(backup_content, encoding="utf-8")
+
+    if max_attempts >= 3 or task.get("_resolved_mode") != "cascade":
         task["status"] = "CIRCUIT_BREAKER"
         task["last_error"] = prev_error[-800:]
 
