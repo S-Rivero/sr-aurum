@@ -15,7 +15,7 @@ Características principales:
           temp = 0.2 si falló compilación/sintaxis, 0.65 si falló aserción lógica/matemática.
 5. Convivencia de Hardware en Windows:
    - Prioridad `BELOW_NORMAL_PRIORITY_CLASS` (0x00004000) para `llama-server.exe` y subprocesos de test.
-   - Límite de 5 núcleos físicos (`-t 5` y `GOMAXPROCS=5`) dejando 1 núcleo libre para uso fluido de la PC.
+   - Límite de 9 hilos lógicos (`-t 9` y `GOMAXPROCS=9`) dejando 3 hilos libres para uso fluido de la PC.
 """
 
 import argparse
@@ -60,8 +60,8 @@ MODEL_TIERS = {
         "filename": "Qwen3-Coder-30B-A3B-Instruct-Q4_K_M.gguf",
         "type": "moe",
         "ngl": 99,
-        "ctx": 16384,
-        "max_tokens": 4096,
+        "ctx": 24576,
+        "max_tokens": 6144,
         "base_temp": 0.6,
         "prompt_prefix": "",
         "extra_args": ["-ot", r"\.ffn_.*_exps\.=CPU", "-ctk", "q8_0", "-ctv", "q8_0", "--cache-reuse", "256"]
@@ -91,6 +91,16 @@ class LocalLLMServer:
             subprocess.run(["pkill", "-f", "llama-server"], capture_output=True, text=True)
         time.sleep(1)
 
+    def purge_slot(self, slot_id: int = 0) -> bool:
+        """Purga el KV cache de un slot específico en llama-server dinámicamente según el puerto activo."""
+        url = f"{self.base_url}/slots/{slot_id}?action=erase"
+        try:
+            req = urllib.request.Request(url, data=b"{}", headers={"Content-Type": "application/json"}, method="POST")
+            with urllib.request.urlopen(req, timeout=5) as resp:
+                return resp.status in (200, 204)
+        except Exception:
+            return False
+
     def ensure_tier_running(self, tier: str, log_dir: Path) -> bool:
         """Levanta o mantiene el modelo correspondiente al tier ('fast' o 'heavy') sin recargar si ya está activo."""
         if self.active_tier == tier and self.process and self.process.poll() is None:
@@ -109,7 +119,8 @@ class LocalLLMServer:
             "-ngl", str(cfg["ngl"]),
             "-c", str(cfg["ctx"]),
             "--flash-attn", "on",
-            "-t", "5",
+            "-t", "9",
+            "-tb", "9",
             "--port", str(self.port),
             "--host", self.host,
             "--no-webui",
@@ -140,7 +151,7 @@ class LocalLLMServer:
                         data = json.loads(resp.read().decode("utf-8"))
                         if data.get("status") == "ok":
                             self.active_tier = tier
-                            print(f"[SERVER] '{tier}' listo en {round(time.time() - t0, 1)}s (Prioridad BelowNormal, -t 5).")
+                            print(f"[SERVER] '{tier}' listo en {round(time.time() - t0, 1)}s (Prioridad BelowNormal, -t 9).")
                             return True
             except Exception:
                 time.sleep(1)
@@ -249,6 +260,63 @@ def extract_code_block(raw_text: str, prefill: str = "") -> str:
     return code.strip() + "\n"
 
 
+def extract_sibling_signatures(target_file: Path) -> str:
+    """
+    Escanea archivos .go hermanos en el mismo paquete (excluyendo tests y el target).
+    Extrae firmas públicas (funciones, tipos e interfaces) para que el modelo local
+    conozca los símbolos existentes del paquete sin alucinar parámetros ni dependencias.
+    """
+    pkg_dir = target_file.parent
+    if not pkg_dir.exists():
+        return ""
+
+    signatures = []
+    for sibling in sorted(pkg_dir.glob("*.go")):
+        if sibling.name == target_file.name or sibling.name.endswith("_test.go"):
+            continue
+        try:
+            content = sibling.read_text(encoding="utf-8")
+        except Exception:
+            continue
+
+        file_sigs = []
+        lines = content.splitlines()
+        i = 0
+        while i < len(lines):
+            line = lines[i].strip()
+            # Detectar interfaces públicas o structs clave
+            if line.startswith("type ") and any(k in line for k in ("interface", "struct")):
+                tokens = line.split()
+                if len(tokens) >= 2 and tokens[1][0].isupper():
+                    block = [lines[i]]
+                    if "{" in line and "}" not in line:
+                        i += 1
+                        while i < len(lines) and "}" not in lines[i]:
+                            block.append(lines[i])
+                            i += 1
+                        if i < len(lines):
+                            block.append(lines[i])
+                    file_sigs.append("\n".join(block))
+            elif line.startswith("func ") and "{" in line:
+                sig = line.split("{")[0].strip()
+                parts = sig[5:].strip()
+                if parts.startswith("("):
+                    close_paren = parts.find(")")
+                    if close_paren != -1:
+                        method_part = parts[close_paren + 1:].strip()
+                        if method_part and method_part[0].isupper():
+                            file_sigs.append(sig)
+                else:
+                    if parts and parts[0].isupper():
+                        file_sigs.append(sig)
+            i += 1
+
+        if file_sigs:
+            signatures.append(f"// Desde {sibling.name}:\n" + "\n".join(file_sigs))
+
+    return "\n\n".join(signatures)
+
+
 # ==============================================================================
 # 4. CONSTRUCCIÓN DE PROMPT Y EJECUCIÓN DE TESTS (RÉGIMEN C: RESET & INJECT)
 # ==============================================================================
@@ -257,26 +325,71 @@ def build_task_prompt(task: dict, project_cfg: dict, root_dir: Path, prev_error:
     target_path = Path(task["target_file"])
     is_go = target_path.suffix == ".go"
 
+    # Detección del paquete de destino
+    target_rel = str(target_path).replace("\\", "/")
+    if "pkg/domain" in target_rel:
+        target_pkg = "domain"
+    elif "internal/storage/sqlite" in target_rel:
+        target_pkg = "sqlite"
+    elif "internal/storage" in target_rel:
+        target_pkg = "storage"
+    elif "internal/config" in target_rel:
+        target_pkg = "config"
+    else:
+        target_pkg = target_path.parent.name
+
     invariants = project_cfg.get("global_invariants", [])
     inv_block = "\n".join(f"- {item}" for item in invariants) if invariants else "- Escribir código limpio, sin dependencias externas no autorizadas."
 
     parts = [
         "# Especificación de Tarea de Implementación Local",
-        f"## Archivo Destino: `{task['target_file']}`",
+        f"## Archivo Destino: `{task['target_file']}` (package {target_pkg})",
         "## Invariantes Obligatorios del Proyecto:",
         inv_block,
     ]
 
     if is_go:
+        # Instrucción de alcance dinámico según paquete
+        if target_pkg == "domain":
+            scope_inst = (
+                "Estás editando un archivo DENTRO de `package domain`:\n"
+                "  - Usá los tipos de `types.go` DIRECTAMENTE sin prefijo: `Price`, `Qty`, `Rate`, `Amount`, `VenueType`, `Symbol`, `Timeframe`.\n"
+                "  - Está TERMINANTEMENTE PROHIBIDO escribir `domain.Price` o importar `sr-aurum/pkg/domain` (es el mismo paquete)."
+            )
+        else:
+            scope_inst = (
+                f"Estás editando un archivo en `package {target_pkg}` (FUERA de domain):\n"
+                f"  - Importá 'sr-aurum/pkg/domain' y usá SIEMPRE el prefijo del paquete: "
+                f"`domain.Price`, `domain.Qty`, `domain.Rate`, `domain.Amount`, `domain.VenueType`, `domain.Symbol`, `domain.Timeframe`, `domain.Candle`, `domain.Gap`, `domain.KnownGap`.\n"
+                f"  - Está prohibido usar `Price`, `Qty`, etc. a secas sin prefijo."
+            )
+
+        # Cargar catálogo centralizado de tipos desde docs_llms/mapeo_de_tipos.md si existe
+        mapeo_path = root_dir / "docs_llms" / "mapeo_de_tipos.md"
+        if mapeo_path.exists():
+            mapeo_content = mapeo_path.read_text(encoding="utf-8")
+        else:
+            mapeo_content = "Consultar pkg/domain/types.go para todos los tipos canónicos de dominio."
+
         parts.append(
-            "\n## Reglas Críticas de Compilación y Tipado Go:\n"
+            f"\n## Catálogo de Tipos de Dominio (Fuente: `docs_llms/mapeo_de_tipos.md` y `pkg/domain/types.go`):\n"
+            f"{mapeo_content}\n\n"
+            f"### Regla de Alcance Obligatoria para este archivo:\n{scope_inst}\n\n"
+            "### Reglas Críticas de Compilación Go:\n"
             "1. **Scope de Paquete:** Estás editando un archivo que convive con otros en el mismo paquete. "
-            "Está ESTRICTAMENTE PROHIBIDO redeclarar constantes (ej. `scaleFloat`), structs o tipos que ya existan en el paquete o en los archivos de contexto.\n"
-            "2. **Tipado Fuerte de Dominio (Cero Primitivos Desnudos):** Usá SIEMPRE los tipos formalmente declarados en el dominio (`VenueType`, `Symbol`, `Price`, `Qty`, `Rate`, `Timestamp`, `Timeframe`). "
-            "Está estrictamente prohibido usar strings o floats primitivos desnudos para representar conceptos que posean un tipo formal en `types.go`.\n"
-            "3. **Fidelidad Absoluta al Skeleton:** Respetá los nombres exactos de campos, firmas de funciones y métodos del Skeleton proporcionado. No alteres ni relajes los tipos.\n"
-            "4. **Imports Mínimos:** Importá ÚNICAMENTE los paquetes estándar o del proyecto necesarios. En Go, cualquier import no usado genera un error de compilación inmediato."
+            "Está ESTRICTAMENTE PROHIBIDO redeclarar constantes (ej. `scaleFloat`), structs o tipos que ya existan en el paquete.\n"
+            "2. **Fidelidad Absoluta al Skeleton:** Respetá los nombres exactos de campos, firmas de funciones y métodos del Skeleton proporcionado. No alteres ni relajes los tipos.\n"
+            "3. **Imports Mínimos:** Importá ÚNICAMENTE los paquetes necesarios. En Go, cualquier import no usado genera un error de compilación inmediato."
         )
+
+        sibling_sigs = extract_sibling_signatures(root_dir / target_path)
+        if sibling_sigs:
+            parts.append(
+                f"\n## Símbolos y Firmas ya declarados en el paquete local (`package {target_pkg}`):\n"
+                f"Las siguientes funciones, interfaces y structs ya existen en otros archivos de este mismo paquete. "
+                f"Usalas directamente (sin prefijo de paquete) y NO las redeclares:\n"
+                f"```go\n{sibling_sigs}\n```"
+            )
 
     parts.append(f"\n## Contrato y Requerimientos de la Tarea:\n{task['spec']}")
 
@@ -320,7 +433,7 @@ def build_task_prompt(task: dict, project_cfg: dict, root_dir: Path, prev_error:
 
 def run_validation_command(cmd_str: str, cwd: Path) -> dict:
     env = os.environ.copy()
-    env["GOMAXPROCS"] = "5"
+    env["GOMAXPROCS"] = "9"
     t0 = time.perf_counter()
     proc = subprocess.run(
         ["powershell", "-NoProfile", "-Command", cmd_str] if sys.platform == "win32" else cmd_str,
@@ -484,6 +597,7 @@ def execute_single_task(
     prefill = task.get("prefill", "")
 
     print(f"\n[TASK] {task['id']} -> `{target_rel}` (Tier: {tier}, intentos {start_attempt}..{max_attempts})")
+    server.purge_slot(0)
 
     for k in range(start_attempt, max_attempts + 1):
         # Temperatura dinámica comprobada en Benchmark v2 (Régimen C)

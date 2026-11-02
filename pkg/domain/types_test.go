@@ -78,6 +78,18 @@ func TestExtendedTypes(t *testing.T) {
 	}
 
 	// VenueType
+	vt, err := NewVenueType("spot")
+	if err != nil || vt != VenueSpot {
+		t.Fatalf("Esperado VenueSpot, obtenido %s (err: %v)", vt, err)
+	}
+	vtPerp, err := NewVenueType("USDM_PERP")
+	if err != nil || vtPerp != VenuePerp {
+		t.Fatalf("Esperado VenuePerp, obtenido %s (err: %v)", vtPerp, err)
+	}
+	_, err = NewVenueType("invalido")
+	if err == nil {
+		t.Fatal("Esperado error para venue inválido")
+	}
 	if !VenueSpot.IsValid() || !VenuePerp.IsValid() {
 		t.Fatal("VenueSpot y VenuePerp deberían ser válidos")
 	}
