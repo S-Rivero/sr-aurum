@@ -19,7 +19,7 @@ func TestOpenMarketReadWriteAndReadOnly(t *testing.T) {
 	// Insertar una fila de prueba
 	ctx := context.Background()
 	_, err = rwDB.ExecContext(ctx, `
-		INSERT INTO candles_1m (venue, symbol, ts_ms, open, high, low, close, volume)
+		INSERT INTO candles_1m (venue, symbol, open_time, open, high, low, close, volume)
 		VALUES ('spot', 'BTCUSDT', 1500000040000 - (1500000040000 % 60000), 100000000, 105000000, 99000000, 102000000, 50000000);
 	`)
 	if err != nil {

@@ -13,18 +13,18 @@ import (
 // SchemaDDL define las 3 tablas oficiales de la Fase 1 optimizadas nativamente para Go.
 const SchemaDDL = `
 CREATE TABLE IF NOT EXISTS candles_1m (
-    venue   TEXT    NOT NULL CHECK (venue IN ('spot', 'usdm_perp')),
-    symbol  TEXT    NOT NULL CHECK (symbol = upper(symbol) AND length(symbol) BETWEEN 5 AND 20),
-    ts_ms   INTEGER NOT NULL CHECK (ts_ms % 60000 = 0
-                                    AND ts_ms >= 1500000000000
-                                    AND ts_ms <  4102444800000),
-    open    INTEGER NOT NULL,
-    high    INTEGER NOT NULL,
-    low     INTEGER NOT NULL,
-    close   INTEGER NOT NULL,
-    volume  INTEGER NOT NULL CHECK (volume >= 0),
+    venue      TEXT    NOT NULL CHECK (venue IN ('spot', 'usdm_perp')),
+    symbol     TEXT    NOT NULL CHECK (symbol = upper(symbol) AND length(symbol) BETWEEN 5 AND 20),
+    open_time  INTEGER NOT NULL CHECK (open_time % 60000 = 0
+                                    AND open_time >= 1500000000000
+                                    AND open_time <  4102444800000),
+    open       INTEGER NOT NULL,
+    high       INTEGER NOT NULL,
+    low        INTEGER NOT NULL,
+    close      INTEGER NOT NULL,
+    volume     INTEGER NOT NULL CHECK (volume >= 0),
     CHECK (low > 0 AND high >= low AND high >= open AND high >= close AND low <= open AND low <= close),
-    PRIMARY KEY (venue, symbol, ts_ms)
+    PRIMARY KEY (venue, symbol, open_time)
 ) WITHOUT ROWID;
 
 CREATE TABLE IF NOT EXISTS funding (
@@ -39,9 +39,9 @@ CREATE TABLE IF NOT EXISTS funding (
 CREATE TABLE IF NOT EXISTS candle_quarantine (
     venue              TEXT    NOT NULL CHECK (venue IN ('spot', 'usdm_perp')),
     symbol             TEXT    NOT NULL CHECK (symbol = upper(symbol) AND length(symbol) BETWEEN 5 AND 20),
-    ts_ms              INTEGER NOT NULL CHECK (ts_ms % 60000 = 0
-                                                AND ts_ms >= 1500000000000
-                                                AND ts_ms <  4102444800000),
+    open_time          INTEGER NOT NULL CHECK (open_time % 60000 = 0
+                                                AND open_time >= 1500000000000
+                                                AND open_time <  4102444800000),
     dataset            TEXT    NOT NULL,
     filename           TEXT    NOT NULL,
     row_num            INTEGER NOT NULL CHECK (row_num >= 1),
@@ -51,7 +51,7 @@ CREATE TABLE IF NOT EXISTS candle_quarantine (
     PRIMARY KEY (venue, symbol, dataset, filename, row_num)
 ) WITHOUT ROWID;
 
-CREATE INDEX IF NOT EXISTS candle_quarantine_by_series ON candle_quarantine (venue, symbol, ts_ms);
+CREATE INDEX IF NOT EXISTS candle_quarantine_by_series ON candle_quarantine (venue, symbol, open_time);
 `
 
 // InitSchema aplica el esquema DDL sobre una conexión de base de datos.
