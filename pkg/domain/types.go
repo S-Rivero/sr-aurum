@@ -149,6 +149,15 @@ func RateFromRaw(raw int64) Rate {
 	return Rate(raw)
 }
 
+// NewVenueType valida y normaliza un tipo de venue ("spot" o "usdm_perp").
+func NewVenueType(s string) (VenueType, error) {
+	v := VenueType(strings.ToLower(strings.TrimSpace(s)))
+	if !v.IsValid() {
+		return "", fmt.Errorf("venue inválido '%s': debe ser 'spot' o 'usdm_perp'", s)
+	}
+	return v, nil
+}
+
 // NewSymbol valida y normaliza un símbolo (5..20 caracteres en mayúsculas).
 func NewSymbol(s string) (Symbol, error) {
 	trimmed := strings.ToUpper(strings.TrimSpace(s))
