@@ -37,11 +37,11 @@ build/
 dist/
 
 # === Herramientas ===
-.pytest_cache/
-.hypothesis/
-.ruff_cache/
-.coverage
-htmlcov/
+*.pytest_cache/
+*.hypothesis/
+*.ruff_cache/
+*.coverage
+*htmlcov/
 
 # === Sistema operativo / editor ===
 .DS_Store

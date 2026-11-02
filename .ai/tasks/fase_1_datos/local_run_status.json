@@ -1,51 +1,15 @@
 {
-  "updated_at": "2026-10-31T00:54:50.462281",
+  "updated_at": "2026-11-02T16:30:43.840081",
   "plan_file": "C:\\Users\\santi\\Documents\\GitHub\\sr-aurum\\.ai\\tasks\\fase_1_datos\\local_tasks.json",
   "results": [
     {
-      "task_id": "T2_domain_candle",
-      "target_file": "pkg/domain/candle.go",
+      "task_id": "T6_storage_resample",
+      "target_file": "internal/storage/resample.go",
       "passed": true,
-      "model_tier": "fast",
-      "attempts_used": 1,
-      "total_sec": 26.47,
+      "model_tier": "heavy",
+      "attempts_used": 2,
+      "total_sec": 747.35,
       "last_error": ""
-    },
-    {
-      "task_id": "T4_config_paths",
-      "target_file": "internal/config/paths.go",
-      "passed": true,
-      "model_tier": "fast",
-      "attempts_used": 1,
-      "total_sec": 11.99,
-      "last_error": ""
-    },
-    {
-      "task_id": "T3_domain_series",
-      "target_file": "pkg/domain/series.go",
-      "passed": false,
-      "model_tier": "heavy",
-      "attempts_used": 3,
-      "total_sec": 322.74,
-      "last_error": "FAIL\tsr-aurum/pkg/domain [build failed]\nFAIL\n\n# sr-aurum/pkg/domain [sr-aurum/pkg/domain.test]\npkg\\domain\\types.go:18:7: scaleFloat redeclared in this block\n\tpkg\\domain\\series.go:8:7: other declaration of scaleFloat"
-    },
-    {
-      "task_id": "T1_domain_timeframe",
-      "target_file": "pkg/domain/timeframe.go",
-      "passed": false,
-      "model_tier": "heavy",
-      "attempts_used": 3,
-      "total_sec": 382.05,
-      "last_error": "FAIL\tsr-aurum/pkg/domain [build failed]\nFAIL\n\n# sr-aurum/pkg/domain [sr-aurum/pkg/domain.test]\npkg\\domain\\types.go:18:7: scaleFloat redeclared in this block\n\tpkg\\domain\\series.go:214:7: other declaration of scaleFloat\npkg\\domain\\timeframe.go:6:2: \"strings\" imported and not used"
-    },
-    {
-      "task_id": "T5_storage_gaps",
-      "target_file": "internal/storage/gaps.go",
-      "passed": false,
-      "model_tier": "heavy",
-      "attempts_used": 3,
-      "total_sec": 830.78,
-      "last_error": "FAIL\tsr-aurum/internal/storage [build failed]\nFAIL\n\n# sr-aurum/pkg/domain\npkg\\domain\\types.go:18:7: scaleFloat redeclared in this block\n\tpkg\\domain\\series.go:214:7: other declaration of scaleFloat"
     }
   ]
 }

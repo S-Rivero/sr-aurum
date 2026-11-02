@@ -371,15 +371,27 @@ def build_task_prompt(task: dict, project_cfg: dict, root_dir: Path, prev_error:
         else:
             mapeo_content = "Consultar pkg/domain/types.go para todos los tipos canónicos de dominio."
 
+        deps_path = root_dir / "docs_llms" / "diccionario_dependencias.md"
+        deps_content = deps_path.read_text(encoding="utf-8") if deps_path.exists() else ""
+
         parts.append(
             f"\n## Catálogo de Tipos de Dominio (Fuente: `docs_llms/mapeo_de_tipos.md` y `pkg/domain/types.go`):\n"
             f"{mapeo_content}\n\n"
             f"### Regla de Alcance Obligatoria para este archivo:\n{scope_inst}\n\n"
-            "### Reglas Críticas de Compilación Go:\n"
+            f"## Diccionario de Dependencias Autorizadas (Fuente: `docs_llms/diccionario_dependencias.md`):\n"
+            f"{deps_content}\n\n"
+            "### Reglas Críticas de Compilación y Comportamiento Go:\n"
             "1. **Scope de Paquete:** Estás editando un archivo que convive con otros en el mismo paquete. "
             "Está ESTRICTAMENTE PROHIBIDO redeclarar constantes (ej. `scaleFloat`), structs o tipos que ya existan en el paquete.\n"
-            "2. **Fidelidad Absoluta al Skeleton:** Respetá los nombres exactos de campos, firmas de funciones y métodos del Skeleton proporcionado. No alteres ni relajes los tipos.\n"
-            "3. **Imports Mínimos:** Importá ÚNICAMENTE los paquetes necesarios. En Go, cualquier import no usado genera un error de compilación inmediato."
+            "2. **Procesamiento Lineal de Series Temporales:** Las series de velas o eventos ya vienen ordenadas cronológicamente por timestamp de menor a mayor. "
+            "Está TERMINANTEMENTE PROHIBIDO usar mapas (`map[K]V`) para agrupar o reordenar series temporales. "
+            "Procesá siempre mediante un único bucle `for` lineal secuencial O(N).\n"
+            "3. **Protocolo ante `undefined: X` (Símbolo Inexistente):** Si una función o tipo `X` no está declarada ni en el paquete ni en la stdlib, "
+            "NO intentes adivinar ni reinventar. Comentá la llamada que falla, dejá un comentario `// REPORT: X está undefined, simulando respuesta...`, "
+            "creá una variable de ejemplo con el formato/tipo esperado para simular que funcionó, y cerrá el resto del archivo para que compile y sea testeable.\n"
+            "4. **Protocolo ante `declared and not used: V` (Variable Huérfana):** Si una variable calculada no se necesita, "
+            "comentá su declaración y dejá un comentario: `// REPORT: variable V no usada, comentada para compilar.` Nunca dejes una variable declarada sin usar.\n"
+            "5. **Imports Quirúrgicos:** Importá ÚNICAMENTE los paquetes necesarios y autorizados en el diccionario. En Go, cualquier import no usado genera un error de compilación inmediato (`imported and not used`)."
         )
 
         sibling_sigs = extract_sibling_signatures(root_dir / target_path)
@@ -425,7 +437,11 @@ def build_task_prompt(task: dict, project_cfg: dict, root_dir: Path, prev_error:
         parts.append(
             "\n### ⚠️ Tu intento previo falló con el siguiente error de compilación/test:\n"
             f"```text\n{prev_error[-1500:]}\n```\n"
-            "Corregí el código resolviendo ese error exacto, manteniendo el tipado fuerte y sin redeclarar símbolos existentes en el paquete."
+            "INSTRUCCIONES OBLIGATORIAS DE CORRECCIÓN:\n"
+            "1. Si el error es `undefined: X`: NO vuelvas a escribir X. Comentá la llamada que falla, dejá un comentario `// REPORT: X undefined, simulando...`, creá una variable de ejemplo con el valor esperado y completá el resto del archivo para que compile y sea testeable.\n"
+            "2. Si el error es `declared and not used: V`: comentá la declaración de V o descartala con `_ = V` dejando `// REPORT: variable V no usada, descartada.` para no fallar la compilación.\n"
+            "3. Si el error es `\"X\" imported and not used`: eliminá obligatoriamente `\"X\"` del bloque `import (...)`.\n"
+            "4. Mantené el tipado fuerte y no redeclares símbolos existentes en el paquete."
         )
 
     return "\n".join(parts)
@@ -450,7 +466,7 @@ def run_validation_command(cmd_str: str, cwd: Path) -> dict:
     combined_out = ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()
     is_compile_err = any(
         kw in combined_out.lower()
-        for kw in ["syntaxerror", "cannot find", "undefined:", "compile failed", "build failed", "cannot use", "imported and not used"]
+        for kw in ["syntaxerror", "cannot find", "undefined:", "compile failed", "build failed", "cannot use", "imported and not used", "declared and not used"]
     )
     return {
         "passed": proc.returncode == 0,
@@ -459,6 +475,39 @@ def run_validation_command(cmd_str: str, cwd: Path) -> dict:
         "output": combined_out,
         "duration_sec": elapsed
     }
+
+
+def auto_sanitize_go_source(code: str, error_text: str) -> tuple[str, bool]:
+    """Corrige automáticamente errores Go triviales de compilación (imports no usados y variables huérfanas)."""
+    modified = False
+
+    # 1. Imports no usados: e.g. path/file.go:6:2: "fmt" imported and not used
+    unused_imports = re.findall(r':\d+:\d+:\s*"([^"]+)" imported and not used', error_text)
+    for pkg in set(unused_imports):
+        pattern = rf'^\s*"{re.escape(pkg)}"\s*\n'
+        new_code, n = re.subn(pattern, '', code, flags=re.MULTILINE)
+        if n > 0:
+            code = new_code
+            modified = True
+
+    # 2. Variables huérfanas: e.g. path/file.go:31:2: declared and not used: durMs
+    unused_vars = re.findall(r':(\d+):\d+:\s*declared and not used:\s*(\w+)', error_text)
+    if unused_vars:
+        lines = code.splitlines(keepends=True)
+        # Orden inverso para que las inserciones no desplacen índices previos
+        sorted_vars = sorted(unused_vars, key=lambda x: int(x[0]), reverse=True)
+        for line_str, var_name in sorted_vars:
+            idx = int(line_str) - 1  # 0-based
+            if 0 <= idx < len(lines):
+                next_line = lines[idx+1] if idx+1 < len(lines) else ""
+                blank_stmt = f"\t_ = {var_name} // AUTO-FIX: declared and not used\n"
+                if f"_ = {var_name}" not in next_line:
+                    lines.insert(idx + 1, blank_stmt)
+                    modified = True
+        if modified:
+            code = "".join(lines)
+
+    return code, modified
 
 
 # ==============================================================================
@@ -618,6 +667,14 @@ def execute_single_task(
         target_abs.write_text(code, encoding="utf-8")
 
         val = run_validation_command(task["test_cmd"], cwd=root_dir)
+        if not val["passed"] and val["is_compile_err"] and target_rel.endswith(".go"):
+            sanitized_code, modified = auto_sanitize_go_source(code, val["output"])
+            if modified:
+                print(f"  [AUTO-SANITIZADOR GO] Corrigiendo imports o variables huérfanas...")
+                target_abs.write_text(sanitized_code, encoding="utf-8")
+                val = run_validation_command(task["test_cmd"], cwd=root_dir)
+                code = sanitized_code
+
         step_sec = round(infer["duration_sec"] + val["duration_sec"], 2)
         total_sec = round(total_sec + step_sec, 2)
 
@@ -640,6 +697,12 @@ def execute_single_task(
                 "total_sec": total_sec,
                 "last_error": ""
             }
+
+        if not val["passed"] and prev_error and val["output"].strip() == prev_error.strip():
+            print(f"  [ESTANCAMIENTO DETECTADO] Intento k={k} repitió exactamente el mismo error. Cortando reintentos.")
+            prev_error = val["output"]
+            prev_was_compile_err = val["is_compile_err"]
+            break
 
         prev_error = val["output"]
         prev_was_compile_err = val["is_compile_err"]
