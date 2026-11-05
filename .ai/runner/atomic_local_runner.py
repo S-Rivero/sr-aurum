@@ -20,6 +20,7 @@ Características principales:
 
 import argparse
 import copy
+import difflib
 import json
 import os
 import re
@@ -38,6 +39,26 @@ except ImportError:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from sync_rules import sync_all_rules
 
+
+def log_msg(msg: str = ""):
+    """Imprime mensajes en consola prefijando la hora exacta en formato [HH:MM:SS], respetando indentación."""
+    if not msg:
+        print()
+        return
+    now_str = datetime.now().strftime("%H:%M:%S")
+    prefix = ""
+    while msg.startswith("\n"):
+        prefix += "\n"
+        msg = msg[1:]
+    indent_len = len(msg) - len(msg.lstrip())
+    indent = msg[:indent_len]
+    clean = msg[indent_len:]
+    try:
+        print(f"{prefix}{indent}[{now_str}] {clean}")
+    except UnicodeEncodeError:
+        safe_clean = clean.encode(sys.stdout.encoding or "ascii", errors="replace").decode(sys.stdout.encoding or "ascii")
+        print(f"{prefix}{indent}[{now_str}] {safe_clean}")
+
 # ==============================================================================
 # 1. CONFIGURACIÓN GENERALISTA DE HARDWARE Y MODELOS LOCALES (PORTABLE)
 # ==============================================================================
@@ -55,11 +76,11 @@ MODEL_TIERS = {
         "filename": "Qwen3-8B-Q4_K_M.gguf",
         "type": "dense",
         "ngl": 99,
-        "ctx": 8192,
-        "max_tokens": 3072,
+        "ctx": 16384,
+        "max_tokens": 4096,
         "base_temp": 0.2,
         "prompt_prefix": "/no_think\n",
-        "extra_args": ["--cache-reuse", "256"]
+        "extra_args": ["-np", "1", "-ctk", "q8_0", "-ctv", "q8_0", "--cache-reuse", "256"]
     },
     "heavy": {
         "id": "qwen3-coder-30b-moe",
@@ -68,10 +89,10 @@ MODEL_TIERS = {
         "type": "moe",
         "ngl": 99,
         "ctx": 24576,
-        "max_tokens": 6144,
+        "max_tokens": 8192,
         "base_temp": 0.6,
         "prompt_prefix": "",
-        "extra_args": ["-ot", r"\.ffn_.*_exps\.=CPU", "-ctk", "q8_0", "-ctv", "q8_0", "--cache-reuse", "256"]
+        "extra_args": ["-np", "1", "-ot", r"\.ffn_.*_exps\.=CPU", "-ctk", "q8_0", "-ctv", "q8_0", "--cache-reuse", "256"]
     }
 }
 
@@ -89,6 +110,7 @@ class LocalLLMServer:
         self.base_url = f"http://{host}:{port}"
         self.process = None
         self.active_tier = None
+        self.active_package = None
         self.log_handle = None
 
     def kill_existing(self):
@@ -138,7 +160,7 @@ class LocalLLMServer:
         log_path = log_dir / f"llama_server_{tier}.log"
         self.log_handle = open(log_path, "w", encoding="utf-8")
 
-        print(f"\n[SERVER] Iniciando tier '{tier}' ({cfg['name']})...")
+        log_msg(f"\n[SERVER] Iniciando tier '{tier}' ({cfg['name']})...")
         self.process = subprocess.Popen(
             cmd,
             stdout=self.log_handle,
@@ -149,7 +171,7 @@ class LocalLLMServer:
         t0 = time.time()
         while time.time() - t0 < 90:
             if self.process.poll() is not None:
-                print(f"[ERROR] llama-server terminó inesperadamente. Ver log: {log_path}")
+                log_msg(f"[ERROR] llama-server terminó inesperadamente. Ver log: {log_path}")
                 return False
             try:
                 req = urllib.request.Request(f"{self.base_url}/health")
@@ -158,12 +180,12 @@ class LocalLLMServer:
                         data = json.loads(resp.read().decode("utf-8"))
                         if data.get("status") == "ok":
                             self.active_tier = tier
-                            print(f"[SERVER] '{tier}' listo en {round(time.time() - t0, 1)}s (Prioridad BelowNormal, -t 9).")
+                            log_msg(f"[SERVER] '{tier}' listo en {round(time.time() - t0, 1)}s (Prioridad BelowNormal, -t 9).")
                             return True
             except Exception:
                 time.sleep(1)
 
-        print(f"[ERROR] Timeout esperando /health para '{tier}'.")
+        log_msg(f"[ERROR] Timeout esperando /health para '{tier}'.")
         self.stop()
         return False
 
@@ -185,6 +207,7 @@ class LocalLLMServer:
                 pass
             self.log_handle = None
         self.active_tier = None
+        self.active_package = None
         self.kill_existing()
 
 
@@ -192,7 +215,7 @@ class LocalLLMServer:
 # 3. CLIENTE DE INFERENCIA Y EXTRACCIÓN DE CÓDIGO
 # ==============================================================================
 
-def call_llm_single_turn(base_url: str, prompt: str, temperature: float, max_tokens: int, prefill: str = "") -> dict:
+def call_llm_single_turn(base_url: str, prompt: str, temperature: float, max_tokens: int, prefill: str = "", top_p: float = 0.90, repetition_penalty: float = 1.05) -> dict:
     url = f"{base_url}/v1/chat/completions"
     messages = [{"role": "user", "content": prompt}]
     if prefill:
@@ -201,6 +224,8 @@ def call_llm_single_turn(base_url: str, prompt: str, temperature: float, max_tok
     payload = {
         "messages": messages,
         "temperature": temperature,
+        "top_p": top_p,
+        "repeat_penalty": repetition_penalty,
         "max_tokens": max_tokens,
         "stream": True,
         "stream_options": {"include_usage": True}
@@ -261,7 +286,12 @@ def call_llm_single_turn(base_url: str, prompt: str, temperature: float, max_tok
 def extract_code_block(raw_text: str, prefill: str = "") -> str:
     text = re.sub(r"(?s)<think>.*?</think>", "", raw_text).strip()
     m = re.search(r"```[a-zA-Z0-9_-]*\s*\n(.*?)```", text, re.DOTALL)
-    code = m.group(1).strip() if m else text.strip()
+    if m:
+        code = m.group(1).strip()
+    else:
+        code = text.strip()
+        code = re.sub(r"^```[a-zA-Z0-9_-]*\s*\n", "", code).strip()
+        code = re.sub(r"\n?```\s*$", "", code).strip()
     if prefill and not code.startswith(prefill.strip()):
         code = prefill + code
     return code.strip() + "\n"
@@ -304,18 +334,32 @@ def extract_sibling_signatures(target_file: Path) -> str:
                         if i < len(lines):
                             block.append(lines[i])
                     file_sigs.append("\n".join(block))
-            elif line.startswith("func ") and "{" in line:
-                sig = line.split("{")[0].strip()
-                parts = sig[5:].strip()
+            elif line.startswith("func "):
+                # Soportar funciones multilínea acumulando líneas hasta '{'
+                func_block = [lines[i]]
+                if "{" not in line:
+                    j = i + 1
+                    while j < len(lines):
+                        func_block.append(lines[j])
+                        if "{" in lines[j] or lines[j].strip().startswith("func "):
+                            break
+                        j += 1
+                    if j < len(lines) and "{" in lines[j]:
+                        i = j
+                    else:
+                        func_block = [lines[i]]
+                full_sig = " ".join(l.strip() for l in func_block).split("{")[0].strip()
+                full_sig = re.sub(r"\s+", " ", full_sig)
+                parts = full_sig[5:].strip()
                 if parts.startswith("("):
                     close_paren = parts.find(")")
                     if close_paren != -1:
                         method_part = parts[close_paren + 1:].strip()
                         if method_part and method_part[0].isupper():
-                            file_sigs.append(sig)
+                            file_sigs.append(full_sig)
                 else:
                     if parts and parts[0].isupper():
-                        file_sigs.append(sig)
+                        file_sigs.append(full_sig)
             i += 1
 
         if file_sigs:
@@ -348,9 +392,14 @@ def build_task_prompt(task: dict, project_cfg: dict, root_dir: Path, prev_error:
     invariants = project_cfg.get("global_invariants", [])
     inv_block = "\n".join(f"- {item}" for item in invariants) if invariants else "- Escribir código limpio, sin dependencias externas no autorizadas."
 
+    # =========================================================================
+    # 1. BLOQUE ESTÁTICO DE PAQUETE (Prefix Caching en llama.cpp)
+    #    Este bloque es 100% IDÉNTICO para todas las tareas del mismo paquete.
+    #    Permite reusar el Radix Tree sin re-evaluar 3.000+ tokens en CPU.
+    # =========================================================================
     parts = [
-        "# Especificación de Tarea de Implementación Local",
-        f"## Archivo Destino: `{task['target_file']}` (package {target_pkg})",
+        "# Protocolo de Implementación y Reglas de Arquitectura Go",
+        f"## Contexto de Paquete Go: `package {target_pkg}`",
         "## Invariantes Obligatorios del Proyecto:",
         inv_block,
     ]
@@ -375,6 +424,10 @@ def build_task_prompt(task: dict, project_cfg: dict, root_dir: Path, prev_error:
         llm_rules_dir = root_dir / ".ai" / "rules" / "compiled"
         types_json = llm_rules_dir / "tipos_dominio.json"
         types_content = types_json.read_text(encoding="utf-8") if types_json.exists() else "{}"
+        try:
+            domain_types = json.loads(types_content) if types_content else {}
+        except Exception:
+            domain_types = {}
 
         deps_json = llm_rules_dir / "dependencias.json"
         deps_content = deps_json.read_text(encoding="utf-8") if deps_json.exists() else "{}"
@@ -382,11 +435,17 @@ def build_task_prompt(task: dict, project_cfg: dict, root_dir: Path, prev_error:
         comp_md = llm_rules_dir / "reglas_compilacion.md"
         comp_content = comp_md.read_text(encoding="utf-8") if comp_md.exists() else ""
 
+        err_rules_json = llm_rules_dir / "reglas_errores.json"
+        try:
+            err_rules = json.loads(err_rules_json.read_text(encoding="utf-8")) if err_rules_json.exists() else {}
+        except Exception:
+            err_rules = {}
+
         parts.append(
             f"\n## Catálogo de Tipos Fuertes de Dominio (JSON):\n```json\n{types_content}\n```\n\n"
             f"### Regla de Alcance Obligatoria para este archivo:\n{scope_inst}\n\n"
             f"## Diccionario de Dependencias Autorizadas (JSON):\n```json\n{deps_content}\n```\n\n"
-            f"### Reglas Críticas de Compilación y Comportamiento Go (Markdown):\n{comp_content}"
+            f"### Reglas Proactivas de Diseño y Compilación Go (Markdown):\n{comp_content}"
         )
 
         sibling_sigs = extract_sibling_signatures(root_dir / target_path)
@@ -398,7 +457,14 @@ def build_task_prompt(task: dict, project_cfg: dict, root_dir: Path, prev_error:
                 f"```go\n{sibling_sigs}\n```"
             )
 
-    parts.append(f"\n## Contrato y Requerimientos de la Tarea:\n{task['spec']}")
+    # =========================================================================
+    # 2. BLOQUE DINÁMICO DE TAREA (Específico de la tarea actual)
+    # =========================================================================
+    parts.append(
+        f"\n## Tarea Específica a Implementar:\n"
+        f"### Archivo Destino: `{task['target_file']}` (package {target_pkg})\n"
+        f"### Contrato y Requerimientos de la Tarea:\n{task['spec']}"
+    )
 
     context_files = task.get("context_files", [])
     go_contexts = [f for f in context_files if f.endswith(".go")]
@@ -429,15 +495,59 @@ def build_task_prompt(task: dict, project_cfg: dict, root_dir: Path, prev_error:
     )
 
     if prev_error:
-        parts.append(
-            "\n### ⚠️ Tu intento previo falló con el siguiente error de compilación/test:\n"
+        # Emparejar patrones de error reactivos desde reglas_errores.json (soporta regex y substrings)
+        matched_recipes = []
+        for pattern, data in err_rules.items():
+            matched = False
+            try:
+                if re.search(pattern, prev_error, re.IGNORECASE):
+                    matched = True
+            except re.error:
+                if pattern.lower() in prev_error.lower():
+                    matched = True
+            if matched:
+                matched_recipes.append(f"* **[{data.get('nombre', 'ERROR')}]:** {data.get('procedimiento', '')}")
+
+        # Detección contextual inteligente de tipos de dominio involucrados en el error
+        matched_types = []
+        for type_name, type_info in domain_types.items():
+            if isinstance(type_info, dict) and type_name.lower() in prev_error.lower():
+                constructores = type_info.get("constructores", "")
+                regla = type_info.get("regla_uso", "")
+                base = type_info.get("base", "")
+                matched_types.append(
+                    f"* **Tipo de Dominio `{type_name}`** ({base}):\n"
+                    f"  - Métodos/Constructores: {constructores}\n"
+                    f"  - Regla Crítica: {regla}"
+                )
+
+        error_block = [
+            "\n### ⚠️ Tu intento previo falló con el siguiente error de compilación/test:\n",
             f"```text\n{prev_error[-1500:]}\n```\n"
-            "INSTRUCCIONES OBLIGATORIAS DE CORRECCIÓN:\n"
-            "1. Si el error es `undefined: X`: NO vuelvas a escribir X. Comentá la llamada que falla, dejá un comentario `// REPORT: X undefined, simulando...`, creá una variable de ejemplo con el valor esperado y completá el resto del archivo para que compile y sea testeable.\n"
-            "2. Si el error es `declared and not used: V`: comentá la declaración de V o descartala con `_ = V` dejando `// REPORT: variable V no usada, descartada.` para no fallar la compilación.\n"
-            "3. Si el error es `\"X\" imported and not used`: eliminá obligatoriamente `\"X\"` del bloque `import (...)`.\n"
-            "4. Mantené el tipado fuerte y no redeclares símbolos existentes en el paquete."
-        )
+        ]
+
+        if matched_recipes:
+            error_block.append("### 🛠️ PROCEDIMIENTOS ESTÁNDAR DE CORRECCIÓN DETECTADOS (Seguir obligatoriamente):\n")
+            for r in matched_recipes:
+                error_block.append(f"{r}\n")
+
+        if matched_types:
+            error_block.append("\n### 💡 CONTEXTO Y MÉTODOS DEL TIPO DE DOMINIO INVOLUCRADO EN EL ERROR:\n")
+            for t in matched_types:
+                error_block.append(f"{t}\n")
+
+        if matched_recipes or matched_types:
+            error_block.append("\nINSTRUCCIONES GENERALES:\n- Mantené el tipado fuerte y no redeclares símbolos existentes en el paquete.\n")
+        else:
+            error_block.append(
+                "INSTRUCCIONES DE CORRECCIÓN:\n"
+                "1. Si el error es `undefined: X`: Comentá la llamada que falla con `// REPORT: X undefined...`, declará una variable de ejemplo y completá el resto.\n"
+                "2. Si el error es `declared and not used: V`: descartala con `_ = V`.\n"
+                "3. Si el error es `\"X\" imported and not used`: eliminalo del `import (...)`.\n"
+                "4. Mantené el tipado fuerte y no redeclares símbolos existentes en el paquete.\n"
+            )
+
+        parts.append("".join(error_block))
 
     return "\n".join(parts)
 
@@ -461,7 +571,19 @@ def run_validation_command(cmd_str: str, cwd: Path) -> dict:
     combined_out = ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()
     is_compile_err = any(
         kw in combined_out.lower()
-        for kw in ["syntaxerror", "cannot find", "undefined:", "compile failed", "build failed", "cannot use", "imported and not used", "declared and not used"]
+        for kw in [
+            "[build failed]",
+            "syntax error",
+            "undefined:",
+            "cannot use",
+            "imported and not used",
+            "declared and not used",
+            "assignment mismatch",
+            "not enough arguments",
+            "too many arguments",
+            "has no field or method",
+            "cannot call non-function"
+        ]
     )
     return {
         "passed": proc.returncode == 0,
@@ -574,7 +696,7 @@ def resolve_initial_tier(task: dict) -> str:
     return "fast"
 
 
-def run_plan(plan_path: Path, max_attempts: int = 3, auto_commit: bool = False):
+def run_plan(plan_path: Path, max_attempts: int = 3, auto_commit: bool = False, task_id_filter: str = None, force_dual: bool = False):
     # Sincronización automática de reglas (reglas_formato_humano -> reglas_formato_llm)
     try:
         sync_all_rules()
@@ -596,6 +718,8 @@ def run_plan(plan_path: Path, max_attempts: int = 3, auto_commit: bool = False):
     pending_fast = []
     pending_heavy = []
     for t in tasks:
+        if task_id_filter and t.get("id") != task_id_filter:
+            continue
         if t.get("status") == "PASSED":
             continue
         mode = resolve_initial_tier(t)
@@ -615,23 +739,41 @@ def run_plan(plan_path: Path, max_attempts: int = 3, auto_commit: bool = False):
             if not server.ensure_tier_running("fast", log_dir):
                 sys.exit(1)
             for task in pending_fast:
-                res = execute_single_task(
-                    server=server,
-                    tier="fast",
-                    task=task,
-                    project_cfg=project_cfg,
-                    root_dir=root_dir,
-                    protected=protected,
-                    max_attempts=1 if task.get("_resolved_mode") == "cascade" else max_attempts,
-                    auto_commit=auto_commit
-                )
-                if not res["passed"] and task.get("_resolved_mode") == "cascade":
-                    print(f"  [CASCADE] `{task['id']}` falló k=1 en 'fast' -> Escalando automáticamente a 'heavy' (Qwen3-Coder-30B)...")
-                    task["_prev_error"] = res["last_error"]
-                    fallbacks_to_heavy.append(task)
+                is_dual = task.get("dual_sample", False) or force_dual
+                if not is_dual:
+                    res = execute_single_task(
+                        server=server,
+                        tier="fast",
+                        task=task,
+                        project_cfg=project_cfg,
+                        root_dir=root_dir,
+                        protected=protected,
+                        max_attempts=1 if task.get("_resolved_mode") == "cascade" else max_attempts,
+                        auto_commit=auto_commit
+                    )
+                    if not res["passed"] and task.get("_resolved_mode") == "cascade":
+                        log_msg(f"  [CASCADE] `{task['id']}` falló k=1 en 'fast' -> Escalando automáticamente a 'heavy' (Qwen3-Coder-30B)...")
+                        task["_prev_error"] = res["last_error"]
+                        fallbacks_to_heavy.append(task)
+                    else:
+                        results_summary.append(res)
+                        save_progress(plan_path, plan_data, status_path, results_summary)
                 else:
-                    results_summary.append(res)
-                    save_progress(plan_path, plan_data, status_path, results_summary)
+                    # Modo Dual-Sample en Fast (Strict y Free corren en 8B)
+                    done, res = execute_dual_task_fast(
+                        server=server,
+                        task=task,
+                        project_cfg=project_cfg,
+                        root_dir=root_dir,
+                        protected=protected,
+                        auto_commit=auto_commit
+                    )
+                    if not done and task.get("_resolved_mode") == "cascade":
+                        log_msg(f"  [CASCADE DUAL] `{task['id']}` tiene candidatos pendientes en 'fast' -> Escalando a 'heavy' (Qwen3-Coder-30B)...")
+                        fallbacks_to_heavy.append(task)
+                    else:
+                        results_summary.append(res)
+                        save_progress(plan_path, plan_data, status_path, results_summary)
 
         # FASE B: Lote Heavy (tareas nativas Heavy + escaladas por Cascade) en Qwen3-Coder-30B-A3B
         heavy_queue = fallbacks_to_heavy + pending_heavy
@@ -639,21 +781,38 @@ def run_plan(plan_path: Path, max_attempts: int = 3, auto_commit: bool = False):
             if not server.ensure_tier_running("heavy", log_dir):
                 sys.exit(1)
             for task in heavy_queue:
-                start_k = 2 if task in fallbacks_to_heavy else 1
-                res = execute_single_task(
-                    server=server,
-                    tier="heavy",
-                    task=task,
-                    project_cfg=project_cfg,
-                    root_dir=root_dir,
-                    protected=protected,
-                    max_attempts=max_attempts,
-                    start_attempt=start_k,
-                    initial_error=task.get("_prev_error", ""),
-                    auto_commit=auto_commit
-                )
-                results_summary.append(res)
-                save_progress(plan_path, plan_data, status_path, results_summary)
+                is_dual = task.get("dual_sample", False) or force_dual
+                if not is_dual:
+                    start_k = 1  # En cascada, Heavy recibe sus 3 intentos completos (k=1..3)
+                    is_fallback = task in fallbacks_to_heavy
+                    init_err = task.get("_prev_error", "") if is_fallback else ""
+                    res = execute_single_task(
+                        server=server,
+                        tier="heavy",
+                        task=task,
+                        project_cfg=project_cfg,
+                        root_dir=root_dir,
+                        protected=protected,
+                        max_attempts=max_attempts,
+                        start_attempt=start_k,
+                        initial_error=init_err,
+                        auto_commit=auto_commit
+                    )
+                    results_summary.append(res)
+                    save_progress(plan_path, plan_data, status_path, results_summary)
+                else:
+                    # Modo Dual-Sample en Heavy (resuelve o completa candidatos pendientes)
+                    res = execute_dual_task_heavy(
+                        server=server,
+                        task=task,
+                        project_cfg=project_cfg,
+                        root_dir=root_dir,
+                        protected=protected,
+                        max_attempts=max_attempts,
+                        auto_commit=auto_commit
+                    )
+                    results_summary.append(res)
+                    save_progress(plan_path, plan_data, status_path, results_summary)
 
     finally:
         server.stop()
@@ -661,15 +820,512 @@ def run_plan(plan_path: Path, max_attempts: int = 3, auto_commit: bool = False):
     # Resumen Final Compacto (ideal para que el Orquestador Nube lea < 20 líneas)
     passed_count = sum(1 for r in results_summary if r["passed"])
     failed_count = len(results_summary) - passed_count
-    print("\n" + "=" * 72)
-    print(f"RESUMEN FINAL ATOMIC_LOCAL: {passed_count}/{len(results_summary)} tareas APROBADAS")
+    log_msg("\n" + "=" * 72)
+    log_msg(f"RESUMEN FINAL ATOMIC_LOCAL: {passed_count}/{len(results_summary)} tareas APROBADAS")
     for r in results_summary:
         icon = "✅ PASS" if r["passed"] else "❌ CIRCUIT_BREAKER"
-        print(f"  - {icon} | {r['task_id']} ({r['target_file']}) | Modelo: {r['model_tier']} | Intento k={r['attempts_used']} | {r['total_sec']}s")
-    print("=" * 72)
+        log_msg(f"  - {icon} | {r['task_id']} ({r['target_file']}) | Modelo: {r['model_tier']} | Intento k={r['attempts_used']} | {r['total_sec']}s")
+    log_msg("=" * 72)
 
     if failed_count > 0:
         sys.exit(2)
+
+
+def run_attempt_loop(
+    server: LocalLLMServer,
+    tier: str,
+    task: dict,
+    project_cfg: dict,
+    root_dir: Path,
+    target_abs: Path,
+    target_rel: str,
+    prefill: str,
+    cfg: dict,
+    max_attempts: int,
+    start_attempt: int,
+    initial_error: str,
+    base_temp: float,
+    stagnation_temp: float,
+    top_p: float = 0.90,
+    repetition_penalty: float = 1.05,
+    candidate_label: str = ""
+) -> dict:
+    prev_error = initial_error
+    prev_was_compile_err = True
+    total_sec = 0.0
+    last_code = ""
+    status_str = "PENDING"
+    label_prefix = f"[{candidate_label}] " if candidate_label else ""
+
+    for k in range(start_attempt, max_attempts + 1):
+        if k == 1:
+            temp = base_temp
+        else:
+            temp = 0.2 if prev_was_compile_err else stagnation_temp
+
+        full_prompt = cfg["prompt_prefix"] + build_task_prompt(task, project_cfg, root_dir, prev_error=prev_error)
+        infer = call_llm_single_turn(
+            base_url=server.base_url,
+            prompt=full_prompt,
+            temperature=temp,
+            max_tokens=cfg["max_tokens"],
+            prefill=prefill,
+            top_p=top_p,
+            repetition_penalty=repetition_penalty
+        )
+        code = extract_code_block(infer["raw_text"], prefill=prefill)
+        last_code = code
+        target_abs.write_text(code, encoding="utf-8")
+
+        val = run_validation_command(task["test_cmd"], cwd=root_dir)
+        if not val["passed"] and val["is_compile_err"] and target_rel.endswith(".go"):
+            sanitized_code, modified = auto_sanitize_go_source(code, val["output"])
+            if modified:
+                log_msg(f"  {label_prefix}[AUTO-SANITIZADOR GO] Corrigiendo imports o variables huérfanas...")
+                target_abs.write_text(sanitized_code, encoding="utf-8")
+                val = run_validation_command(task["test_cmd"], cwd=root_dir)
+                code = sanitized_code
+                last_code = code
+
+        step_sec = round(infer["duration_sec"] + val["duration_sec"], 2)
+        total_sec = round(total_sec + step_sec, 2)
+
+        status_str = "PASS" if val["passed"] else ("COMPILE_ERR" if val["is_compile_err"] else "TEST_FAIL")
+        log_msg(f"  {label_prefix}Intento k={k}: {status_str} | TTFT={infer['ttft_ms']}ms | {infer['tps']} tok/s | Test={val['duration_sec']}s")
+
+        if val["passed"]:
+            return {
+                "passed": True,
+                "code": code,
+                "attempts": k,
+                "duration_sec": total_sec,
+                "last_error": "",
+                "status_str": status_str
+            }
+
+        if not val["passed"] and prev_error and val["output"].strip() == prev_error.strip():
+            if k < max_attempts:
+                log_msg(f"  {label_prefix}[ESTANCAMIENTO DETECTADO en k={k}] Mismo error previo. Elevando temperatura a {stagnation_temp} para intento k={k+1}...")
+                prev_was_compile_err = False
+                prev_error = val["output"]
+                continue
+            else:
+                log_msg(f"  {label_prefix}[ESTANCAMIENTO DETECTADO en k={k}] Error repetido y alcanzado max_intentos ({max_attempts}). Cortando reintentos.")
+                prev_error = val["output"]
+                prev_was_compile_err = val["is_compile_err"]
+                break
+
+        prev_error = val["output"]
+        prev_was_compile_err = val["is_compile_err"]
+
+    return {
+        "passed": False,
+        "code": last_code,
+        "attempts": max_attempts,
+        "duration_sec": total_sec,
+        "last_error": prev_error,
+        "status_str": status_str
+    }
+
+
+def save_dual_candidates(
+    root_dir: Path,
+    task: dict,
+    target_rel: str,
+    strict_res: dict,
+    free_res: dict
+) -> tuple[Path, int]:
+    cand_dir = root_dir / ".ai" / "candidates" / task["id"]
+    cand_dir.mkdir(parents=True, exist_ok=True)
+
+    ext = Path(target_rel).suffix or ".go"
+    strict_file = cand_dir / f"candidate_strict{ext}"
+    free_file = cand_dir / f"candidate_free{ext}"
+    diff_file = cand_dir / "diff.patch"
+    comp_file = cand_dir / "comparison.json"
+
+    strict_code = strict_res.get("code", "")
+    free_code = free_res.get("code", "")
+    strict_file.write_text(strict_code, encoding="utf-8")
+    free_file.write_text(free_code, encoding="utf-8")
+
+    (cand_dir / "strict_meta.json").write_text(json.dumps({
+        "passed": strict_res.get("passed", False),
+        "attempts": strict_res.get("attempts", 0),
+        "tier": strict_res.get("tier", "unknown"),
+        "duration_sec": strict_res.get("duration_sec", 0.0),
+        "last_error": strict_res.get("last_error", "")
+    }, indent=2, ensure_ascii=False), encoding="utf-8")
+
+    (cand_dir / "free_meta.json").write_text(json.dumps({
+        "passed": free_res.get("passed", False),
+        "attempts": free_res.get("attempts", 0),
+        "tier": free_res.get("tier", "unknown"),
+        "duration_sec": free_res.get("duration_sec", 0.0),
+        "last_error": free_res.get("last_error", "")
+    }, indent=2, ensure_ascii=False), encoding="utf-8")
+
+    strict_lines = strict_code.splitlines(keepends=True)
+    free_lines = free_code.splitlines(keepends=True)
+    diff = list(difflib.unified_diff(
+        strict_lines, free_lines,
+        fromfile="candidate_strict",
+        tofile="candidate_free",
+        lineterm=""
+    ))
+    diff_file.write_text("".join(diff), encoding="utf-8")
+
+    comp_file.write_text(json.dumps({
+        "task_id": task["id"],
+        "target_file": target_rel,
+        "strict": {
+            "passed": strict_res.get("passed", False),
+            "tier": strict_res.get("tier", "unknown"),
+            "attempts": strict_res.get("attempts", 0),
+            "duration_sec": strict_res.get("duration_sec", 0.0)
+        },
+        "free": {
+            "passed": free_res.get("passed", False),
+            "tier": free_res.get("tier", "unknown"),
+            "attempts": free_res.get("attempts", 0),
+            "duration_sec": free_res.get("duration_sec", 0.0)
+        },
+        "diff_lines": len(diff),
+        "timestamp": datetime.now().isoformat()
+    }, indent=2, ensure_ascii=False), encoding="utf-8")
+
+    log_msg(f"  [DUAL PERSIST] Candidatos y diff guardados en `{cand_dir.relative_to(root_dir)}` (diff: {len(diff)} líneas)")
+    return cand_dir, len(diff)
+
+
+def resolve_dual_workspace(
+    task: dict,
+    target_abs: Path,
+    target_rel: str,
+    strict_res: dict,
+    free_res: dict,
+    backup_content: str | None,
+    tier_desc: str,
+    auto_commit: bool,
+    root_dir: Path
+) -> dict:
+    total_sec = round(strict_res.get("duration_sec", 0.0) + free_res.get("duration_sec", 0.0), 2)
+    strict_passed = strict_res.get("passed", False)
+    free_passed = free_res.get("passed", False)
+    strict_code = strict_res.get("code", "")
+    free_code = free_res.get("code", "")
+
+    if strict_passed and free_passed:
+        target_abs.write_text(strict_code, encoding="utf-8")
+        task["status"] = "PASSED"
+        task["last_attempt"] = strict_res.get("attempts", 1)
+        task["model_used"] = f"{tier_desc} (dual: strict & free passed)"
+        log_msg(f"  [DUAL RESOLUTION] Ambos candidatos APROBADOS. 'strict' desplegado en workspace listo para auditoría.")
+        res = {
+            "task_id": task["id"],
+            "target_file": target_rel,
+            "passed": True,
+            "model_tier": tier_desc,
+            "attempts_used": strict_res.get("attempts", 1),
+            "total_sec": total_sec,
+            "last_error": ""
+        }
+    elif strict_passed:
+        target_abs.write_text(strict_code, encoding="utf-8")
+        task["status"] = "PASSED"
+        task["last_attempt"] = strict_res.get("attempts", 1)
+        task["model_used"] = f"{tier_desc} (dual: strict passed)"
+        log_msg(f"  [DUAL RESOLUTION] Candidato 'strict' APROBADO (free falló). 'strict' desplegado en workspace.")
+        res = {
+            "task_id": task["id"],
+            "target_file": target_rel,
+            "passed": True,
+            "model_tier": tier_desc,
+            "attempts_used": strict_res.get("attempts", 1),
+            "total_sec": total_sec,
+            "last_error": ""
+        }
+    elif free_passed:
+        target_abs.write_text(free_code, encoding="utf-8")
+        task["status"] = "PASSED"
+        task["last_attempt"] = free_res.get("attempts", 1)
+        task["model_used"] = f"{tier_desc} (dual: free passed)"
+        log_msg(f"  [DUAL RESOLUTION] Candidato 'free' APROBADO (strict falló). 'free' desplegado en workspace.")
+        res = {
+            "task_id": task["id"],
+            "target_file": target_rel,
+            "passed": True,
+            "model_tier": tier_desc,
+            "attempts_used": free_res.get("attempts", 1),
+            "total_sec": total_sec,
+            "last_error": ""
+        }
+    else:
+        skeleton = task.get("skeleton")
+        if skeleton:
+            target_abs.write_text(skeleton, encoding="utf-8")
+        elif backup_content is not None:
+            target_abs.write_text(backup_content, encoding="utf-8")
+
+        task["status"] = "CIRCUIT_BREAKER"
+        task["last_attempt"] = max(strict_res.get("attempts", 1), free_res.get("attempts", 1))
+        task["model_used"] = f"{tier_desc} (dual: both failed)"
+        log_msg(f"  [DUAL RESOLUTION] Ningún candidato aprobó. Esqueleto restaurado. Ambos preservados en .ai/candidates/ para auditoría.")
+        res = {
+            "task_id": task["id"],
+            "target_file": target_rel,
+            "passed": False,
+            "model_tier": tier_desc,
+            "attempts_used": task["last_attempt"],
+            "total_sec": total_sec,
+            "last_error": strict_res.get("last_error", "")[-1500:] or free_res.get("last_error", "")[-1500:]
+        }
+
+    if res["passed"] and auto_commit and task.get("commit_msg"):
+        subprocess.run(["git", "add", target_rel], cwd=str(root_dir), capture_output=True)
+        subprocess.run(["git", "commit", "-m", task["commit_msg"]], cwd=str(root_dir), capture_output=True)
+
+    return res
+
+
+def execute_dual_task_fast(
+    server: LocalLLMServer,
+    task: dict,
+    project_cfg: dict,
+    root_dir: Path,
+    protected: set,
+    auto_commit: bool = False
+) -> tuple[bool, dict]:
+    """
+    Fase A (Fast Tier / Qwen3-8B):
+    Ejecuta k=1 para Strict (T=0.20) y Free (T=0.60) secuencialmente.
+    Aprovecha el KV Cache en slot 0 entre ambos candidatos.
+    Si ambos pasan (o si la tarea no es cascade y al menos uno pasa):
+      resuelve el workspace y retorna (True, res).
+    Si uno o ambos fallan en modo cascade:
+      guarda el estado preliminar y retorna (False, None) para escalar a Heavy.
+    """
+    tier = "fast"
+    cfg = MODEL_TIERS[tier]
+    target_rel = Path(task["target_file"]).as_posix()
+    if target_rel in protected:
+        raise RuntimeError(f"VIOLACIÓN DE SEGURIDAD: `{target_rel}` está en protected_files.")
+
+    target_abs = root_dir / target_rel
+    target_abs.parent.mkdir(parents=True, exist_ok=True)
+    backup_content = target_abs.read_text(encoding="utf-8") if target_abs.exists() else None
+    prefill = task.get("prefill", "")
+
+    # Detección de paquete
+    if "pkg/domain" in target_rel:
+        target_pkg = "domain"
+    elif "internal/storage/sqlite" in target_rel:
+        target_pkg = "sqlite"
+    elif "internal/storage" in target_rel:
+        target_pkg = "storage"
+    elif "internal/config" in target_rel:
+        target_pkg = "config"
+    else:
+        target_pkg = Path(target_rel).parent.name
+
+    log_msg(f"\n[TASK DUAL FAST] {task['id']} -> `{target_rel}` (Qwen3-8B)")
+    if server.active_package != target_pkg:
+        log_msg(f"  [KV CACHE] Cambio de paquete ('{server.active_package}' -> '{target_pkg}'). Purgando slot 0...")
+        server.purge_slot(0)
+        server.active_package = target_pkg
+    else:
+        log_msg(f"  [KV CACHE REUSE] Reutilizando prefijo estático para package '{target_pkg}'...")
+
+    # 1. Candidato Strict (k=1)
+    log_msg(f"  --> [FAST] Candidato A [STRICT] (k=1, T=0.20, Top-P=0.90)...")
+    strict_res = run_attempt_loop(
+        server=server, tier=tier, task=task, project_cfg=project_cfg,
+        root_dir=root_dir, target_abs=target_abs, target_rel=target_rel,
+        prefill=prefill, cfg=cfg, max_attempts=1,
+        start_attempt=1, initial_error="",
+        base_temp=0.20, stagnation_temp=0.40,
+        top_p=0.90, repetition_penalty=1.05,
+        candidate_label="FAST-STRICT"
+    )
+    strict_res["tier"] = "fast"
+
+    # 2. Candidato Free (k=1) - Cache Hit!
+    log_msg(f"  --> [FAST] Candidato B [FREE] (k=1, T=0.60, Top-P=0.95) [Prefix Cache Hit]...")
+    free_res = run_attempt_loop(
+        server=server, tier=tier, task=task, project_cfg=project_cfg,
+        root_dir=root_dir, target_abs=target_abs, target_rel=target_rel,
+        prefill=prefill, cfg=cfg, max_attempts=1,
+        start_attempt=1, initial_error="",
+        base_temp=0.60, stagnation_temp=0.80,
+        top_p=0.95, repetition_penalty=1.10,
+        candidate_label="FAST-FREE"
+    )
+    free_res["tier"] = "fast"
+
+    task["_dual_strict_res"] = strict_res
+    task["_dual_free_res"] = free_res
+
+    # Si ambos pasaron en Fast -> Tarea resuelta al 100% sin tocar 30B MoE!
+    if strict_res["passed"] and free_res["passed"]:
+        log_msg(f"  [DUAL CASCADE WIN] Ambos candidatos APROBADOS en Fast (8B). No se requiere MoE 30B.")
+        save_dual_candidates(root_dir, task, target_rel, strict_res, free_res)
+        res = resolve_dual_workspace(
+            task=task, target_abs=target_abs, target_rel=target_rel,
+            strict_res=strict_res, free_res=free_res,
+            backup_content=backup_content, tier_desc="fast (8B dual)",
+            auto_commit=auto_commit, root_dir=root_dir
+        )
+        return True, res
+
+    # Si la tarea no era cascada (era puramente fast)
+    if task.get("_resolved_mode") != "cascade":
+        save_dual_candidates(root_dir, task, target_rel, strict_res, free_res)
+        res = resolve_dual_workspace(
+            task=task, target_abs=target_abs, target_rel=target_rel,
+            strict_res=strict_res, free_res=free_res,
+            backup_content=backup_content, tier_desc="fast (8B dual)",
+            auto_commit=auto_commit, root_dir=root_dir
+        )
+        return True, res
+
+    # Modo cascada y al menos uno falló -> Escalar a Heavy
+    strict_status = "PASS" if strict_res["passed"] else "FAIL"
+    free_status = "PASS" if free_res["passed"] else "FAIL"
+    log_msg(f"  [DUAL CASCADE ESCALATE] Strict={strict_status}, Free={free_status}. Escalando candidatos pendientes a Heavy...")
+    return False, None
+
+
+def execute_dual_task_heavy(
+    server: LocalLLMServer,
+    task: dict,
+    project_cfg: dict,
+    root_dir: Path,
+    protected: set,
+    max_attempts: int = 3,
+    auto_commit: bool = False
+) -> dict:
+    """
+    Fase B (Heavy Tier / Qwen3-Coder-30B MoE):
+    Ejecuta candidatos pendientes o nativos Heavy en modo Dual-Sample.
+    Si un candidato ya pasó en Fast, NO se re-ejecuta.
+    """
+    tier = "heavy"
+    cfg = MODEL_TIERS[tier]
+    target_rel = Path(task["target_file"]).as_posix()
+    if target_rel in protected:
+        raise RuntimeError(f"VIOLACIÓN DE SEGURIDAD: `{target_rel}` está en protected_files.")
+
+    target_abs = root_dir / target_rel
+    target_abs.parent.mkdir(parents=True, exist_ok=True)
+    backup_content = target_abs.read_text(encoding="utf-8") if target_abs.exists() else None
+    prefill = task.get("prefill", "")
+
+    # Detección de paquete
+    if "pkg/domain" in target_rel:
+        target_pkg = "domain"
+    elif "internal/storage/sqlite" in target_rel:
+        target_pkg = "sqlite"
+    elif "internal/storage" in target_rel:
+        target_pkg = "storage"
+    elif "internal/config" in target_rel:
+        target_pkg = "config"
+    else:
+        target_pkg = Path(target_rel).parent.name
+
+    log_msg(f"\n[TASK DUAL HEAVY] {task['id']} -> `{target_rel}` (Qwen3-Coder-30B MoE)")
+    if server.active_package != target_pkg:
+        log_msg(f"  [KV CACHE] Cambio de paquete ('{server.active_package}' -> '{target_pkg}'). Purgando slot 0...")
+        server.purge_slot(0)
+        server.active_package = target_pkg
+    else:
+        log_msg(f"  [KV CACHE REUSE] Reutilizando prefijo estático para package '{target_pkg}'...")
+
+    # Recuperar resultados previos si vinieron de Fast
+    prev_strict = task.get("_dual_strict_res")
+    prev_free = task.get("_dual_free_res")
+
+    # 1. Candidato Strict
+    if prev_strict and prev_strict.get("passed"):
+        log_msg(f"  --> [HEAVY SKIP] Candidato A [STRICT] ya fue APROBADO en 'fast'. Manteniendo solución 8B.")
+        strict_res = prev_strict
+    else:
+        init_err = prev_strict.get("last_error", "") if prev_strict else ""
+        if init_err:
+            log_msg(f"  --> [HEAVY] Candidato A [STRICT] (k=1..{max_attempts}, T=0.20, con feedback de Fast)...")
+        else:
+            log_msg(f"  --> [HEAVY] Candidato A [STRICT] (k=1..{max_attempts}, T=0.20, Top-P=0.90)...")
+
+        strict_res = run_attempt_loop(
+            server=server, tier=tier, task=task, project_cfg=project_cfg,
+            root_dir=root_dir, target_abs=target_abs, target_rel=target_rel,
+            prefill=prefill, cfg=cfg, max_attempts=max_attempts,
+            start_attempt=1, initial_error=init_err,
+            base_temp=0.20, stagnation_temp=0.40,
+            top_p=0.90, repetition_penalty=1.05,
+            candidate_label="HEAVY-STRICT"
+        )
+        strict_res["tier"] = "heavy"
+
+    # 2. Candidato Free
+    if prev_free and prev_free.get("passed"):
+        log_msg(f"  --> [HEAVY SKIP] Candidato B [FREE] ya fue APROBADO en 'fast'. Manteniendo solución 8B.")
+        free_res = prev_free
+    else:
+        init_err = prev_free.get("last_error", "") if prev_free else ""
+        if init_err:
+            log_msg(f"  --> [HEAVY] Candidato B [FREE] (k=1..{max_attempts}, T=0.60, con feedback de Fast) [Prefix Cache Hit]...")
+        else:
+            log_msg(f"  --> [HEAVY] Candidato B [FREE] (k=1..{max_attempts}, T=0.60, Top-P=0.95) [Prefix Cache Hit]...")
+
+        free_res = run_attempt_loop(
+            server=server, tier=tier, task=task, project_cfg=project_cfg,
+            root_dir=root_dir, target_abs=target_abs, target_rel=target_rel,
+            prefill=prefill, cfg=cfg, max_attempts=max_attempts,
+            start_attempt=1, initial_error=init_err,
+            base_temp=0.60, stagnation_temp=0.80,
+            top_p=0.95, repetition_penalty=1.10,
+            candidate_label="HEAVY-FREE"
+        )
+        free_res["tier"] = "heavy"
+
+    # Persistir ambos candidatos y generar diff unificado
+    save_dual_candidates(root_dir, task, target_rel, strict_res, free_res)
+
+    s_tier = strict_res.get("tier", "heavy")
+    f_tier = free_res.get("tier", "heavy")
+    tier_desc = f"{s_tier}/{f_tier} (dual)"
+
+    # Resolver workspace
+    res = resolve_dual_workspace(
+        task=task, target_abs=target_abs, target_rel=target_rel,
+        strict_res=strict_res, free_res=free_res,
+        backup_content=backup_content, tier_desc=tier_desc,
+        auto_commit=auto_commit, root_dir=root_dir
+    )
+    return res
+
+
+def archive_phase_candidates(root_dir: Path, phase_name: str) -> Path:
+    """
+    Mueve o copia los candidatos generados de .ai/candidates/ a .ai/tasks/<phase_name>/candidates/
+    para archivo histórico permanente y auditoría en Git.
+    """
+    import shutil
+    cand_dir = root_dir / ".ai" / "candidates"
+    dest_dir = root_dir / ".ai" / "tasks" / phase_name / "candidates"
+    if not cand_dir.exists():
+        log_msg(f"[ARCHIVE] No hay carpeta .ai/candidates para archivar.")
+        return dest_dir
+
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    for item in cand_dir.iterdir():
+        if item.is_dir():
+            target_sub = dest_dir / item.name
+            if target_sub.exists():
+                shutil.rmtree(target_sub)
+            shutil.copytree(item, target_sub)
+    log_msg(f"[ARCHIVE] Candidatos archivados exitosamente en `{dest_dir.relative_to(root_dir)}`")
+    return dest_dir
 
 
 def execute_single_task(
@@ -682,8 +1338,17 @@ def execute_single_task(
     max_attempts: int = 3,
     start_attempt: int = 1,
     initial_error: str = "",
-    auto_commit: bool = False
+    auto_commit: bool = False,
+    force_dual: bool = False
 ) -> dict:
+    is_dual = task.get("dual_sample", False) or force_dual
+    if is_dual:
+        if tier == "fast":
+            done, res = execute_dual_task_fast(server, task, project_cfg, root_dir, protected, auto_commit=auto_commit)
+            if done:
+                return res
+        return execute_dual_task_heavy(server, task, project_cfg, root_dir, protected, max_attempts=max_attempts, auto_commit=auto_commit)
+
     cfg = MODEL_TIERS[tier]
     target_rel = Path(task["target_file"]).as_posix()
     if target_rel in protected:
@@ -692,94 +1357,79 @@ def execute_single_task(
     target_abs = root_dir / target_rel
     target_abs.parent.mkdir(parents=True, exist_ok=True)
     backup_content = target_abs.read_text(encoding="utf-8") if target_abs.exists() else None
-
-    prev_error = initial_error
-    prev_was_compile_err = True
-    total_sec = 0.0
     prefill = task.get("prefill", "")
 
-    print(f"\n[TASK] {task['id']} -> `{target_rel}` (Tier: {tier}, intentos {start_attempt}..{max_attempts})")
-    server.purge_slot(0)
+    # Detección de paquete para gestión de KV Cache
+    if "pkg/domain" in target_rel:
+        target_pkg = "domain"
+    elif "internal/storage/sqlite" in target_rel:
+        target_pkg = "sqlite"
+    elif "internal/storage" in target_rel:
+        target_pkg = "storage"
+    elif "internal/config" in target_rel:
+        target_pkg = "config"
+    else:
+        target_pkg = Path(target_rel).parent.name
 
-    for k in range(start_attempt, max_attempts + 1):
-        # Temperatura dinámica comprobada en Benchmark v2 (Régimen C)
-        if k == 1:
-            temp = cfg["base_temp"]
-        else:
-            temp = 0.2 if prev_was_compile_err else 0.65
+    log_msg(f"\n[TASK] {task['id']} -> `{target_rel}` (Tier: {tier}, intentos {start_attempt}..{max_attempts})")
+    if initial_error:
+        log_msg(f"  [CASCADE FEEDBACK] Feedback inyectado del fallo previo en 'fast'.")
 
-        full_prompt = cfg["prompt_prefix"] + build_task_prompt(task, project_cfg, root_dir, prev_error=prev_error)
-        infer = call_llm_single_turn(
-            base_url=server.base_url,
-            prompt=full_prompt,
-            temperature=temp,
-            max_tokens=cfg["max_tokens"],
-            prefill=prefill
-        )
-        code = extract_code_block(infer["raw_text"], prefill=prefill)
-        target_abs.write_text(code, encoding="utf-8")
+    # Gestión de Prefix Caching por paquete (Radix Tree retention)
+    if server.active_package != target_pkg:
+        log_msg(f"  [KV CACHE] Cambio de paquete ('{server.active_package}' -> '{target_pkg}'). Purgando slot 0...")
+        server.purge_slot(0)
+        server.active_package = target_pkg
+    else:
+        log_msg(f"  [KV CACHE REUSE] Reutilizando prefijo estático de KV Cache para package '{target_pkg}' (Prefix Caching activo)...")
 
-        val = run_validation_command(task["test_cmd"], cwd=root_dir)
-        if not val["passed"] and val["is_compile_err"] and target_rel.endswith(".go"):
-            sanitized_code, modified = auto_sanitize_go_source(code, val["output"])
-            if modified:
-                print(f"  [AUTO-SANITIZADOR GO] Corrigiendo imports o variables huérfanas...")
-                target_abs.write_text(sanitized_code, encoding="utf-8")
-                val = run_validation_command(task["test_cmd"], cwd=root_dir)
-                code = sanitized_code
+    res = run_attempt_loop(
+        server=server, tier=tier, task=task, project_cfg=project_cfg,
+        root_dir=root_dir, target_abs=target_abs, target_rel=target_rel,
+        prefill=prefill, cfg=cfg, max_attempts=max_attempts,
+        start_attempt=start_attempt, initial_error=initial_error,
+        base_temp=cfg["base_temp"], stagnation_temp=0.65,
+        top_p=0.90, repetition_penalty=1.05
+    )
 
-        step_sec = round(infer["duration_sec"] + val["duration_sec"], 2)
-        total_sec = round(total_sec + step_sec, 2)
+    if res["passed"]:
+        task["status"] = "PASSED"
+        task["last_attempt"] = res["attempts"]
+        task["model_used"] = cfg["id"]
+        if auto_commit and task.get("commit_msg"):
+            subprocess.run(["git", "add", target_rel], cwd=str(root_dir), capture_output=True)
+            subprocess.run(["git", "commit", "-m", task["commit_msg"]], cwd=str(root_dir), capture_output=True)
+        return {
+            "task_id": task["id"],
+            "target_file": target_rel,
+            "passed": True,
+            "model_tier": tier,
+            "attempts_used": res["attempts"],
+            "total_sec": res["duration_sec"],
+            "last_error": ""
+        }
+    else:
+        skeleton = task.get("skeleton")
+        if skeleton:
+            target_abs.write_text(skeleton, encoding="utf-8")
+        elif backup_content is not None:
+            target_abs.write_text(backup_content, encoding="utf-8")
 
-        status_str = "PASS" if val["passed"] else ("COMPILE_ERR" if val["is_compile_err"] else "TEST_FAIL")
-        print(f"  Intento k={k}: {status_str} | TTFT={infer['ttft_ms']}ms | {infer['tps']} tok/s | Test={val['duration_sec']}s")
-
-        if val["passed"]:
-            task["status"] = "PASSED"
-            task["last_attempt"] = k
+        if max_attempts >= 3 or task.get("_resolved_mode") != "cascade":
+            task["status"] = "CIRCUIT_BREAKER"
+            task["last_attempt"] = max_attempts
             task["model_used"] = cfg["id"]
-            if auto_commit and task.get("commit_msg"):
-                subprocess.run(["git", "add", target_rel], cwd=str(root_dir), capture_output=True)
-                subprocess.run(["git", "commit", "-m", task["commit_msg"]], cwd=str(root_dir), capture_output=True)
-            return {
-                "task_id": task["id"],
-                "target_file": target_rel,
-                "passed": True,
-                "model_tier": tier,
-                "attempts_used": k,
-                "total_sec": total_sec,
-                "last_error": ""
-            }
+            task["last_error"] = res["last_error"][-1500:]
 
-        if not val["passed"] and prev_error and val["output"].strip() == prev_error.strip():
-            print(f"  [ESTANCAMIENTO DETECTADO] Intento k={k} repitió exactamente el mismo error. Cortando reintentos.")
-            prev_error = val["output"]
-            prev_was_compile_err = val["is_compile_err"]
-            break
-
-        prev_error = val["output"]
-        prev_was_compile_err = val["is_compile_err"]
-
-    # Si la tarea no pasó, restaurar SIEMPRE el esqueleto limpio para NO envenenar el paquete con errores sintácticos
-    skeleton = task.get("skeleton")
-    if skeleton:
-        target_abs.write_text(skeleton, encoding="utf-8")
-    elif backup_content is not None:
-        target_abs.write_text(backup_content, encoding="utf-8")
-
-    if max_attempts >= 3 or task.get("_resolved_mode") != "cascade":
-        task["status"] = "CIRCUIT_BREAKER"
-        task["last_error"] = prev_error[-800:]
-
-    return {
-        "task_id": task["id"],
-        "target_file": target_rel,
-        "passed": False,
-        "model_tier": tier,
-        "attempts_used": max_attempts,
-        "total_sec": total_sec,
-        "last_error": prev_error[-800:]
-    }
+        return {
+            "task_id": task["id"],
+            "target_file": target_rel,
+            "passed": False,
+            "model_tier": tier,
+            "attempts_used": max_attempts,
+            "total_sec": res["duration_sec"],
+            "last_error": res["last_error"][-1500:]
+        }
 
 
 def save_progress(plan_path: Path, plan_data: dict, status_path: Path, results_summary: list):
@@ -787,6 +1437,8 @@ def save_progress(plan_path: Path, plan_data: dict, status_path: Path, results_s
     for k_clean in clean_data.get("tasks", []):
         k_clean.pop("_resolved_mode", None)
         k_clean.pop("_prev_error", None)
+        k_clean.pop("_dual_strict_res", None)
+        k_clean.pop("_dual_free_res", None)
     plan_path.write_text(json.dumps(clean_data, indent=2, ensure_ascii=False), encoding="utf-8")
     status_payload = {
         "updated_at": datetime.now().isoformat(),
@@ -799,8 +1451,20 @@ def save_progress(plan_path: Path, plan_data: dict, status_path: Path, results_s
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Motor de ejecución local para /atomic_local (Régimen C, N*=3)")
     parser.add_argument("--plan", required=True, help="Ruta al archivo local_tasks.json del plan")
+    parser.add_argument("--task", default=None, help="Filtrar por ID de tarea específica (ej. T5_storage_gaps)")
+    parser.add_argument("--dual", action="store_true", help="Forzar modo dual_sample (Strict vs Free) para las tareas ejecutadas")
     parser.add_argument("--max-attempts", type=int, default=3, help="Intentos máximos por tarea (default N*=3)")
     parser.add_argument("--auto-commit", action="store_true", help="Hacer git commit automático de cada tarea aprobada")
+    parser.add_argument("--archive-candidates", default=None, help="Nombre de fase para archivar candidatos en .ai/tasks/<fase>/candidates/")
     args = parser.parse_args()
 
-    run_plan(Path(args.plan).resolve(), max_attempts=args.max_attempts, auto_commit=args.auto_commit)
+    plan_path = Path(args.plan).resolve()
+    run_plan(plan_path, max_attempts=args.max_attempts, auto_commit=args.auto_commit, task_id_filter=args.task, force_dual=args.dual)
+
+    if args.archive_candidates:
+        plan_data = json.loads(plan_path.read_text(encoding="utf-8"))
+        p_cfg = plan_data.get("project_config", {})
+        r_dir = Path(p_cfg.get("root_dir", plan_path.parent.parent.parent)).resolve()
+        if not (r_dir / ".git").exists() and (Path.cwd() / ".git").exists():
+            r_dir = Path.cwd().resolve()
+        archive_phase_candidates(r_dir, args.archive_candidates)

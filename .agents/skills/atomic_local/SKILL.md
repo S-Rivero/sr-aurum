@@ -10,7 +10,7 @@ description: >-
 
 > **Convivencia con `/atomic` v6:**
 > - `/atomic`: Flujo 100% en la nube (2 sesiones, 1 ejecutor en nube con Prompt Cache).
-> - `/atomic_local`: **Co-Diseño + Tests en Nube (Etapa 1)** $\rightarrow$ **Escritura de Código y Bucle de Compilación 100% por LLMs Locales (Etapa 2)** mientras seguís usando la PC sin lag (`-t 5`, `GOMAXPROCS=5`, prioridad `BelowNormal`).
+> - `/atomic_local`: **Co-Diseño + Tests en Nube (Etapa 1)** $\rightarrow$ **Escritura de Código y Bucle de Compilación 100% por LLMs Locales (Etapa 2)** mientras seguís usando la PC sin lag (`-t 9`, `GOMAXPROCS=9`, prioridad `BelowNormal`).
 
 ---
 
@@ -30,10 +30,18 @@ El motor `.ai/runner/atomic_local_runner.py` levanta y gestiona automáticamente
 
 | `tier` en `local_tasks.json` | Modelo GGUF Invocado Automáticamente | Configuración Hardware (RX 6600 8GB + Ryzen 5600G) | Cuándo se asigna |
 | :--- | :--- | :--- | :--- |
-| **`"fast"`** (Exigencia Baja/Media) | `Qwen3-8B-Q4_K_M.gguf` (`/no_think`) | 100% GPU (`-ngl 99 -c 8192 --cache-reuse 256 -t 5`) a **~31 tok/s** | Utilitarios Node.js 22, formateadores, regex, componentes simples. |
-| **`"heavy"`** (Exigencia Alta / Algoritmos) | `Qwen3-Coder-30B-A3B-Instruct-Q4_K_M.gguf` (MoE) | Híbrido GPU+RAM (`-ot "\.ffn_.*_exps\.=CPU" -ctk q8_0 -ctv q8_0 --cache-reuse 256 -t 5`) a **~12.5 tok/s** | Migración Python $\rightarrow$ Go, indicadores de trading, series temporales, lógica matemática compleja. |
+| **`"fast"`** (Exigencia Baja/Media) | `Qwen3-8B-Q4_K_M.gguf` (`/no_think`) | 100% GPU (`-ngl 99 -c 16384 --cache-reuse 256 -t 9`) a **~31 tok/s** | Utilitarios Node.js 22, formateadores, regex, componentes simples. |
+| **`"heavy"`** (Exigencia Alta / Algoritmos) | `Qwen3-Coder-30B-A3B-Instruct-Q4_K_M.gguf` (MoE) | Híbrido GPU+RAM (`-ot "\.ffn_.*_exps\.=CPU" -ctk q8_0 -ctv q8_0 --cache-reuse 256 -t 9`) a **~12.5 tok/s** | Migración Python $\rightarrow$ Go, indicadores de trading, series temporales, lógica matemática compleja. |
 | **`"cascade"`** (Adaptativo) | Prueba `k=1` en **`fast`** $\rightarrow$ si falla escala a **`heavy`** (`k=2..3`) | Combina ambos lotes sin recargas intermedias | Tareas de dificultad media donde se busca velocidad primero y potencia si falla. |
 | **`"auto"`** (Por defecto) | Si `target_file` es `.go` o `complexity == "high"` usa **`heavy`**; sino **`fast`** | Automático | Selección heurística sin intervención manual. |
+
+### C. Modo `dual_sample` (Best-of-2: Strict vs Free en Cascada)
+Para tareas críticas o de infraestructura con `"dual_sample": true` (o flag `--dual` en consola):
+- **Strict:** $T=0.20 \to 0.40$, Top-P $0.90$, Repetition penalty $1.05$.
+- **Free:** $T=0.60 \to 0.80$, Top-P $0.95$, Repetition penalty $1.10$.
+- **Prefix Caching Hit:** Ambas variantes se ejecutan secuencialmente en el mismo slot 0 de llama.cpp; la variante Free reutiliza el 100% del prefijo del paquete y la tarea.
+- **Cascada:** Ambos candidatos inician en Fast (8B). Solo los candidatos que fallen escalan a Heavy (30B MoE).
+- **Persistencia y Diff:** Ambos candidatos se guardan en `.ai/candidates/<task_id>/` con `diff.patch` y `comparison.json`. Se archivan con `--archive-candidates <fase>`.
 
 ---
 
@@ -61,6 +69,7 @@ Cuando invocás `/atomic_local <ruta_carpeta_plan>` en Antigravity o Claude Code
          {
            "id": "T1_true_range",
            "tier": "heavy",
+           "dual_sample": true,
            "target_file": "go_engine/indicators/true_range.go",
            "context_files": ["python_src/indicators/true_range.py"],
            "skeleton": "package indicators\n\nfunc TrueRange(high, low, close []float64) []float64 {\n\t// TODO\n}\n",
