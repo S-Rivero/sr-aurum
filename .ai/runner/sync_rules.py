@@ -22,6 +22,20 @@ def parse_frontmatter(content: str) -> tuple[dict, str]:
     return meta, body
 
 
+def clean_markdown_cell(val: str) -> str:
+    """Limpia envolturas de formato markdown (**bold**, `code`, "quotes") preservando asteriscos regex internos como .*"""
+    val = val.strip()
+    if val.startswith("**") and val.endswith("**") and len(val) >= 4:
+        val = val[2:-2].strip()
+    elif val.startswith("*") and val.endswith("*") and len(val) >= 2:
+        val = val[1:-1].strip()
+    if val.startswith("`") and val.endswith("`") and len(val) >= 2:
+        val = val[1:-1].strip()
+    if val.startswith('"') and val.endswith('"') and len(val) >= 2:
+        val = val[1:-1].strip()
+    return val
+
+
 def sync_table_to_output(body: str, export_cfg: dict, dst_path: Path):
     clave_col = export_cfg.get("clave", "").strip().lower()
     valor_col = export_cfg.get("valor", "")
@@ -71,19 +85,19 @@ def sync_table_to_output(body: str, export_cfg: dict, dst_path: Path):
 
         max_req_idx = max([key_idx] + list(val_indices.values()))
         if len(cols) > max_req_idx:
-            k_val = re.sub(r'[*_`"]', '', cols[key_idx]).strip()
+            k_val = clean_markdown_cell(cols[key_idx])
             if not k_val:
                 continue
 
             if is_multi_column:
                 row_obj = {}
                 for field_name, col_idx in val_indices.items():
-                    val_raw = re.sub(r'[*_`]', '', cols[col_idx]).strip()
-                    row_obj[field_name] = val_raw
+                    val_raw = cols[col_idx].strip()
+                    row_obj[field_name] = clean_markdown_cell(val_raw)
                 result[k_val] = row_obj
             else:
                 s_idx = val_indices.get("_single")
-                v_val = re.sub(r'[*_`]', '', cols[s_idx]).strip() if s_idx is not None else ""
+                v_val = clean_markdown_cell(cols[s_idx]) if s_idx is not None else ""
                 result[k_val] = v_val
 
     if dst_path.suffix == ".json":

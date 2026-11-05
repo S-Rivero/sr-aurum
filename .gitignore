@@ -58,5 +58,6 @@ Thumbs.db
 # Logs de ejecucion local y binarios
 *.log
 .local_logs/
+.ai/candidates/
 *.exe
 
