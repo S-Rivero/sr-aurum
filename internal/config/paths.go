@@ -16,10 +16,12 @@ func ResolvePaths() Paths {
 	if dataDir == "" {
 		dataDir = "data"
 	}
+
 	configDir := os.Getenv("AURUM_CONFIG_DIR")
 	if configDir == "" {
 		configDir = "config"
 	}
+
 	legacyDir := os.Getenv("AURUM_LEGACY_DIR")
 	if legacyDir == "" {
 		legacyDir = "z_legacy_python"

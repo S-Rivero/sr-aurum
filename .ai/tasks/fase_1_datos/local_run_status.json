@@ -1,14 +1,77 @@
 {
-  "updated_at": "2026-11-02T16:30:43.840081",
+  "updated_at": "2026-11-05T14:50:00.000000",
   "plan_file": "C:\\Users\\santi\\Documents\\GitHub\\sr-aurum\\.ai\\tasks\\fase_1_datos\\local_tasks.json",
   "results": [
+    {
+      "task_id": "T1_domain_timeframe",
+      "target_file": "pkg/domain/timeframe.go",
+      "passed": true,
+      "model_tier": "fast",
+      "attempts_used": 1,
+      "total_sec": 0.0,
+      "last_error": ""
+    },
+    {
+      "task_id": "T2_domain_candle",
+      "target_file": "pkg/domain/candle.go",
+      "passed": true,
+      "model_tier": "fast",
+      "attempts_used": 1,
+      "total_sec": 0.0,
+      "last_error": ""
+    },
+    {
+      "task_id": "T3_domain_series",
+      "target_file": "pkg/domain/series.go",
+      "passed": true,
+      "model_tier": "fast",
+      "attempts_used": 1,
+      "total_sec": 0.0,
+      "last_error": ""
+    },
+    {
+      "task_id": "T4_config_paths",
+      "target_file": "internal/config/paths.go",
+      "passed": true,
+      "model_tier": "fast",
+      "attempts_used": 1,
+      "total_sec": 0.0,
+      "last_error": ""
+    },
+    {
+      "task_id": "T5_storage_gaps",
+      "target_file": "internal/storage/gaps.go",
+      "passed": true,
+      "model_tier": "heavy",
+      "attempts_used": 1,
+      "total_sec": 0.0,
+      "last_error": ""
+    },
     {
       "task_id": "T6_storage_resample",
       "target_file": "internal/storage/resample.go",
       "passed": true,
       "model_tier": "heavy",
       "attempts_used": 2,
-      "total_sec": 747.35,
+      "total_sec": 0.0,
+      "last_error": ""
+    },
+    {
+      "task_id": "T7_sqlite_repo",
+      "target_file": "internal/storage/sqlite/market_repo.go",
+      "passed": true,
+      "model_tier": "heavy",
+      "attempts_used": 1,
+      "total_sec": 0.0,
+      "last_error": ""
+    },
+    {
+      "task_id": "T8_sqlite_migration",
+      "target_file": "internal/storage/sqlite/migrate.go",
+      "passed": true,
+      "model_tier": "heavy",
+      "attempts_used": 1,
+      "total_sec": 0.0,
       "last_error": ""
     }
   ]
