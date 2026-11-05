@@ -24,6 +24,8 @@ Para que una LLM local pueda iterar sola en background sin "hacer trampa" (modif
 2. **En Funcionalidades Nuevas (Node.js / Go):**
    - En la Etapa 1, el agente de Antigravity/Claude escribe el archivo de test (`*.test.js` o `*_test.go`) que valida el contrato acordado con vos.
    - La LLM local recibe el contrato y **solo tiene permiso para escribir el archivo de implementación (`target_file`)** hasta que el test dé verde.
+3. **Inclusión Obligatoria de Casos Límite (Anti-Atajos):**
+   - Todo test debe contemplar buffers reutilizables con capacidad pero longitud cero (`make([]T, 0, N)`), buffers `nil`, entradas vacías (`len=0`), colecciones de 1 elemento, límites exactos de tiempo/módulo y desbordes numéricos. Esto impide que la LLM use atajos ingenuos (como `if len(dst) == 0 { return dst }`) que pasan tests superficiales pero rompen contratos en producción.
 
 ### B. Selección e Invocación Automática del Modelo según Exigencia (`tier`)
 El motor `.ai/runner/atomic_local_runner.py` levanta y gestiona automáticamente `llama-server.exe` agrupando las tareas por lote de modelo (para **no hacer hot-swap en VRAM**):

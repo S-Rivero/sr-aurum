@@ -99,3 +99,44 @@ func TestRenderGapReport(t *testing.T) {
 		t.Fatalf("Reporte incompleto: %s", report)
 	}
 }
+
+func TestFindGapsEdgeCases(t *testing.T) {
+	stepMs := int64(60_000)
+
+	// Caso Borde 1: Slice de timestamps vacío ([]int64{})
+	gaps, err := FindGaps([]int64{}, stepMs, nil, nil)
+	if err != nil {
+		t.Fatalf("FindGaps con slice vacío no debe dar error: %v", err)
+	}
+	if len(gaps) != 0 {
+		t.Fatalf("FindGaps con slice vacío debe retornar 0 gaps, obtenido %d", len(gaps))
+	}
+
+	// Caso Borde 2: Un solo timestamp sin rango extendido
+	single := []int64{60_000}
+	gapsSingle, err := FindGaps(single, stepMs, nil, nil)
+	if err != nil || len(gapsSingle) != 0 {
+		t.Fatalf("Un solo timestamp no tiene huecos intermedios: %v, gaps: %d", err, len(gapsSingle))
+	}
+
+	// Caso Borde 3: Un solo timestamp con rango [0, 180k) -> hueco previo [0, 60k) y posterior [120k, 180k)
+	start := int64(0)
+	end := int64(180_000)
+	gapsSingleExt, err := FindGaps(single, stepMs, &start, &end)
+	if err != nil || len(gapsSingleExt) != 2 {
+		t.Fatalf("Esperado 2 gaps en rango extendido de 1 sola vela, obtenido %d: %+v", len(gapsSingleExt), gapsSingleExt)
+	}
+
+	// Caso Borde 4: FindSeriesGaps con CandleSeries vacía
+	emptySeries := domain.NewCandleSeries(domain.VenueSpot, domain.Symbol("BTCUSDT"), domain.TF1m, nil)
+	gapsSeries, err := FindSeriesGaps(emptySeries, stepMs, nil, nil)
+	if err != nil || len(gapsSeries) != 0 {
+		t.Fatalf("FindSeriesGaps sobre serie vacía falló: %v, gaps: %d", err, len(gapsSeries))
+	}
+
+	// Caso Borde 5: QuarantineKnownGaps con slice vacío
+	knownEmpty := QuarantineKnownGaps(nil)
+	if len(knownEmpty) != 0 {
+		t.Fatalf("QuarantineKnownGaps con nil debe retornar slice vacío, obtenido %d", len(knownEmpty))
+	}
+}

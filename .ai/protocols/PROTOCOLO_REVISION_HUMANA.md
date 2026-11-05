@@ -21,6 +21,15 @@ Este protocolo define el estándar obligatorio de entrega, reporte y auditoría 
      * `unscaled_price`: entero en escala 1e-8.
      * `float_price`: representación de punto flotante para indicadores.
 
+3. **Inmunidad a Atajos de LLMs mediante Tests de Frontera (Boundary Resistance):**
+   * Las LLMs tienden por naturaleza a satisfacer el camino mínimo para que el test devuelva verde (`PASS`), a veces incurriendo en atajos ingenuos (ej. chequear `len(dst)` en vez de `cap(dst)`).
+   * Todo test unitario de aceptación debe contener aserciones obligatorias para:
+     * Buffers vacíos con capacidad (`make([]T, 0, N)`), buffers `nil` y buffers insuficientes.
+     * Colecciones vacías (`len == 0`) y de 1 solo elemento.
+     * Límite exacto de módulo temporal ($t \pmod{\text{dur}} == 0$) y offsets de $\pm 1\text{ ms}$.
+     * Casos de desborde numérico (`math.MaxInt64`, ceros, tasas negativas).
+   * Ninguna tarea se considera lista para el runner si su test de aceptación no contiene esta batería de blindaje.
+
 ---
 
 ## 2. Clasificación Dinámica de Tareas por Criticidad

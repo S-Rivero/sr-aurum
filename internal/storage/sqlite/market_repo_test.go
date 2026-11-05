@@ -163,3 +163,62 @@ func TestMigrateFromLegacyDBSynthetic(t *testing.T) {
 		t.Fatalf("Esperado exactamente 1 vela de 1m migrada, obtenido %d", count)
 	}
 }
+
+func TestMarketRepoEdgeCases(t *testing.T) {
+	tempDir := t.TempDir()
+	dbPath := filepath.Join(tempDir, "test_repo_edges.db")
+
+	rwDB, err := OpenMarketReadWrite(dbPath)
+	if err != nil {
+		t.Fatalf("OpenMarketReadWrite falló: %v", err)
+	}
+	defer rwDB.Close()
+
+	repo := NewMarketRepo(rwDB, false)
+	ctx := context.Background()
+
+	// Caso Borde 1: InsertCandles con slice vacío (debe ser no-op sin error)
+	if err := repo.InsertCandles(ctx, domain.VenueSpot, domain.Symbol("BTCUSDT"), nil); err != nil {
+		t.Fatalf("InsertCandles con nil debe retornar nil: %v", err)
+	}
+
+	// Caso Borde 2: SeriesBounds sobre símbolo que no existe (debe retornar count=0 sin error)
+	minTs, maxTs, count, err := repo.SeriesBounds(ctx, domain.VenueSpot, domain.Symbol("NO_EXISTE"))
+	if err != nil || count != 0 || minTs != 0 || maxTs != 0 {
+		t.Fatalf("SeriesBounds sobre símbolo inexistente debe dar count=0: count=%d, err=%v", count, err)
+	}
+
+	// Caso Borde 3: Load1m con toTsMs <= fromTsMs (rango vacío/invertido)
+	loaded, err := repo.Load1m(ctx, domain.VenueSpot, domain.Symbol("BTCUSDT"), 1000, 500)
+	if err != nil || len(loaded) != 0 {
+		t.Fatalf("Load1m con rango invertido debe retornar slice vacío sin error: len=%d, err=%v", len(loaded), err)
+	}
+
+	// Caso Borde 4: Load1m sobre símbolo inexistente
+	loadedNonExistent, err := repo.Load1m(ctx, domain.VenueSpot, domain.Symbol("INEXISTENTE"), 1000, 2000)
+	if err != nil || len(loadedNonExistent) != 0 {
+		t.Fatalf("Load1m sobre símbolo inexistente debe retornar slice vacío: len=%d, err=%v", len(loadedNonExistent), err)
+	}
+
+	// Caso Borde 5: Stream con salida temprana (break en el 1er elemento) no debe trabar el lock de SQLite en Windows
+	baseTs := int64(1600000020000 - (1600000020000 % 60000))
+	candles := []domain.Candle{
+		{Timestamp: baseTs, Open: 100, High: 105, Low: 95, Close: 102, Volume: 10},
+		{Timestamp: baseTs + 60000, Open: 102, High: 106, Low: 98, Close: 104, Volume: 15},
+	}
+	_ = repo.InsertCandles(ctx, domain.VenueSpot, domain.Symbol("BTCUSDT"), candles)
+
+	for c, err := range repo.Stream(ctx, domain.VenueSpot, domain.Symbol("BTCUSDT"), baseTs, baseTs+120000) {
+		if err != nil {
+			t.Fatalf("Error en stream: %v", err)
+		}
+		_ = c
+		break // salida temprana forzada
+	}
+
+	// Comprobar que tras el break, la base de datos responde inmediatamente sin error de file lock
+	afterLoad, err := repo.Load1m(ctx, domain.VenueSpot, domain.Symbol("BTCUSDT"), baseTs, baseTs+120000)
+	if err != nil || len(afterLoad) != 2 {
+		t.Fatalf("DB bloqueada tras salida temprana de Stream: len=%d, err=%v", len(afterLoad), err)
+	}
+}

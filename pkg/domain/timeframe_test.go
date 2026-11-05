@@ -87,3 +87,38 @@ func TestFloorToCoarsestBucket(t *testing.T) {
 		t.Fatalf("Esperado 1704103200000 (10:00 UTC), obtenido %d", floored1h)
 	}
 }
+
+func TestTimeframeEdgeCases(t *testing.T) {
+	// Caso Borde 1: FloorToCoarsestBucket sin timeframes (debe retornar el timestamp intacto sin paniquear)
+	ts := int64(1704104580000)
+	if got := FloorToCoarsestBucket(ts); got != ts {
+		t.Fatalf("FloorToCoarsestBucket sin argumentos: esperado %d, obtenido %d", ts, got)
+	}
+
+	// Caso Borde 2: ParseTimeframe con entradas inválidas y vacías
+	invalidCases := []string{"", "2m", "10m", "invalid", "1H", "1D"}
+	for _, inv := range invalidCases {
+		if _, err := ParseTimeframe(inv); err == nil {
+			t.Fatalf("ParseTimeframe(%q) debía fallar con error", inv)
+		}
+	}
+
+	// Caso Borde 3: ParseTimeframe con todas las constantes válidas
+	for _, tf := range AllTimeframes {
+		parsed, err := ParseTimeframe(string(tf))
+		if err != nil || parsed != tf {
+			t.Fatalf("ParseTimeframe(%q) falló: %v", tf, err)
+		}
+	}
+
+	// Caso Borde 4: DurationMs con Timeframe desconocido (debe devolver 0)
+	unknownTF := Timeframe("unknown")
+	if unknownTF.DurationMs() != 0 {
+		t.Fatalf("DurationMs de timeframe desconocido debe ser 0, obtenido %d", unknownTF.DurationMs())
+	}
+
+	// Caso Borde 5: BucketStart en Unix Epoch (0)
+	if got := TF1h.BucketStart(0); got != 0 {
+		t.Fatalf("BucketStart(0) debe ser 0, obtenido %d", got)
+	}
+}
