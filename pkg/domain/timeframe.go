@@ -63,27 +63,24 @@ func (tf Timeframe) DurationMs() int64 {
 }
 
 func (tf Timeframe) BucketStart(tsMs int64) int64 {
-	durMs := tf.DurationMs()
-	return (tsMs / durMs) * durMs
+	return tsMs - (tsMs % tf.DurationMs())
 }
 
 func (tf Timeframe) IsFirstMinute(tsMs int64) bool {
-	durMs := tf.DurationMs()
-	return tsMs%durMs == 0
+	return tsMs%tf.DurationMs() == 0
 }
 
 func (tf Timeframe) IsLastMinute(tsMs int64) bool {
-	durMs := tf.DurationMs()
-	return (tsMs + 60_000)%durMs == 0
+	return (tsMs + 60_000) % tf.DurationMs() == 0
 }
 
 func ParseTimeframe(s string) (Timeframe, error) {
-	switch s {
-	case "1m", "3m", "5m", "15m", "30m", "1h", "2h", "4h", "6h", "8h", "12h", "1d":
-		return Timeframe(s), nil
-	default:
-		return "", fmt.Errorf("timeframe no soportado: %s", s)
+	for _, tf := range AllTimeframes {
+		if string(tf) == s {
+			return tf, nil
+		}
 	}
+	return "", fmt.Errorf("timeframe no soportado: %s", s)
 }
 
 func FloorToCoarsestBucket(fromTsMs int64, tfs ...Timeframe) int64 {
@@ -91,17 +88,16 @@ func FloorToCoarsestBucket(fromTsMs int64, tfs ...Timeframe) int64 {
 		return fromTsMs
 	}
 
-	maxDurMs := int64(0)
+	maxDuration := int64(0)
 	for _, tf := range tfs {
-		durMs := tf.DurationMs()
-		if durMs > maxDurMs {
-			maxDurMs = durMs
+		if tf.DurationMs() > maxDuration {
+			maxDuration = tf.DurationMs()
 		}
 	}
 
-	if maxDurMs == 0 {
+	if maxDuration == 0 {
 		return fromTsMs
 	}
 
-	return fromTsMs - fromTsMs%maxDurMs
+	return fromTsMs - (fromTsMs % maxDuration)
 }

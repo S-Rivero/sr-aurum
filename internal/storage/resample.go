@@ -3,8 +3,6 @@ package storage
 import (
 	"context"
 	"errors"
-	"math"
-
 	"sr-aurum/pkg/domain"
 )
 
@@ -21,100 +19,99 @@ func ResampleWithCounts(base []domain.Candle, targetTF domain.Timeframe) ([]doma
 	}
 
 	if targetTF == domain.TF1m {
+		copies := make([]domain.Candle, len(base))
+		copy(copies, base)
 		counts := make([]int, len(base))
 		for i := range counts {
 			counts[i] = 1
 		}
-		// Devolver copia de base
-		copies := make([]domain.Candle, len(base))
-		copy(copies, base)
 		return copies, counts, nil
 	}
 
 	durMs := targetTF.DurationMs()
-	var result []domain.Candle
-	var counts []int
+	result := make([]domain.Candle, 0)
+	counts := make([]int, 0)
 
-	// Inicializar variables para el primer bucket
 	var currentBucketStart int64
-	var firstCandle *domain.Candle
-	var high, low, vol int64
-	var open, close int64
+	var accOpen, accHigh, accLow, accClose, accVol int64
+	var count int
+	var firstBucketStarted bool
 
-	// Primero bucket
-	currentBucketStart = targetTF.BucketStart(base[0].Timestamp)
-	firstCandle = &base[0]
-	open = base[0].Open
-	high = base[0].High
-	low = base[0].Low
-	vol = base[0].Volume
-	close = base[0].Close
-
-	// Procesar velas
-	for i := 1; i < len(base); i++ {
-		c := base[i]
+	for _, c := range base {
 		bucketStart := targetTF.BucketStart(c.Timestamp)
+		if !firstBucketStarted {
+			firstBucketStarted = true
+			currentBucketStart = bucketStart
+			accOpen = c.Open
+			accHigh = c.High
+			accLow = c.Low
+			accClose = c.Close
+			accVol = c.Volume
+			count = 1
+			continue
+		}
 
-		if bucketStart == currentBucketStart {
-			// Mismo bucket, actualizar valores
-			if c.High > high {
-				high = c.High
-			}
-			if c.Low < low {
-				low = c.Low
-			}
-			vol += c.Volume
-			close = c.Close
-		} else {
-			// Nuevo bucket, guardar el anterior
+		if bucketStart != currentBucketStart {
+			// Emitir el bucket anterior
 			result = append(result, domain.Candle{
 				Timestamp: currentBucketStart,
-				Open:      open,
-				High:      high,
-				Low:       low,
-				Close:     close,
-				Volume:    vol,
+				Open:      accOpen,
+				High:      accHigh,
+				Low:       accLow,
+				Close:     accClose,
+				Volume:    accVol,
 			})
-			counts = append(counts, 1)
+			counts = append(counts, count)
 
 			// Iniciar nuevo bucket
 			currentBucketStart = bucketStart
-			firstCandle = &c
-			open = c.Open
-			high = c.High
-			low = c.Low
-			vol = c.Volume
-			close = c.Close
+			accOpen = c.Open
+			accHigh = c.High
+			accLow = c.Low
+			accClose = c.Close
+			accVol = c.Volume
+			count = 1
+		} else {
+			// Acumular en el bucket actual
+			if c.High > accHigh {
+				accHigh = c.High
+			}
+			if c.Low < accLow {
+				accLow = c.Low
+			}
+			accClose = c.Close
+			accVol += c.Volume
+			count++
+			if accVol < c.Volume {
+				// Overflow de volumen
+				return nil, nil, ErrVolumeOverflow
+			}
 		}
 	}
 
-	// Procesar el último bucket
-	if firstCandle != nil {
-		// Verificar si el último bucket está completo
-		bucketComplete := (base[len(base)-1].Timestamp + 60000) % durMs == 0
-		if bucketComplete {
-			result = append(result, domain.Candle{
-				Timestamp: currentBucketStart,
-				Open:      open,
-				High:      high,
-				Low:       low,
-				Close:     close,
-				Volume:    vol,
-			})
-			counts = append(counts, 1)
-		}
-	}
+	// Emitir el último bucket
+	result = append(result, domain.Candle{
+		Timestamp: currentBucketStart,
+		Open:      accOpen,
+		High:      accHigh,
+		Low:       accLow,
+		Close:     accClose,
+		Volume:    accVol,
+	})
+	counts = append(counts, count)
 
-	// Aplicar D5 Head Drop: descartar primer bucket si no comienza en bucketStart
-	if len(result) > 0 && base[0].Timestamp != currentBucketStart {
+	// Regla D5 Head Drop: descartar el primer bucket si no empieza en 00
+	if len(result) > 0 && base[0].Timestamp != targetTF.BucketStart(base[0].Timestamp) {
 		result = result[1:]
 		counts = counts[1:]
 	}
 
-	// Verificar desbordamiento de volumen
-	for _, c := range result {
-		if c.Volume < 0 || c.Volume > math.MaxInt64 {
-			return nil, nil, ErrVolumeOverflow
+	// Regla D5 Tail Drop: descartar el último bucket si no termina completo
+	if len(result) > 0 {
+		lastBaseTs := base[len(base)-1].Timestamp
+		if (lastBaseTs + 60000) % durMs != 0 {
+			result = result[:len(result)-1]
+			counts = counts[:len(counts)-1]
 		}
 	}
 
@@ -146,8 +143,11 @@ func LoadFrames(
 	policy domain.GapPolicy,
 	tfs ...domain.Timeframe,
 ) (*FrameCache, error) {
-	// Floor to coarsest timeframe
-	fromTsMs = domain.FloorToCoarsestBucket(fromTsMs, tfs...)
+	// Floor to coarsest timeframe to reduce redundant reads
+	if len(tfs) > 0 {
+		fromTsMs = domain.FloorToCoarsestBucket(fromTsMs, tfs...)
+	}
+
 	baseCandles, err := reader.Load1m(ctx, venue, symbol, fromTsMs, toTsMs)
 	if err != nil {
 		return nil, err
@@ -155,19 +155,17 @@ func LoadFrames(
 
 	baseSeries := domain.NewCandleSeries(venue, symbol, domain.TF1m, baseCandles)
 
-	// Find gaps in base series
+	// Detectar huecos
 	gaps, err := FindSeriesGaps(baseSeries, 60000, &fromTsMs, &toTsMs)
 	if err != nil {
 		return nil, err
 	}
 
-	// Check gap policy
 	if policy == domain.GapPolicyRaise && len(gaps) > 0 {
 		return nil, &domain.GapError{Gaps: gaps}
 	}
 
-	// Create FrameCache
-	cache := &FrameCache{
+	fc := &FrameCache{
 		Venue:  venue,
 		Symbol: symbol,
 		Base:   baseSeries,
@@ -175,15 +173,17 @@ func LoadFrames(
 		Gaps:   gaps,
 	}
 
-	// Resample each timeframe
 	for _, tf := range tfs {
-		candles, _, err := ResampleWithCounts(baseCandles, tf)
-		if err != nil {
-			return nil, err
+		if tf == domain.TF1m {
+			fc.Frames[tf] = baseSeries
+		} else {
+			candles, _, err := ResampleWithCounts(baseCandles, tf)
+			if err != nil {
+				return nil, err
+			}
+			fc.Frames[tf] = domain.NewCandleSeries(venue, symbol, tf, candles)
 		}
-		series := domain.NewCandleSeries(venue, symbol, tf, candles)
-		cache.Frames[tf] = series
 	}
 
-	return cache, nil
+	return fc, nil
 }

@@ -20,14 +20,14 @@ func FindGaps(tsMs []int64, stepMs int64, startMs, endMs *int64) ([]domain.Gap, 
 	// Validar que todos los timestamps estén en la grilla
 	for _, ts := range tsMs {
 		if ts%stepMs != 0 {
-			return nil, fmt.Errorf("timestamp %d no es múltiplo de %d", ts, stepMs)
+			return nil, fmt.Errorf("timestamp %d no está alineado con %dms", ts, stepMs)
 		}
 	}
 
 	// Validar orden estrictamente creciente sin duplicados
 	for i := 1; i < len(tsMs); i++ {
 		if tsMs[i] <= tsMs[i-1] {
-			return nil, errors.New("timestamps no están en orden estrictamente creciente sin duplicados")
+			return nil, fmt.Errorf("timestamps no están en orden estrictamente creciente: %d <= %d", tsMs[i], tsMs[i-1])
 		}
 	}
 
@@ -47,10 +47,13 @@ func FindGaps(tsMs []int64, stepMs int64, startMs, endMs *int64) ([]domain.Gap, 
 		prev := tsMs[i-1]
 		curr := tsMs[i]
 		if curr-prev > stepMs {
+			gapStart := prev + stepMs
+			gapEnd := curr
+			missing := (gapEnd - gapStart) / stepMs
 			gaps = append(gaps, domain.Gap{
-				StartMs: prev + stepMs,
-				EndMs:   curr,
-				Missing: (curr - (prev + stepMs)) / stepMs,
+				StartMs: gapStart,
+				EndMs:   gapEnd,
+				Missing: missing,
 			})
 		}
 	}
@@ -72,56 +75,67 @@ func FindSeriesGaps(series domain.CandleSeries, stepMs int64, startMs, endMs *in
 }
 
 func ClassifyGaps(gaps []domain.Gap, venue domain.VenueType, symbol domain.Symbol, known []domain.KnownGap) (explained, unexplained []domain.Gap) {
-	for _, gap := range gaps {
+	explained = make([]domain.Gap, 0)
+	unexplained = make([]domain.Gap, 0)
+
+	for _, g := range gaps {
 		found := false
-		for _, knownGap := range known {
-			if knownGap.Matches(venue, symbol, gap) {
-				explained = append(explained, gap)
+		for _, k := range known {
+			if k.Matches(venue, symbol, g) {
 				found = true
 				break
 			}
 		}
-		if !found {
-			unexplained = append(unexplained, gap)
+		if found {
+			explained = append(explained, g)
+		} else {
+			unexplained = append(unexplained, g)
 		}
 	}
+
 	return explained, unexplained
 }
 
 func QuarantineKnownGaps(quarantined []domain.QuarantinedCandle) []domain.KnownGap {
-	var known []domain.KnownGap
-	for _, q := range quarantined {
-		known = append(known, domain.KnownGap{
+	known := make([]domain.KnownGap, len(quarantined))
+	for i, q := range quarantined {
+		known[i] = domain.KnownGap{
 			Venue:   q.Venue,
 			Symbol:  q.Symbol,
 			StartMs: q.TsMs,
 			EndMs:   q.TsMs + 60000,
 			Reason:  q.Reason,
-		})
+		}
 	}
 	return known
 }
 
 func RenderGapReport(unexplained, explained []domain.Gap, quarantined []domain.QuarantinedCandle) string {
-	var report strings.Builder
+	var sb strings.Builder
 
-	report.WriteString("## Huecos No Explicados\n")
-	for _, gap := range unexplained {
-		report.WriteString(fmt.Sprintf("- Desde %d hasta %d (%d velas faltantes)\n", gap.StartMs, gap.EndMs, gap.Missing))
+	if len(unexplained) > 0 {
+		sb.WriteString("## Huecos No Explicados\n\n")
+		for _, g := range unexplained {
+			sb.WriteString(fmt.Sprintf("- [%d, %d) → %d velas faltantes\n", g.StartMs, g.EndMs, g.Missing))
+		}
+		sb.WriteString("\n")
 	}
-	report.WriteString("\n")
 
-	report.WriteString("## Huecos Explicados\n")
-	for _, gap := range explained {
-		report.WriteString(fmt.Sprintf("- Desde %d hasta %d (%d velas faltantes)\n", gap.StartMs, gap.EndMs, gap.Missing))
+	if len(explained) > 0 {
+		sb.WriteString("## Huecos Explicados\n\n")
+		for _, g := range explained {
+			sb.WriteString(fmt.Sprintf("- [%d, %d) → %d velas faltantes\n", g.StartMs, g.EndMs, g.Missing))
+		}
+		sb.WriteString("\n")
 	}
-	report.WriteString("\n")
 
-	report.WriteString("## Velas en Cuarentena\n")
-	for _, q := range quarantined {
-		report.WriteString(fmt.Sprintf("- Motivo: %s, Archivo: %s, Fila: %d\n", q.Reason, q.Filename, q.RowNum))
+	if len(quarantined) > 0 {
+		sb.WriteString("## Velas en Cuarentena\n\n")
+		for _, q := range quarantined {
+			sb.WriteString(fmt.Sprintf("- Reason: %s, Filename: %s, RowNum: %d\n", q.Reason, q.Filename, q.RowNum))
+		}
+		sb.WriteString("\n")
 	}
-	report.WriteString("\n")
 
-	return report.String()
+	return sb.String()
 }
