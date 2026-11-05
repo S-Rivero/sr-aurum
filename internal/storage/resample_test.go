@@ -173,3 +173,60 @@ func TestVolumeOverflowGuard(t *testing.T) {
 		t.Fatalf("Esperado ErrVolumeOverflow, obtenido: %v", err)
 	}
 }
+
+func TestResampleEdgeCases(t *testing.T) {
+	// Caso Borde 1: Slice de velas vacío
+	resNil, countsNil, err := ResampleWithCounts(nil, domain.TF1h)
+	if err != nil || len(resNil) != 0 || len(countsNil) != 0 {
+		t.Fatalf("ResampleWithCounts(nil) debe retornar slices vacíos y err nil: %v", err)
+	}
+
+	// Caso Borde 2: Target TF1m con 3 velas (debe clonar con count=1 por vela)
+	sample := []domain.Candle{
+		{Timestamp: 1704103200000, Open: 100, High: 105, Low: 95, Close: 102, Volume: 10},
+		{Timestamp: 1704103260000, Open: 102, High: 108, Low: 101, Close: 106, Volume: 15},
+		{Timestamp: 1704103320000, Open: 106, High: 107, Low: 99, Close: 100, Volume: 12},
+	}
+	res1m, counts1m, err := ResampleWithCounts(sample, domain.TF1m)
+	if err != nil || len(res1m) != 3 || len(counts1m) != 3 {
+		t.Fatalf("Resample TF1m falló: len=%d, err=%v", len(res1m), err)
+	}
+	for i, cnt := range counts1m {
+		if cnt != 1 {
+			t.Fatalf("Count en TF1m debe ser 1 en índice %d, obtenido %d", i, cnt)
+		}
+	}
+
+	// Caso Borde 3: Exactamente 1 bucket completo de 1h (60 velas de 1m, 10:00 a 10:59)
+	ts1000 := int64(1704103200000)
+	fullHour := make([]domain.Candle, 60)
+	for i := 0; i < 60; i++ {
+		fullHour[i] = domain.Candle{
+			Timestamp: ts1000 + int64(i)*60000,
+			Open:      100 * domain.Scale,
+			High:      110 * domain.Scale,
+			Low:       90 * domain.Scale,
+			Close:     105 * domain.Scale,
+			Volume:    2 * domain.Scale,
+		}
+	}
+	resHour, countsHour, err := ResampleWithCounts(fullHour, domain.TF1h)
+	if err != nil {
+		t.Fatalf("Resample bucket completo 1h falló: %v", err)
+	}
+	if len(resHour) != 1 || len(countsHour) != 1 {
+		t.Fatalf("Esperado exactamente 1 vela de 1h, obtenido %d", len(resHour))
+	}
+	if countsHour[0] != 60 {
+		t.Fatalf("Esperado count=60, obtenido %d", countsHour[0])
+	}
+	if resHour[0].Volume != 120*domain.Scale {
+		t.Fatalf("Volumen acumulado incorrecto: esperado 120, obtenido %d", resHour[0].Volume/domain.Scale)
+	}
+
+	// Caso Borde 4: FrameCache Get en nil o vacío
+	var nilFC *FrameCache
+	if _, ok := nilFC.Get(domain.TF1h); ok {
+		t.Fatal("Get en nil FrameCache debe retornar ok=false")
+	}
+}

@@ -77,6 +77,61 @@ func TestCandleSeriesZeroAllocExtractors(t *testing.T) {
 	}
 }
 
+func TestCandleSeriesZeroAllocExtractors_EdgeCases(t *testing.T) {
+	series := buildSampleSeries(5)
+
+	// Caso Borde 1: Buffer con len=0 y cap=5 (patrón idiomático Go de buffer prealocado reusable)
+	// Este test previene el bug de LLMs que hacían: if len(dst) == 0 { return dst }
+	bufZeroLen := make([]float64, 0, 5)
+	resOpens := series.OpensFloatInto(bufZeroLen)
+	if len(resOpens) != 5 {
+		t.Fatalf("OpensFloatInto falló con len(dst)==0: esperado len 5, obtenido %d", len(resOpens))
+	}
+	if cap(resOpens) != 5 || &resOpens[0] != &bufZeroLen[:5][0] {
+		t.Fatal("OpensFloatInto no reutilizó la capacidad prealocada de dst")
+	}
+
+	// Caso Borde 2: Buffer con len=0 y exceso de capacidad (cap=10 > 5)
+	bufExcessCap := make([]float64, 0, 10)
+	resHighs := series.HighsFloatInto(bufExcessCap)
+	if len(resHighs) != 5 || cap(resHighs) != 10 {
+		t.Fatalf("HighsFloatInto alteró la capacidad: esperado len 5 y cap 10, obtenido len %d y cap %d", len(resHighs), cap(resHighs))
+	}
+
+	// Caso Borde 3: Slice nil como destino (debe alocar el tamaño justo sin paniquear)
+	resLows := series.LowsFloatInto(nil)
+	if len(resLows) != 5 {
+		t.Fatalf("LowsFloatInto con nil dst falló: esperado len 5, obtenido %d", len(resLows))
+	}
+
+	// Caso Borde 4: Capacidad insuficiente (cap=2 < 5, debe re-alocar)
+	bufSmall := make([]float64, 2)
+	resCloses := series.ClosesFloatInto(bufSmall)
+	if len(resCloses) != 5 {
+		t.Fatalf("ClosesFloatInto con cap insuficiente falló: esperado len 5, obtenido %d", len(resCloses))
+	}
+
+	// Caso Borde 5: VolumesFloatInto y TimestampsInto con buffer len=0, cap=5
+	bufVolZero := make([]float64, 0, 5)
+	resVol := series.VolumesFloatInto(bufVolZero)
+	if len(resVol) != 5 {
+		t.Fatalf("VolumesFloatInto falló con len(dst)==0: esperado len 5, obtenido %d", len(resVol))
+	}
+
+	bufTsZero := make([]int64, 0, 5)
+	resTs := series.TimestampsInto(bufTsZero)
+	if len(resTs) != 5 {
+		t.Fatalf("TimestampsInto falló con len(dst)==0: esperado len 5, obtenido %d", len(resTs))
+	}
+
+	// Caso Borde 6: Serie vacía (len=0) con buffer de capacidad 5
+	emptySeries := buildSampleSeries(0)
+	resEmpty := emptySeries.ClosesFloatInto(make([]float64, 0, 5))
+	if len(resEmpty) != 0 {
+		t.Fatalf("Serie vacía debe retornar slice de longitud 0, obtenido %d", len(resEmpty))
+	}
+}
+
 func BenchmarkClosesFloatIntoZeroAlloc(b *testing.B) {
 	series := buildSampleSeries(1000)
 	buf := make([]float64, 1000)
