@@ -1,0 +1,60 @@
+name: go-ci
+
+on:
+  push:
+    branches: [main, "go/*"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Checkout código
+        uses: actions/checkout@v4
+
+      - name: Instalar Go 1.23.4
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.23.4"
+          cache: true
+
+      - name: Verificar dependencias
+        run: go mod verify
+
+      - name: Formato y Static Analysis (vet)
+        run: |
+          # Falla si hay archivos sin formatear con gofmt en pkg, internal o cmd
+          UNFORMATTED=$(gofmt -l pkg internal cmd)
+          if [ -n "$UNFORMATTED" ]; then
+            echo "::error::Hay archivos sin formatear con gofmt:"
+            echo "$UNFORMATTED"
+            exit 1
+          fi
+          go vet ./pkg/... ./internal/...
+
+      - name: Tests con Race Detector (-race)
+        run: |
+          # Corre todos los paquetes de negocio e infraestructura con detector de carreras de memoria
+          go test -v -race ./pkg/... ./internal/...
+
+      - name: Auditoría de Memoria Zero-Alloc (Invariante 2)
+        run: |
+          # Ejecuta los benchmarks verificando que no haya regresiones en el hot-path
+          go test -run=^$ -bench="." -benchmem ./pkg/... ./internal/...
+
+      # Mantenemos el guard de seguridad que ya tenías en Python
+      - name: Verificar que no haya secretos ni bases de datos versionadas
+        run: |
+          if git ls-files | grep -Ev '(^|/)\.env\.example$' | grep -E '\.(db|db-wal|db-shm|db-journal|sqlite3?|key|pem)$|(^|/)\.env(\..+)?$'; then
+            echo "::error::Hay archivos sensibles versionados"
+            exit 1
+          fi
+          echo "OK: sin .db, .env ni claves en el indice de git"

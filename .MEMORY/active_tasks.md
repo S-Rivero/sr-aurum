@@ -2,5 +2,5 @@
 
 | ID | Plan / Módulo | Estado | Rama | Responsable / Modo | Última Actualización |
 | :--- | :--- | :---: | :--- | :--- | :--- |
-| **TOOL-01** | Setup de `/atomic` y `/atomic_local` | `EN_PROGRESO` | `tooling/atomic-local-setup` | Antigravity / Claude | 2026-10-28 |
-| **FASE-02** | Motor de Backtest y Ejecución | `DISEÑO` | `fase_2-motor` | Santi / Orquestador | 2026-10-09 |
+| **FASE-01** | Capa de Datos y Persistencia SQLite | `COMPLETADO` | `main` | Antigravity (8/8 PASS) | 2026-11-07 |
+| **FASE-02** | Motor de Backtest Core (Go 1.23) | `DISEÑO` | `go/fase-2-motor` | Santi / Antigravity | 2026-11-07 |

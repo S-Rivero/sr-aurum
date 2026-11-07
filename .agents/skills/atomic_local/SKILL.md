@@ -52,7 +52,10 @@ Para tareas críticas o de infraestructura con `"dual_sample": true` (o flag `--
 ### Etapa 1 — Co-Diseño, Arnés de Tests y Manifiesto (`/atomic_local <ruta_carpeta_plan>`)
 
 Cuando invocás `/atomic_local <ruta_carpeta_plan>` en Antigravity o Claude Code:
-1. **Exploración y Co-Diseño:** El agente lee los archivos fuente (ej. los módulos `.py` a migrar o los contratos del proyecto) y acuerda con vos las firmas y casos borde.
+1. **Exploración y Co-Diseño Interactivo (`ask_question`):**
+   - El agente lee los archivos fuente (ej. los módulos `.py` a migrar o los contratos del proyecto).
+   - Para toda decisión clave de diseño (firmas públicas, granularidad de sampling, modelos de ejecución, tipos de retorno, casos límite), el agente debe utilizar la herramienta interactiva `ask_question` (modal de opciones estructuradas con `(Recommended)` primero) en lugar de consultas pasivas en texto.
+   - Los acuerdos resultantes se registran directamente en el documento de fase (`docs/fases/FASE_X_DISENO.md`) y congelan los contratos para el runner.
 2. **Creación del Arnés de Validación (Tests + Skeletons):**
    - Escribe los tests de validación (`*_test.go` / `*.test.js` / `golden.json`) que actuarán como juez determinista.
 3. **Generación de `<ruta_carpeta_plan>/local_tasks.json`:**
@@ -99,7 +102,7 @@ Podés correrla de **dos maneras equivalentes**:
 2. **Cero Polling y Cero Tokens de Código en Nube:** El proceso corre en local (escribiendo los archivos directo en disco y aplicando el protocolo **Régimen C: Single-Turn Reset & Inject** hasta $N^* = 3$ intentos). Antigravity espera la notificación de finalización del proceso.
 3. **Revisión y Rescate Quirúrgico ($N^* = 3$):**
    - Si todas las tareas salen `✅ PASS`, el Orquestador te muestra el resumen final de tiempos y commits.
-   - Si alguna tarea quedó en `❌ CIRCUIT_BREAKER` tras agotar los 3 intentos locales, el Orquestador lee `<ruta_carpeta_plan>/local_run_status.json`, inspecciona únicamente esa tarea fallida y la resuelve o te consulta.
+   - Si alguna tarea quedó en `❌ CIRCUIT_BREAKER` tras agotar los 3 intentos locales, el Orquestador lee `<ruta_carpeta_plan>/local_run_status.json`, inspecciona únicamente esa tarea fallida y, si requiere intervención arquitectónica o decisión humana, presenta el problema a Santi mediante `ask_question` con las opciones de corrección estructuradas.
 
 #### Modo B: Ejecución Directa por Consola (0% Nube)
 Si querés cerrar Antigravity y dejar a la máquina trabajando sola mientras hacés otra cosa, corrés directamente en PowerShell:

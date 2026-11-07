@@ -58,8 +58,10 @@ flowchart LR
 1. **Lectura Focalizada (Sin Scouts):**
    - Leer `.MEMORY/architecture.md`, `CLAUDE.md` y el documento de la fase en `<ruta_plan>`.
    - Inspeccionar directamente con `read_file` / `grep` solo los **3 a 6 archivos de código** directamente involucrados.
-2. **Co-Diseño y Desambiguación:**
-   - Si hay decisiones abiertas o casos borde, consultarlas de forma concisa a Santi antes de fijar el plan.
+2. **Co-Diseño Interactivo y Desambiguación (`ask_question`):**
+   - Si hay decisiones abiertas, bifurcaciones arquitectónicas o trade-offs de rendimiento, **no hacer preguntas abiertas en texto plano**.
+   - Invocar obligatoriamente la herramienta interactiva `ask_question` presentando las opciones estructuradas (la recomendada técnica primero con `(Recommended)`, y opciones alternativas claras con sus trade-offs).
+   - Registrar y congelar los acuerdos resultantes en el documento de diseño antes de particionar en bloques.
 3. **Partición en Bloques Cohesivos (`B1..Bn`, máximo 2 a 4 bloques por fase):**
    - Agrupar por capas que compartan contexto para maximizar el *Prompt Cache*:
      - **Bloque 1 (Core / Tipos / Arnés):** Modelos de datos, tipos o schemas + tests unitarios del bloque.
@@ -82,7 +84,7 @@ flowchart LR
      2. **Auditoría Determinista por Consola:**
         - Si es Python: `pytest tests/test_...py -q`
         - Si es Go: `go test -v ./...`
-     3. **Circuit Breaker Local:** Si un test falla, corregir sobre el mismo contexto. Si tras **2 intentos de corrección** persiste un bloqueo no previsto en el plan, **detenerse y preguntar a Santi** exponiendo el error exacto.
+     3. **Circuit Breaker Local:** Si un test falla, corregir sobre el mismo contexto. Si tras **2 intentos de corrección** persiste un bloqueo no previsto en el plan o discrepancia contractual, **detenerse y consultar a Santi utilizando `ask_question`** exponiendo el error exacto y 2-3 alternativas de resolución estructuradas.
      4. **Commit del Bloque:** Una vez en verde, hacer `git add <archivos_explicitos>` y `git commit -m "feat(<scope>): Bi <descripción>"`.
 3. **Cierre de Fase (`Bn`):**
    - Ejecutar la verificación oficial obligatoria:

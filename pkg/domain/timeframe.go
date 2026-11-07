@@ -94,7 +94,7 @@ func (tf Timeframe) IsLastMinute(tsMs Timestamp) bool {
 	if dur == 0 {
 		return false
 	}
-	return (int64(tsMs) + 60_000)%dur == 0
+	return (int64(tsMs)+60_000)%dur == 0
 }
 
 // ParseTimeframe convierte una cadena de texto al tipo fuertemente tipado Timeframe.

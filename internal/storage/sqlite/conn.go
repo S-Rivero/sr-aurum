@@ -80,7 +80,7 @@ func OpenMarketReadOnly(dbPath string) (*sql.DB, error) {
 	pragmas := []string{
 		"PRAGMA query_only = ON;",
 		"PRAGMA mmap_size = 3221225472;", // 3 GB mmap
-		"PRAGMA cache_size = -64000;",     // 64 MB cache
+		"PRAGMA cache_size = -64000;",    // 64 MB cache
 		"PRAGMA busy_timeout = 5000;",
 	}
 	for _, p := range pragmas {

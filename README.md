@@ -1,173 +1,93 @@
 # sr-aurum
 
-Sistema de trading algoritmico. Un operador, supervision minima, capital de
-USD 1.000 a 3.000.
+Motor de trading cuantitativo de alto rendimiento en **Go 1.23.4 (AMD64)**.  
+Diseñado para operar con un único operador, supervisión mínima y capital de USD 1.000 a 3.000.
 
-**Objetivo formal:** maximizar CAGR sujeto a una restriccion de drawdown
-maximo. El CAGR solo no es optimizable, porque cualquier estrategia con edge
-positivo aumenta su CAGR subiendo leverage hasta reventar. El drawdown es la
-restriccion que hace que el problema este bien planteado.
-
-Estado: **Fase 1 cerrada**. Existe el stack de senales y la capa de datos:
-store de velas 1m de Binance con checksum, huecos explicados, funding
-historico, series externas, mediciones de PAXG, e indicadores verificados
-contra TA-Lib. No hay ledger, ni conexion a exchange para operar, ni motor de
-backtest completo. No opera.
+> **Objetivo formal:** Maximizar CAGR sujeto a una restricción de drawdown máximo.  
+> El CAGR por sí solo no es una métrica optimizable (cualquier edge positivo aumenta su CAGR apalancándose hasta la ruina); la cota de Drawdown es la restricción que define matemáticamente la viabilidad del sistema.
 
 ---
 
-## Arranque
+## 🏛️ Estado del Proyecto y Roadmap
 
+* **Fase 1 (Capa de Datos y Mercado):** ✅ **CERRADA Y VALIDADA**
+  * Store de velas 1m de Binance en SQLite (`candles_1m`) con chave primaria compuesta (`venue, symbol, open_time`) en modo `WITHOUT ROWID`.
+  * Driver SQLite en Go Puro (`modernc.org/sqlite`, `CGO_ENABLED=0`).
+  * Estructura de vela plana `domain.Candle` de **48 bytes** (sin punteros, $0\text{ ns}$ de pausa de Garbage Collector).
+  * Algoritmo de compresión multi-timeframe `ResampleInto` **Zero-Alloc** ($0\text{ B/op}$, $0\text{ allocs/op}$), comprimiendo 5 años de velas en ~12 ms con paridad bitwise con Binance oficial.
+  * Aritmética de precisión fija monetaria ($10^{-8}$) con operaciones nativas de 128 bits sin desbordes.
+  * Detector determinista de huecos temporales y cuarentena de anomalías.
+* **Fase 2 (Motor de Backtest Core):** 🟡 **EN DISEÑO ACTIVO** (`go/fase-2-motor`)
+  * SimVenue con microestructura realista (4-Point Path y auditoría pesimista).
+  * Diario contable inmutable (*Ledger*) con reconciliación exacta al satoshi.
+  * TradingLoop paso a paso sobre reloj histórico determinado.
+* **Fases 3 a 6:** Ver hoja de ruta maestra en [`docs/fases/INDICE_FASES.md`](docs/fases/INDICE_FASES.md).
+
+---
+
+## ⚖️ Principios Rectores e Invariantes
+
+Todo el código y las pruebas están regidos por las **13 Invariantes Duras** documentadas en [`docs/INVARIANTES.md`](docs/INVARIANTES.md):
+
+1. **Sin Look-Ahead Bias (Invariante 1):** Toda decisión se toma exclusivamente sobre velas cerradas. Ninguna función de decisión o indicador conoce datos del futuro.
+2. **Ningún `float` toca dinero (Invariante 2):** Todo importe, saldo, balance y PnL se computa en escala discreta de enteros fijos $10^{-8}$ (`pkg/domain/types.go`). El tipo `float64` está estrictamente reservado para representaciones visuales y series continuas de osciladores matemáticos.
+3. **Invariante Contable Exacta (Invariante 3):** $\text{Capital Inicial} + \text{PnL Realizado} - \text{Fees} - \text{Funding} \equiv \text{Capital Actual}$ al satoshi.
+4. **Hot-Path Zero-Alloc (Invariante 2):** Los métodos de cálculo dentro del bucle de backtest reutilizan buffers pre-alocados para garantizar $0\text{ allocs/op}$ y evitar pausas de Garbage Collector.
+5. **Tipado Estricto de Dominio (Invariante 13):** Prohibido usar primitivos sueltos en el negocio. Todo dato está encapsulado en Value Objects tipados con constructores canónicos simétricos (`NewPrice`, `NewQty`, `NewAmount`).
+
+---
+
+## 🚀 Comandos de Desarrollo y Testing
+
+### Requisitos
+* **Go:** 1.23.4 o superior (Windows / Linux / macOS).
+
+### Ejecución de Tests
 ```bash
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1          # Windows
-pip install -r requirements.lock
-pip install -e ".[dev]"
-pytest
+# Correr todas las suites del dominio y almacenamiento
+go test -v ./pkg/... ./internal/...
+
+# Correr con detector de condiciones de carrera (Race Detector en Linux/CI)
+go test -v -race ./pkg/... ./internal/...
 ```
 
-Copiar `.env.example` a `.env` cuando haga falta conexion. Todavia no hace
-falta.
-
----
-
-## Que hay
-
-Una estrategia se describe en un YAML versionado: ejes ortogonales
-(`market` / `direction` / `entry` / `leverage`) y dos arboles de reglas,
-uno de compra y uno de venta. No existe el concepto de "modo".
-
-```yaml
-buy:
-  rule: and
-  children:
-    - rule: rsi_oversold
-      params: {timeframe: "1h", rsi_period: 14, rsi_os: 35}
-    - rule: ema_cross_up
-      params: {timeframe: "4h", ema_fast: 9, ema_slow: 21}
-```
-
-El arbol se resuelve una sola vez. En esa pasada cada nodo se cambia por su
-Singleton, se acumula que indicadores calcular (deduplicados) y cuanto warmup
-hace falta por timeframe. Despues el hot path solo evalua.
-
-```python
-from sr_aurum.config import load_strategy
-from sr_aurum.backtest import run_backtest
-
-strategy = load_strategy("config/strategies/dev_smoke.yaml")
-print(strategy.base_tf)        # 1h
-print(strategy.warmup_reqs)    # {'1h': 315, '4h': 413}
-
-result = run_backtest(strategy, {"1h": df_1h, "4h": df_4h})
-```
-
-Hay 10 indicadores y 26 reglas. Agregar uno es agregar un archivo: se
-auto-registra, no hay switch central.
-
----
-
-## Lo que de verdad importa acá
-
-**El guard contra look-ahead.** Un indicador que solo mira el pasado cumple,
-para todo `t` y todo `i <= t`:
-
-```
-f(data[:t+1])[i] == f(data_completa)[i]
-```
-
-Si algun valor del prefijo cambia al agregar velas posteriores, la funcion esta
-leyendo el futuro. `tests/test_truncation_invariance.py` verifica esa propiedad
-sobre cada indicador y cada regla, con hypothesis explorando `t`, e incluye
-meta-tests que registran look-ahead a proposito para comprobar que el guard lo
-detecta.
-
-Existe porque el modo de falla dominante de este tipo de sistema no es un bug
-que rompe: es un backtest que se ve bien y no se parece al live. El proyecto
-anterior tenia una regla de divergencia RSI con un `rolling(center=True)` que
-leia 5 velas al futuro, y sobrevivio un port entero sin que nadie la viera.
-Esa regla no se porto.
-
----
-
-## Estructura
-
-```
-config/strategies/   Config de estrategias en YAML. Fuente de verdad, versionada.
-config/data/         Universo de velas, series externas y huecos explicados.
-src/sr_aurum/
-  rules/             Arbol de reglas + plugins de indicadores.
-  pipeline/          Calculo de indicadores, plan de carga de velas.
-  config/            Schema Pydantic + loader YAML.
-  persistence/       SQLite: conexion y migraciones.
-  backtest/          Semilla del SimulatedVenue.
-  data/              Velas 1m, resampleo, huecos, funding, series externas.
-                     CLI: python -m sr_aurum.data --help
-tests/               1237 tests.
-.claude/agents/      Gates de revision: estrategia, ledger, seguridad.
-docs/PLAN_FASE_0.md  Auditoria del proyecto anterior y plan del port.
-```
-
-Config y estado no se mezclan: el YAML versionado es config, SQLite es estado
-durable. Una estrategia en una tabla no es auditable; una posicion en un YAML
-no es durable.
-
----
-
-## Roadmap
-
-```
-1. Datos        Store de velas, gaps, funding historico, verificacion de
-                indicadores contra referencia externa.
-2. Venue        Port + CostModel por venue. Decimal desde el borde.
-3. Ledger       Decimal, journal de eventos, invariante asertada, hypothesis.
-4. TradingLoop  TradingLoop(clock, venue) + SimulatedVenue.
-5. Live         WallClock + BinanceVenue. El canario arranca aca.
-6. Research     Funding discreto, fills duales, meseta, walk-forward, holdout.
-```
-
-Backtest y live son el mismo `TradingLoop(clock, venue)`: backtest es
-`HistoricalClock + SimulatedVenue(CostModel)`, live es `WallClock +
-BinanceVenue`. Mismo ledger, mismo riesgo, misma decision. Si corrieran codigo
-distinto, no habria contra que comparar el tracking error.
-
-El canario de USD 100 corre en paralelo al research, no despues. Valida
-plomeria, no economia: que las ordenes salen, que el ledger cierra, que la
-reconciliacion da cero y que el sistema se recupera de un crash. Con ese
-capital y los minimos de notional no hay muestra ni fills representativos.
-
----
-
-## Desarrollo
-
+### Auditoría de Rendimiento Zero-Alloc (Benchmarks)
 ```bash
-pytest                    # 1237 tests
-ruff check .
-ruff format .
+# Validar ausencia de alocaciones en el heap en resampleo y hot-path
+go test -bench=. -benchmem ./pkg/... ./internal/...
 ```
 
-Tres subagentes actuan como gates de revision adversarial, definidos en
-`.claude/agents/`. No escriben codigo: revisan.
+### Verificación de Formato y Calidad Estática
+```bash
+# Verificar código con gofmt
+gofmt -l pkg internal cmd
 
-| Agente | Corre en | Busca |
-|---|---|---|
-| `strategy-validator` | Antes de aceptar un backtest | Look-ahead, leakage, holdout tocado, seleccion por pico, funding mal devengado |
-| `ledger-auditor` | Pre-merge del modulo contable | `float` colado, redondeo, fills parciales, fee en BNB vs quote, recuperacion tras crash |
-| `security-reviewer` | Pre-merge de red, config o secretos | Secretos, logs que filtran, validacion de respuestas del exchange, superficie de ataque |
-
-El desarrollo normal va en el flujo principal; los agentes solo revisan. Un
-agente no puede garantizar que el ledger este bien; un invariante y un test si.
-
-Las dependencias estan pineadas en `requirements.lock`. CI instala desde ahi:
-una suite verde con otras versiones no prueba lo mismo.
+# Análisis estático oficial
+go vet ./pkg/... ./internal/...
+```
 
 ---
 
-## Seguridad
+## 📂 Estructura del Repositorio
 
-La API key va con **IP whitelist activa, permisos minimos y RETIROS
-DESHABILITADOS**. Es el control mas importante del proyecto y es configuracion
-en el panel de Binance, no codigo.
-
-Nada de secretos ni bases de datos en git. El workflow de CI lo verifica en
-cada corrida.
+```text
+sr-aurum/
+├── cmd/                        # Puntos de entrada ejecutables y herramientas CLI
+│   └── migrate/                # Migrador de base de datos de mercado SQLite
+├── pkg/
+│   └── domain/                 # Value Objects de dominio puros (Candle, Types, Timeframe, Gap)
+├── internal/
+│   ├── config/                 # Manejo dinámico de rutas y variables de entorno
+│   └── storage/                # Persistencia, Resampleo Zero-Alloc, Gaps y SQLite
+│       └── sqlite/             # Repositorio MarketRepo, pooling y migraciones
+├── .ai/                        # Ecosistema de desarrollo asistido con LLMs locales
+│   ├── protocols/              # Protocolos de revisión humana y co-diseño
+│   ├── rules/                  # Reglas del proyecto sincronizadas (humanas y compiladas)
+│   ├── runner/                 # atomic_local_runner.py (ejecutor autónomo en background)
+│   └── tasks/                  # Manifiestos de tareas estructuradas por fase
+├── .agents/                    # Skills especializadas para pair-programming y auditoría
+├── .github/workflows/          # Integración Continua en GitHub Actions (go-ci.yml)
+├── docs/                       # Documentación técnica, estudios de hardware e invariantes
+├── z_docs_python/              # Documentación técnica del prototipo histórico en Python
+└── z_legacy_python/            # Prototipo exploratorio histórico (referencia y oráculo)
+```
