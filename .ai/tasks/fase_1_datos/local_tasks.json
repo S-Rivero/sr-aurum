@@ -48,8 +48,9 @@
       "commit_msg": "feat(domain): T1 implementar catalogo Timeframe, duraciones y FloorToCoarsestBucket",
       "status": "PASSED",
       "last_attempt": 1,
-      "model_used": "qwen3-8b-nothink",
-      "last_error": ""
+      "model_used": "fast/heavy (dual) (dual: strict passed)",
+      "last_error": "",
+      "dual_sample": true
     },
     {
       "id": "T2_domain_candle",
@@ -63,8 +64,9 @@
       "commit_msg": "feat(domain): T2 struct Candle de 48B, Validate, CloseTime e IsBullish",
       "status": "PASSED",
       "last_attempt": 1,
-      "model_used": "qwen3-8b-nothink",
-      "last_error": ""
+      "model_used": "fast (8B dual) (dual: strict & free passed)",
+      "last_error": "",
+      "dual_sample": true
     },
     {
       "id": "T3_domain_series",
@@ -81,8 +83,9 @@
       "commit_msg": "feat(domain): T3 CandleSeries y extractores SoA con variantes Zero-Alloc",
       "status": "PASSED",
       "last_attempt": 1,
-      "model_used": "qwen3-8b-nothink",
-      "last_error": ""
+      "model_used": "fast/heavy (dual) (dual: strict & free passed)",
+      "last_error": "",
+      "dual_sample": true
     },
     {
       "id": "T4_config_paths",
@@ -96,8 +99,9 @@
       "commit_msg": "feat(config): T4 resolvedor de rutas dinamicas AURUM_DATA_DIR (Invariante 11)",
       "status": "PASSED",
       "last_attempt": 1,
-      "model_used": "qwen3-8b-nothink",
-      "last_error": ""
+      "model_used": "fast (8B dual) (dual: strict & free passed)",
+      "last_error": "",
+      "dual_sample": true
     },
     {
       "id": "T5_storage_gaps",
@@ -115,8 +119,10 @@
       "commit_msg": "feat(storage): T5 detector FindGaps, ClassifyGaps y RenderGapReport",
       "status": "PASSED",
       "last_attempt": 1,
-      "model_used": "qwen3-coder-30b-moe",
-      "last_error": ""
+      "model_used": "heavy/heavy (dual) (dual: strict & free passed)",
+      "last_error": "",
+      "dual_sample": true,
+      "dual_fast_done": true
     },
     {
       "id": "T6_storage_resample",
@@ -135,8 +141,10 @@
       "commit_msg": "feat(storage): T6 algoritmo Resample, descarte cabeza/cola y paridad bitwise con Binance",
       "status": "PASSED",
       "last_error": "",
-      "last_attempt": 2,
-      "model_used": "qwen3-coder-30b-moe"
+      "last_attempt": 1,
+      "model_used": "heavy/heavy (dual) (dual: strict passed)",
+      "dual_sample": true,
+      "dual_fast_done": true
     },
     {
       "id": "T7_sqlite_repo",
@@ -154,8 +162,10 @@
       "commit_msg": "feat(storage): T7 MarketRepo Load1m, Stream iter.Seq2 e inserts transaccionales",
       "status": "PASSED",
       "last_attempt": 1,
-      "model_used": "qwen3-coder-30b-moe",
-      "last_error": ""
+      "model_used": "heavy/heavy (dual: strict & free passed)",
+      "last_error": "",
+      "dual_sample": true,
+      "dual_fast_done": true
     },
     {
       "id": "T8_sqlite_migration",
@@ -173,7 +183,9 @@
       "status": "PASSED",
       "last_attempt": 1,
       "last_error": "",
-      "model_used": "qwen3-coder-30b-moe"
+      "model_used": "heavy/heavy (dual) (dual: strict & free passed)",
+      "dual_sample": true,
+      "dual_fast_done": true
     }
   ],
   "version": "v3"
