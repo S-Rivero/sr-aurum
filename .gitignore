@@ -61,3 +61,7 @@ Thumbs.db
 .ai/candidates/
 *.exe
 
+# Herramientas y checks locales temporales
+/atomic_local_kit/
+/docs/CIERRE_FASE_1.md
+
