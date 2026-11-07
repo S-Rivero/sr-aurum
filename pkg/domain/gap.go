@@ -9,9 +9,9 @@ import (
 // Los límites son [StartMs, EndMs), donde StartMs es la primera vela faltante
 // y EndMs es la primera vela presente posterior al hueco (o el fin del rango pedido).
 type Gap struct {
-	StartMs int64 // Primera vela faltante (inclusivo)
-	EndMs   int64 // Fin del hueco (exclusivo)
-	Missing int64 // Cantidad de velas faltantes: (EndMs - StartMs) / stepMs
+	StartMs Timestamp // Primera vela faltante (inclusivo)
+	EndMs   Timestamp // Fin del hueco (exclusivo)
+	Missing int64     // Cantidad de velas faltantes: (EndMs - StartMs) / stepMs
 }
 
 // GapPolicy define el comportamiento ante la detección de huecos en una serie.
@@ -54,8 +54,8 @@ func (e *GapError) TotalMissing() int64 {
 type KnownGap struct {
 	Venue   VenueType // Venue específico (VenueSpot, VenuePerp) o vacío para comodín/all
 	Symbol  Symbol    // Símbolo específico ("BTCUSDT") o vacío para comodín/all
-	StartMs int64     // Inicio del mantenimiento (inclusivo)
-	EndMs   int64     // Fin del mantenimiento (exclusivo)
+	StartMs Timestamp // Inicio del mantenimiento (inclusivo)
+	EndMs   Timestamp // Fin del mantenimiento (exclusivo)
 	Reason  string    // Justificación del hueco
 }
 

@@ -33,7 +33,7 @@ func TestTimeframeDuration(t *testing.T) {
 
 func TestTimeframeBucketStart(t *testing.T) {
 	// 2024-01-01 10:23:45 UTC = 1704104625000 ms
-	tsMs := int64(1704104625000)
+	tsMs := Timestamp(1704104625000)
 
 	// 1h bucket start debe ser 10:00:00 UTC = 1704103200000
 	h1Start := TF1h.BucketStart(tsMs)
@@ -50,11 +50,11 @@ func TestTimeframeBucketStart(t *testing.T) {
 
 func TestTimeframeBoundaries(t *testing.T) {
 	// Minuto 10:00:00 UTC (1704103200000)
-	min00 := int64(1704103200000)
+	min00 := Timestamp(1704103200000)
 	// Minuto 10:59:00 UTC (1704106740000)
-	min59 := int64(1704106740000)
+	min59 := Timestamp(1704106740000)
 	// Minuto 10:15:00 UTC (1704104100000)
-	min15 := int64(1704104100000)
+	min15 := Timestamp(1704104100000)
 
 	if !TF1h.IsFirstMinute(min00) {
 		t.Fatal("10:00 debería ser FirstMinute de TF1h")
@@ -73,7 +73,7 @@ func TestTimeframeBoundaries(t *testing.T) {
 
 func TestFloorToCoarsestBucket(t *testing.T) {
 	// 10:23:00 UTC = 1704104580000
-	tsMs := int64(1704104580000)
+	tsMs := Timestamp(1704104580000)
 
 	// Con timeframes 1m, 15m, 4h -> el más grueso es 4h (08:00:00 UTC = 1704096000000)
 	floored := FloorToCoarsestBucket(tsMs, TF1m, TF15m, TF4h)
@@ -90,7 +90,7 @@ func TestFloorToCoarsestBucket(t *testing.T) {
 
 func TestTimeframeEdgeCases(t *testing.T) {
 	// Caso Borde 1: FloorToCoarsestBucket sin timeframes (debe retornar el timestamp intacto sin paniquear)
-	ts := int64(1704104580000)
+	ts := Timestamp(1704104580000)
 	if got := FloorToCoarsestBucket(ts); got != ts {
 		t.Fatalf("FloorToCoarsestBucket sin argumentos: esperado %d, obtenido %d", ts, got)
 	}

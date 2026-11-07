@@ -7,15 +7,15 @@ import (
 
 func buildSampleSeries(n int) CandleSeries {
 	candles := make([]Candle, n)
-	baseTs := int64(1600000000000)
+	baseTs := Timestamp(1600000000000)
 	for i := 0; i < n; i++ {
 		candles[i] = Candle{
-			Timestamp: baseTs + int64(i)*60000,
-			Open:      int64(100+i) * Scale,
-			High:      int64(105+i) * Scale,
-			Low:       int64(95+i) * Scale,
-			Close:     int64(102+i) * Scale,
-			Volume:    int64(10+i) * Scale,
+			Timestamp: baseTs + Timestamp(i*60000),
+			Open:      Price(int64(100+i) * Scale),
+			High:      Price(int64(105+i) * Scale),
+			Low:       Price(int64(95+i) * Scale),
+			Close:     Price(int64(102+i) * Scale),
+			Volume:    Qty(int64(10+i) * Scale),
 		}
 	}
 	return NewCandleSeries(VenueSpot, Symbol("BTCUSDT"), TF1m, candles)
@@ -70,7 +70,7 @@ func TestCandleSeriesZeroAllocExtractors(t *testing.T) {
 		t.Fatal("ClosesFloatInto debe reutilizar la memoria del slice destino dst")
 	}
 
-	tsBuf := make([]int64, 5)
+	tsBuf := make([]Timestamp, 5)
 	tsRes := series.TimestampsInto(tsBuf)
 	if &tsRes[0] != &tsBuf[0] {
 		t.Fatal("TimestampsInto debe reutilizar la memoria del slice destino dst")
@@ -81,7 +81,6 @@ func TestCandleSeriesZeroAllocExtractors_EdgeCases(t *testing.T) {
 	series := buildSampleSeries(5)
 
 	// Caso Borde 1: Buffer con len=0 y cap=5 (patrón idiomático Go de buffer prealocado reusable)
-	// Este test previene el bug de LLMs que hacían: if len(dst) == 0 { return dst }
 	bufZeroLen := make([]float64, 0, 5)
 	resOpens := series.OpensFloatInto(bufZeroLen)
 	if len(resOpens) != 5 {
@@ -118,7 +117,7 @@ func TestCandleSeriesZeroAllocExtractors_EdgeCases(t *testing.T) {
 		t.Fatalf("VolumesFloatInto falló con len(dst)==0: esperado len 5, obtenido %d", len(resVol))
 	}
 
-	bufTsZero := make([]int64, 0, 5)
+	bufTsZero := make([]Timestamp, 0, 5)
 	resTs := series.TimestampsInto(bufTsZero)
 	if len(resTs) != 5 {
 		t.Fatalf("TimestampsInto falló con len(dst)==0: esperado len 5, obtenido %d", len(resTs))
@@ -130,6 +129,58 @@ func TestCandleSeriesZeroAllocExtractors_EdgeCases(t *testing.T) {
 	if len(resEmpty) != 0 {
 		t.Fatalf("Serie vacía debe retornar slice de longitud 0, obtenido %d", len(resEmpty))
 	}
+}
+
+func TestCandleSeriesAll(t *testing.T) {
+	series := buildSampleSeries(5)
+
+	// 1. Recorrido completo
+	count := 0
+	for i, c := range series.All() {
+		if i != count {
+			t.Fatalf("Índice de iterador incorrecto: esperado %d, obtenido %d", count, i)
+		}
+		if c.Timestamp != series.Candles[i].Timestamp {
+			t.Fatalf("Vela en índice %d incorrecta", i)
+		}
+		count++
+	}
+	if count != 5 {
+		t.Fatalf("Esperado recorrer 5 velas, recorrido: %d", count)
+	}
+
+	// 2. Early exit (break)
+	breakAt := 2
+	iterCount := 0
+	for i := range series.All() {
+		iterCount++
+		if i == breakAt {
+			break
+		}
+	}
+	if iterCount != breakAt+1 {
+		t.Fatalf("Early exit falló: esperado %d iteraciones, obtenido %d", breakAt+1, iterCount)
+	}
+
+	// 3. Serie vacía
+	emptySeries := buildSampleSeries(0)
+	for range emptySeries.All() {
+		t.Fatal("Serie vacía no debe iterar")
+	}
+}
+
+func BenchmarkCandleSeriesAll(b *testing.B) {
+	series := buildSampleSeries(1000)
+	b.ResetTimer()
+	b.ReportAllocs()
+
+	sum := int64(0)
+	for i := 0; i < b.N; i++ {
+		for _, c := range series.All() {
+			sum += c.Close.Raw()
+		}
+	}
+	_ = sum
 }
 
 func BenchmarkClosesFloatIntoZeroAlloc(b *testing.B) {

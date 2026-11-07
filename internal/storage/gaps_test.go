@@ -11,7 +11,7 @@ func TestFindGapsSynthetic(t *testing.T) {
 	stepMs := int64(60_000)
 
 	// Timestamps con un hueco de 2 minutos entre 120_000 y 300_000 (faltan 180k y 240k)
-	ts := []int64{60_000, 120_000, 300_000, 360_000}
+	ts := []domain.Timestamp{60_000, 120_000, 300_000, 360_000}
 
 	// 1. Sin rango explícito
 	gaps, err := FindGaps(ts, stepMs, nil, nil)
@@ -26,8 +26,8 @@ func TestFindGapsSynthetic(t *testing.T) {
 	}
 
 	// 2. Con rango extendido al inicio y al final: [0, 480_000)
-	start := int64(0)
-	end := int64(480_000)
+	start := domain.Timestamp(0)
+	end := domain.Timestamp(480_000)
 	gapsExt, err := FindGaps(ts, stepMs, &start, &end)
 	if err != nil {
 		t.Fatalf("FindGaps con rango falló: %v", err)
@@ -51,19 +51,19 @@ func TestFindGapsErrors(t *testing.T) {
 	stepMs := int64(60_000)
 
 	// Off grid
-	_, err := FindGaps([]int64{60_000, 120_015}, stepMs, nil, nil)
+	_, err := FindGaps([]domain.Timestamp{60_000, 120_015}, stepMs, nil, nil)
 	if err == nil {
 		t.Fatal("Esperado error por timestamp fuera de grilla")
 	}
 
 	// Duplicado
-	_, err = FindGaps([]int64{60_000, 60_000}, stepMs, nil, nil)
+	_, err = FindGaps([]domain.Timestamp{60_000, 60_000}, stepMs, nil, nil)
 	if err == nil {
 		t.Fatal("Esperado error por timestamp duplicado")
 	}
 
 	// Desordenado
-	_, err = FindGaps([]int64{120_000, 60_000}, stepMs, nil, nil)
+	_, err = FindGaps([]domain.Timestamp{120_000, 60_000}, stepMs, nil, nil)
 	if err == nil {
 		t.Fatal("Esperado error por timestamps desordenados")
 	}
@@ -103,8 +103,8 @@ func TestRenderGapReport(t *testing.T) {
 func TestFindGapsEdgeCases(t *testing.T) {
 	stepMs := int64(60_000)
 
-	// Caso Borde 1: Slice de timestamps vacío ([]int64{})
-	gaps, err := FindGaps([]int64{}, stepMs, nil, nil)
+	// Caso Borde 1: Slice de timestamps vacío ([]domain.Timestamp{})
+	gaps, err := FindGaps([]domain.Timestamp{}, stepMs, nil, nil)
 	if err != nil {
 		t.Fatalf("FindGaps con slice vacío no debe dar error: %v", err)
 	}
@@ -113,15 +113,15 @@ func TestFindGapsEdgeCases(t *testing.T) {
 	}
 
 	// Caso Borde 2: Un solo timestamp sin rango extendido
-	single := []int64{60_000}
+	single := []domain.Timestamp{60_000}
 	gapsSingle, err := FindGaps(single, stepMs, nil, nil)
 	if err != nil || len(gapsSingle) != 0 {
 		t.Fatalf("Un solo timestamp no tiene huecos intermedios: %v, gaps: %d", err, len(gapsSingle))
 	}
 
 	// Caso Borde 3: Un solo timestamp con rango [0, 180k) -> hueco previo [0, 60k) y posterior [120k, 180k)
-	start := int64(0)
-	end := int64(180_000)
+	start := domain.Timestamp(0)
+	end := domain.Timestamp(180_000)
 	gapsSingleExt, err := FindGaps(single, stepMs, &start, &end)
 	if err != nil || len(gapsSingleExt) != 2 {
 		t.Fatalf("Esperado 2 gaps en rango extendido de 1 sola vela, obtenido %d: %+v", len(gapsSingleExt), gapsSingleExt)
