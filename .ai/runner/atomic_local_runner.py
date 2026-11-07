@@ -88,8 +88,8 @@ MODEL_TIERS = {
         "filename": "Qwen3-Coder-30B-A3B-Instruct-Q4_K_M.gguf",
         "type": "moe",
         "ngl": 99,
-        "ctx": 24576,
-        "max_tokens": 8192,
+        "ctx": 16384,
+        "max_tokens": 4096,
         "base_temp": 0.6,
         "prompt_prefix": "",
         "extra_args": ["-np", "1", "-ot", r"\.ffn_.*_exps\.=CPU", "-ctk", "q8_0", "-ctv", "q8_0", "--cache-reuse", "256"]
@@ -112,6 +112,11 @@ class LocalLLMServer:
         self.active_tier = None
         self.active_package = None
         self.log_handle = None
+        self.last_log_dir = None
+
+    def is_alive(self) -> bool:
+        """Verifica si el proceso del servidor local está en ejecución."""
+        return self.process is not None and self.process.poll() is None
 
     def kill_existing(self):
         if sys.platform == "win32":
@@ -130,8 +135,15 @@ class LocalLLMServer:
         except Exception:
             return False
 
-    def ensure_tier_running(self, tier: str, log_dir: Path) -> bool:
+    def ensure_tier_running(self, tier: str, log_dir: Path | None = None) -> bool:
         """Levanta o mantiene el modelo correspondiente al tier ('fast' o 'heavy') sin recargar si ya está activo."""
+        if log_dir is not None:
+            self.last_log_dir = log_dir
+        elif self.last_log_dir is not None:
+            log_dir = self.last_log_dir
+        else:
+            log_dir = Path(".local_logs")
+
         if self.active_tier == tier and self.process and self.process.poll() is None:
             return True
 
@@ -158,7 +170,9 @@ class LocalLLMServer:
 
         log_dir.mkdir(parents=True, exist_ok=True)
         log_path = log_dir / f"llama_server_{tier}.log"
-        self.log_handle = open(log_path, "w", encoding="utf-8")
+        self.log_handle = open(log_path, "a", encoding="utf-8", buffering=1)
+        self.log_handle.write(f"\n--- [SERVER START/RESTART tier={tier} time={datetime.now().isoformat()}] ---\n")
+        self.log_handle.flush()
 
         log_msg(f"\n[SERVER] Iniciando tier '{tier}' ({cfg['name']})...")
         self.process = subprocess.Popen(
@@ -240,7 +254,7 @@ def call_llm_single_turn(base_url: str, prompt: str, temperature: float, max_tok
     usage = {}
     timings = {}
 
-    with urllib.request.urlopen(req, timeout=360) as resp:
+    with urllib.request.urlopen(req, timeout=600) as resp:
         for raw_line in resp:
             line = raw_line.decode("utf-8", errors="replace").strip()
             if not line or line.startswith(":"):
@@ -722,6 +736,11 @@ def run_plan(plan_path: Path, max_attempts: int = 3, auto_commit: bool = False, 
             continue
         if t.get("status") == "PASSED":
             continue
+        if t.get("dual_fast_done"):
+            log_msg(f"  [RESUME CHECKPOINT] `{t['id']}` ya ejecutó tier 'fast' previamente. Saltando Fast y encolando directo a 'heavy'...")
+            t["_resolved_mode"] = "heavy"
+            pending_heavy.append(t)
+            continue
         mode = resolve_initial_tier(t)
         t["_resolved_mode"] = mode
         if mode in ("fast", "cascade"):
@@ -770,6 +789,8 @@ def run_plan(plan_path: Path, max_attempts: int = 3, auto_commit: bool = False, 
                     )
                     if not done and task.get("_resolved_mode") == "cascade":
                         log_msg(f"  [CASCADE DUAL] `{task['id']}` tiene candidatos pendientes en 'fast' -> Escalando a 'heavy' (Qwen3-Coder-30B)...")
+                        task["dual_fast_done"] = True
+                        save_progress(plan_path, plan_data, status_path, results_summary)
                         fallbacks_to_heavy.append(task)
                     else:
                         results_summary.append(res)
@@ -864,15 +885,38 @@ def run_attempt_loop(
             temp = 0.2 if prev_was_compile_err else stagnation_temp
 
         full_prompt = cfg["prompt_prefix"] + build_task_prompt(task, project_cfg, root_dir, prev_error=prev_error)
-        infer = call_llm_single_turn(
-            base_url=server.base_url,
-            prompt=full_prompt,
-            temperature=temp,
-            max_tokens=cfg["max_tokens"],
-            prefill=prefill,
-            top_p=top_p,
-            repetition_penalty=repetition_penalty
-        )
+        infer = None
+        for infer_try in range(2):
+            try:
+                infer = call_llm_single_turn(
+                    base_url=server.base_url,
+                    prompt=full_prompt,
+                    temperature=temp,
+                    max_tokens=cfg["max_tokens"],
+                    prefill=prefill,
+                    top_p=top_p,
+                    repetition_penalty=repetition_penalty
+                )
+                break
+            except Exception as e:
+                log_msg(f"  {label_prefix}[WARN] Fallo de conexión o crash de llama-server (intento {infer_try + 1}/2): {e}")
+                if not server.is_alive():
+                    log_msg(f"  {label_prefix}[SERVER RECOVERY] Proceso llama-server terminado inesperadamente. Reiniciando tier '{tier}'...")
+                    if not server.ensure_tier_running(tier):
+                        log_msg(f"  {label_prefix}[SERVER RECOVERY] Falló el reinicio de tier '{tier}'.")
+                        break
+                    server.purge_slot(0)
+                else:
+                    log_msg(f"  {label_prefix}[SERVER RECOVERY] Socket reseteado. Purgando slot 0...")
+                    server.purge_slot(0)
+                time.sleep(2)
+
+        if infer is None:
+            log_msg(f"  {label_prefix}[ERROR] No se pudo obtener respuesta de llama-server para intento k={k}. Continuando...")
+            prev_error = "Error de comunicación o caída del servidor local llama-server."
+            prev_was_compile_err = False
+            continue
+
         code = extract_code_block(infer["raw_text"], prefill=prefill)
         last_code = code
         target_abs.write_text(code, encoding="utf-8")
@@ -1307,19 +1351,19 @@ def execute_dual_task_heavy(
 
 def archive_phase_candidates(root_dir: Path, phase_name: str) -> Path:
     """
-    Mueve o copia los candidatos generados de .ai/candidates/ a .ai/tasks/<phase_name>/candidates/
-    para archivo histórico permanente y auditoría en Git.
+    Mueve o copia los candidatos generados de .ai/candidates/ a .ai/candidates/<phase_name>/
+    para archivo histórico local sin ensuciar el control de versiones en Git.
     """
     import shutil
     cand_dir = root_dir / ".ai" / "candidates"
-    dest_dir = root_dir / ".ai" / "tasks" / phase_name / "candidates"
+    dest_dir = root_dir / ".ai" / "candidates" / phase_name
     if not cand_dir.exists():
         log_msg(f"[ARCHIVE] No hay carpeta .ai/candidates para archivar.")
         return dest_dir
 
     dest_dir.mkdir(parents=True, exist_ok=True)
     for item in cand_dir.iterdir():
-        if item.is_dir():
+        if item.is_dir() and item.name != phase_name and not item.name.startswith("."):
             target_sub = dest_dir / item.name
             if target_sub.exists():
                 shutil.rmtree(target_sub)
@@ -1456,10 +1500,21 @@ if __name__ == "__main__":
     parser.add_argument("--max-attempts", type=int, default=3, help="Intentos máximos por tarea (default N*=3)")
     parser.add_argument("--auto-commit", action="store_true", help="Hacer git commit automático de cada tarea aprobada")
     parser.add_argument("--archive-candidates", default=None, help="Nombre de fase para archivar candidatos en .ai/tasks/<fase>/candidates/")
+    parser.add_argument("--comparator", action="store_true", help="Generar/actualizar comparador_tripartito.html nivelado por función")
     args = parser.parse_args()
 
     plan_path = Path(args.plan).resolve()
     run_plan(plan_path, max_attempts=args.max_attempts, auto_commit=args.auto_commit, task_id_filter=args.task, force_dual=args.dual)
+
+    if args.dual or args.comparator:
+        try:
+            sys.path.insert(0, str(Path(__file__).parent.resolve()))
+            from generate_comparator_ui import build_comparator_from_plan
+            out_p = plan_path.parent / "comparador_tripartito.html"
+            build_comparator_from_plan(plan_path, [out_p])
+            log_msg(f"[COMPARATOR] Visualizador tripartito generado con éxito en: `{out_p}`")
+        except Exception as e:
+            log_msg(f"[WARN] No se pudo generar el comparador tripartito: {e}")
 
     if args.archive_candidates:
         plan_data = json.loads(plan_path.read_text(encoding="utf-8"))
