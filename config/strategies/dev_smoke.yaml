@@ -1,0 +1,51 @@
+# ============================================================================
+# FIXTURE DE SMOKE TEST. NO ES UNA ESTRATEGIA CANDIDATA.
+# ============================================================================
+# Existe para un solo proposito: ejercitar el stack de punta a punta
+# (YAML -> validacion -> arbol resuelto -> indicadores -> senales -> backtest)
+# y que un error de cableado rompa un test en vez de aparecer en produccion.
+#
+# Las reglas de aca estan elegidas para cubrir varios indicadores y dos
+# timeframes, NO porque tengan edge. Nadie corrio research sobre esta
+# combinacion. No copiarla como punto de partida de una estrategia real:
+# la estrategia real sale del proceso de research (superficie plana,
+# walk-forward, holdout), no de un archivo de ejemplo.
+# ============================================================================
+
+strategy_id: dev_smoke
+asset: BTC
+quote: USDT
+market: spot
+direction: long
+entry: single
+leverage: 1
+
+risk:
+  sl_pct: 0.05
+  tp_pct: 0.10
+
+buy:
+  rule: or
+  children:
+    - rule: and
+      children:
+        - rule: rsi_oversold
+          params: {timeframe: "1h", rsi_period: 14, rsi_os: 35}
+        - rule: macd_cross_up
+          params: {timeframe: "1h", macd_fast: 12, macd_slow: 26, macd_signal: 9}
+        - rule: ema_cross_up
+          params: {timeframe: "4h", ema_fast: 9, ema_slow: 21}
+    - rule: and
+      children:
+        - rule: psar_flip_bullish
+          params: {timeframe: "4h", psar_af_start: 0.02, psar_af_step: 0.02, psar_af_max: 0.2}
+        - rule: obv_rising
+          params: {timeframe: "4h", volume_period: 20, obv_rising_window: 3}
+
+sell:
+  rule: or
+  children:
+    - rule: psar_flip_bearish
+      params: {timeframe: "4h", psar_af_start: 0.02, psar_af_step: 0.02, psar_af_max: 0.2}
+    - rule: ema_cross_down
+      params: {timeframe: "4h", ema_fast: 9, ema_slow: 21}

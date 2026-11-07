@@ -1,0 +1,330 @@
+# Pre-registro del research exploratorio (EXPLORATORIO_DISENO.md, seccion 1, y
+# los umbrales de la seccion 5). Config versionada: es el UNICO lugar donde viven
+# familias, grillas, ventanas, costos y umbrales. Lo carga
+# src/sr_aurum/research/preregistro.py (load_preregistro), sin valores por
+# defecto en el codigo: una clave de mas, una que falta o una fecha sin zona UTC
+# explicita (sufijo Z) es error. El runner se niega a correr si este archivo
+# difiere de HEAD (seccion 3, "Orden").
+#
+# Un cambio a familias, grillas, ventanas o umbrales despues de la primera
+# corrida no cuenta como resultado: va a la Fase 6. Unica excepcion, escrita de
+# antemano: los umbrales se confirman o se cambian UNA vez en el paso 11c, sobre
+# series sinteticas y antes de cualquier dato real (A13).
+#
+# Fechas: todas UTC. Una ventana es el rango [inicio, fin) que se carga, warmup
+# incluido; `fin` nunca pasa el corte de config/research/holdout.yaml (el corte
+# vive ahi y en ningun otro lado: el cargador lo lee de ese archivo y rechaza
+# una ventana que lo cruce).
+
+# Fin de toda ventana de busqueda: el corte del holdout (1.1), exclusivo.
+fin: 2023-10-01T00:00:00Z
+
+# Costo por lado (1.5, S3): 0,10% de fee + 0,05% de slippage = 15 bps, en todo.
+# Sensibilidad a 30 bps por lado: el doble de cada parte. El motor solo usa la
+# suma (CostSpec.per_side); el reparto entre fee y slippage no cambia nada.
+costos:
+  base: {fee_pct: 0.0010, slippage_pct: 0.0005}
+  sensibilidad: {fee_pct: 0.0020, slippage_pct: 0.0010}
+
+# Umbrales de decision (seccion 5), con los nombres de decision.Thresholds.
+# Confirmados por Santi el 2026-10-08 con la calibracion del paso 11c: cambio
+# uno solo, la fraccion de meseta (era 0.5). No se vuelven a tocar.
+umbrales:
+  # Criterio 2 (meseta): las vecinas exigidas conservan al menos un cuarto del
+  # Calmar del centro.
+  plateau_fraction: 0.25
+  # Criterio 4 (muestra), en descubrimiento: 30 trades en tendencia (H1, H2) y
+  # 60 en momentum y reversion (H3, H4, H5), sobre los trades de la variante.
+  # H6 y H7 (enmienda de 0.1) son de tendencia: entradas nuevas con el valor de
+  # H1 y H2; no cambia ningun umbral.
+  min_trades: {H1: 30, H2: 30, H3: 60, H4: 60, H5: 60, H6: 30, H7: 30}
+  # Criterio 4, en verificacion: un tercio (10 y 20).
+  min_trades_verification: {H1: 10, H2: 10, H3: 20, H4: 20, H5: 20, H6: 10, H7: 10}
+  # Criterio 4, "lado no medible" en "largo y corto" (informativo): 10 trades.
+  min_side_trades: 10
+  # Criterio 5: 1 a 3 en al menos dos instrumentos medibles (en H1, el oro y
+  # la validacion cruzada; decision.py usa 1 instrumento en H1).
+  min_instruments: 2
+  # Criterio 6: costo de ruptura de al menos 30 bps por lado (el doble del
+  # asumido), como fraccion.
+  min_breakeven_cost: 0.003
+  # Criterio 5 de H1, primera cuenta: 60% o mas de las series que cuentan, con
+  # al menos 8.
+  crossval_series_fraction: 0.6
+  crossval_min_series: 8
+  # Criterio 5 de H1, segunda cuenta: las monedas son un voto; 60% o mas de los
+  # votos, con al menos 5.
+  crossval_votes_fraction: 0.6
+  crossval_min_votes: 5
+  # Chicas (seccion 5): una chica es medible con 20 trades (tendencia: H1, H2,
+  # H6 y H7) o 30 (resto).
+  min_trades_small: {H1: 20, H2: 20, H3: 30, H4: 30, H5: 30, H6: 20, H7: 20}
+
+# Instrumentos. serie_precio: "<venue>:<SYMBOL>" de market.db (spot,
+# usdm_perp) o "<source>:<symbol>" de external.db (stooq, fred). serie_funding:
+# "usdm_perp:<SYMBOL>" o null (los de no_funding). asset y quote: los de la
+# StrategySpec. market: el de la StrategySpec en cada variante (seccion 2, fila
+# Schema): cripto en el perpetuo en las dos (S15 a); oro y validacion cruzada,
+# sin perpetuo antes del corte, en spot en "solo largo" y en usdm_perp con
+# funding vacio en "largo y corto" (1.5). on_gap (1.5): los perpetuos no tienen
+# huecos (raise); PAXG spot, allow; SOL y XRP, allow por la regla de 1.3 para lo
+# nuevo; las series de external.db no pasan por la deteccion de huecos de 1m y
+# se registran como allow.
+instrumentos:
+  XAUUSD: {serie_precio: "stooq:XAUUSD", serie_funding: null, asset: XAU, quote: USD, market: {long: spot, both: usdm_perp}, on_gap: allow}
+  BTCUSDT: {serie_precio: "usdm_perp:BTCUSDT", serie_funding: "usdm_perp:BTCUSDT", asset: BTC, quote: USDT, market: {long: usdm_perp, both: usdm_perp}, on_gap: raise}
+  ETHUSDT: {serie_precio: "usdm_perp:ETHUSDT", serie_funding: "usdm_perp:ETHUSDT", asset: ETH, quote: USDT, market: {long: usdm_perp, both: usdm_perp}, on_gap: raise}
+  PAXGUSDT: {serie_precio: "spot:PAXGUSDT", serie_funding: null, asset: PAXG, quote: USDT, market: {long: spot, both: usdm_perp}, on_gap: allow}
+  SOLUSDT: {serie_precio: "usdm_perp:SOLUSDT", serie_funding: "usdm_perp:SOLUSDT", asset: SOL, quote: USDT, market: {long: usdm_perp, both: usdm_perp}, on_gap: allow}
+  XRPUSDT: {serie_precio: "usdm_perp:XRPUSDT", serie_funding: "usdm_perp:XRPUSDT", asset: XRP, quote: USDT, market: {long: usdm_perp, both: usdm_perp}, on_gap: allow}
+  # Validacion cruzada de H1 (1.5), lista cerrada de 13. Sin funding.
+  DCOILBRENTEU: {serie_precio: "fred:DCOILBRENTEU", serie_funding: null, asset: BRENT, quote: USD, market: {long: spot, both: usdm_perp}, on_gap: allow}
+  DHHNGSP: {serie_precio: "fred:DHHNGSP", serie_funding: null, asset: NATGAS, quote: USD, market: {long: spot, both: usdm_perp}, on_gap: allow}
+  DEXUSEU: {serie_precio: "fred:DEXUSEU", serie_funding: null, asset: EUR, quote: USD, market: {long: spot, both: usdm_perp}, on_gap: allow}
+  DEXJPUS: {serie_precio: "fred:DEXJPUS", serie_funding: null, asset: USD, quote: JPY, market: {long: spot, both: usdm_perp}, on_gap: allow}
+  DEXUSUK: {serie_precio: "fred:DEXUSUK", serie_funding: null, asset: GBP, quote: USD, market: {long: spot, both: usdm_perp}, on_gap: allow}
+  DTWEXBGS: {serie_precio: "fred:DTWEXBGS", serie_funding: null, asset: USDIDX, quote: USD, market: {long: spot, both: usdm_perp}, on_gap: allow}
+  DEXCAUS: {serie_precio: "fred:DEXCAUS", serie_funding: null, asset: USD, quote: CAD, market: {long: spot, both: usdm_perp}, on_gap: allow}
+  DEXSZUS: {serie_precio: "fred:DEXSZUS", serie_funding: null, asset: USD, quote: CHF, market: {long: spot, both: usdm_perp}, on_gap: allow}
+  NIKKEI225: {serie_precio: "fred:NIKKEI225", serie_funding: null, asset: NIKKEI225, quote: JPY, market: {long: spot, both: usdm_perp}, on_gap: allow}
+  NASDAQCOM: {serie_precio: "fred:NASDAQCOM", serie_funding: null, asset: NASDAQCOM, quote: USD, market: {long: spot, both: usdm_perp}, on_gap: allow}
+  ^DAX: {serie_precio: "stooq:^DAX", serie_funding: null, asset: DAX, quote: EUR, market: {long: spot, both: usdm_perp}, on_gap: allow}
+  ^FTM: {serie_precio: "stooq:^FTM", serie_funding: null, asset: FTM, quote: GBP, market: {long: spot, both: usdm_perp}, on_gap: allow}
+  XAGUSD: {serie_precio: "stooq:XAGUSD", serie_funding: null, asset: XAG, quote: USD, market: {long: spot, both: usdm_perp}, on_gap: allow}
+
+# Instrumentos que aceptan una serie de funding vacia (1.3, B2.2 con su
+# correccion): las de oro (XAUUSD y PAXG spot) y las 13 de validacion cruzada.
+# Tiene que coincidir con los instrumentos de serie_funding null.
+no_funding: [XAUUSD, PAXGUSDT, DCOILBRENTEU, DHHNGSP, DEXUSEU, DEXJPUS, DEXUSUK, DTWEXBGS, DEXCAUS, DEXSZUS, NIKKEI225, NASDAQCOM, ^DAX, ^FTM, XAGUSD]
+
+# Familias (1.2; H6 y H7 son de la enmienda v0.6, seccion 0.1), cada una en
+# dos variantes (A9): "long" (solo largo: los arboles de `largo`) y "both"
+# (largo y corto: `largo` y `corto`, el espejo).
+#
+# grilla: los ejes en el orden de la tabla de 1.2; los valores, en el orden de
+#   la grilla. Una celda es la tupla de valores en ese orden (plateau.Grid). Un
+#   eje compuesto (la terna del MACD de H3) es un solo valor; `campos` nombra
+#   sus partes para las plantillas.
+# Plantillas: un string "$X" es el valor del parametro (o campo) X; "100-$X"
+#   es 100 menos ese valor (el espejo del RSI de H4). Nada mas se interpreta.
+# busqueda: los instrumentos de busqueda en el orden de 1.3; el primero manda
+#   el corte interno (1.1).
+# corte_interno: 2/3 y 1/3 del tramo evaluable del primero (1.1, S11), comun a
+#   la familia. Descubrimiento: [carga, corte_interno) con trades desde
+#   `desde`. Verificacion: [carga, fin) con trades desde corte_interno; carga
+#   desde la primera vela, asi el warmup de toda celda queda adentro.
+# ventanas, por instrumento (tabla 1.3): carga = primera vela de la serie
+#   (BTC perp 2020-01-01, ETH perp 2020-09-01, PAXG spot 2020-08-28 12:00 por
+#   HUECOS.md; XAUUSD diario desde 1969-06-02 por external.yaml); desde =
+#   inicio evaluable = carga + warmup de la PEOR celda de la grilla, en velas.
+#   La tabla de 1.3 escribe estas horas como fecha; aca van exactas: con ellas
+#   las velas evaluables, de descubrimiento y de verificacion son las de la
+#   tabla (en XAUUSD, 1.600 y 8.168 barras diarias, contadas en la base).
+familias:
+  H1:
+    # Tendencia diaria por cruce de EMAs, siempre en el mercado. 12 celdas.
+    grilla:
+      - {nombre: F, valores: [1, 10, 20]}
+      - {nombre: S, valores: [50, 100, 150, 200]}
+    busqueda: [XAUUSD]
+    corte_interno: 2007-12-04T00:00:00Z
+    ventanas:
+      XAUUSD: {carga: 1969-06-02T00:00:00Z, desde: 1975-10-07T00:00:00Z}
+    riesgo: {}
+    largo:
+      abre: {rule: ema_cross_up, params: {timeframe: 1d, ema_fast: $F, ema_slow: $S}}
+      cierra: {rule: ema_cross_down, params: {timeframe: 1d, ema_fast: $F, ema_slow: $S}}
+    corto:
+      abre: {rule: ema_cross_down, params: {timeframe: 1d, ema_fast: $F, ema_slow: $S}}
+      cierra: {rule: ema_cross_up, params: {timeframe: 1d, ema_fast: $F, ema_slow: $S}}
+
+  H2:
+    # Tendencia con filtro ADX y stop fijo. 27 celdas.
+    grilla:
+      - {nombre: N, valores: [30, 60, 120]}
+      - {nombre: T, valores: [20, 25, 30]}
+      - {nombre: S, valores: [0.05, 0.08, 0.12]}
+    busqueda: [BTCUSDT, ETHUSDT, PAXGUSDT]
+    corte_interno: 2022-08-24T00:00:00Z
+    ventanas:
+      BTCUSDT: {carga: 2020-01-01T00:00:00Z, desde: 2020-06-09T00:00:00Z}
+      ETHUSDT: {carga: 2020-09-01T00:00:00Z, desde: 2021-02-08T00:00:00Z}
+      PAXGUSDT: {carga: 2020-08-28T12:00:00Z, desde: 2021-02-04T12:00:00Z}
+    riesgo: {sl_pct: $S}
+    largo:
+      abre:
+        rule: and
+        children:
+          - {rule: ema_trend, params: {timeframe: 4h, ema_period: $N}}
+          - {rule: adx_strong_trend, params: {timeframe: 4h, adx_period: 14, adx_trend_threshold: $T}}
+      cierra: {rule: ema_cross_down, params: {timeframe: 4h, ema_fast: 1, ema_slow: $N}}
+    corto:
+      abre:
+        rule: and
+        children:
+          - {rule: ema_trend_down, params: {timeframe: 4h, ema_period: $N}}
+          - {rule: adx_strong_trend, params: {timeframe: 4h, adx_period: 14, adx_trend_threshold: $T}}
+      cierra: {rule: ema_cross_up, params: {timeframe: 4h, ema_fast: 1, ema_slow: $N}}
+
+  H3:
+    # Momentum MACD con filtro diario (MTF). 9 celdas.
+    grilla:
+      - {nombre: fsg, campos: [f, s, g], valores: [[8, 17, 9], [12, 26, 9], [24, 52, 18]]}
+      - {nombre: P, valores: [20, 50, 100]}
+    busqueda: [BTCUSDT, ETHUSDT]
+    corte_interno: 2022-08-05T16:00:00Z
+    ventanas:
+      BTCUSDT: {carga: 2020-01-01T00:00:00Z, desde: 2020-04-15T00:00:00Z}
+      ETHUSDT: {carga: 2020-09-01T00:00:00Z, desde: 2020-12-15T00:00:00Z}
+    riesgo: {}
+    largo:
+      abre:
+        rule: and
+        children:
+          - {rule: macd_cross_up, params: {timeframe: 4h, macd_fast: $f, macd_slow: $s, macd_signal: $g}}
+          - {rule: sma_above, params: {timeframe: 1d, sma_period: $P}}
+      cierra: {rule: macd_cross_down, params: {timeframe: 4h, macd_fast: $f, macd_slow: $s, macd_signal: $g}}
+    corto:
+      abre:
+        rule: and
+        children:
+          - {rule: macd_cross_down, params: {timeframe: 4h, macd_fast: $f, macd_slow: $s, macd_signal: $g}}
+          - {rule: sma_below, params: {timeframe: 1d, sma_period: $P}}
+      cierra: {rule: macd_cross_up, params: {timeframe: 4h, macd_fast: $f, macd_slow: $s, macd_signal: $g}}
+
+  H4:
+    # Reversion RSI con filtro diario (MTF). 27 celdas.
+    grilla:
+      - {nombre: R, valores: [7, 10, 14]}
+      - {nombre: O, valores: [25, 30, 35]}
+      - {nombre: S, valores: [0.03, 0.05, 0.08]}
+    busqueda: [BTCUSDT, ETHUSDT]
+    corte_interno: 2022-07-18T16:00:00Z
+    ventanas:
+      BTCUSDT: {carga: 2020-01-01T00:00:00Z, desde: 2020-02-21T00:00:00Z}
+      ETHUSDT: {carga: 2020-09-01T00:00:00Z, desde: 2020-10-22T00:00:00Z}
+    riesgo: {sl_pct: $S}
+    largo:
+      abre:
+        rule: and
+        children:
+          - {rule: rsi_oversold_reversal, params: {timeframe: 1h, rsi_period: $R, rsi_os: $O}}
+          - {rule: sma_above, params: {timeframe: 1d, sma_period: 50}}
+      cierra: {rule: rsi_overbought, params: {timeframe: 1h, rsi_period: $R, rsi_ob: 60}}
+    corto:
+      abre:
+        rule: and
+        children:
+          - {rule: rsi_overbought_reversal, params: {timeframe: 1h, rsi_period: $R, rsi_ob: 100-$O}}
+          - {rule: sma_below, params: {timeframe: 1d, sma_period: 50}}
+      cierra: {rule: rsi_oversold, params: {timeframe: 1h, rsi_period: $R, rsi_os: 40}}
+
+  H5:
+    # Reversion a la banda de Bollinger. 27 celdas.
+    grilla:
+      - {nombre: B, valores: [20, 40, 80]}
+      - {nombre: K, valores: [2.0, 2.5, 3.0]}
+      - {nombre: S, valores: [0.03, 0.05, 0.08]}
+    busqueda: [BTCUSDT, ETHUSDT]
+    corte_interno: 2022-07-02T19:00:00Z
+    ventanas:
+      BTCUSDT: {carga: 2020-01-01T00:00:00Z, desde: 2020-01-04T09:00:00Z}
+      ETHUSDT: {carga: 2020-09-01T00:00:00Z, desde: 2020-09-04T09:00:00Z}
+    riesgo: {sl_pct: $S}
+    largo:
+      abre: {rule: bb_lower, params: {timeframe: 1h, bb_period: $B, bb_std: $K}}
+      cierra: {rule: sma_cross_up, params: {timeframe: 1h, sma_period: $B}}
+    corto:
+      abre: {rule: bb_upper, params: {timeframe: 1h, bb_period: $B, bb_std: $K}}
+      cierra: {rule: sma_cross_down, params: {timeframe: 1h, sma_period: $B}}
+
+  H6:
+    # Tendencia con dos medias, 1h (enmienda v0.6, seccion 0.1). 9 celdas. Sin
+    # stop. La entrada pide tambien la EMA de R (la de la salida): asi entrada
+    # y salida nunca valen a la vez. Ventanas: la tabla de 0.1; el warmup de la
+    # peor celda son 3.600 velas de 1h (8 x 450, la EMA).
+    grilla:
+      - {nombre: R, valores: [200, 300, 450]}
+      - {nombre: L, valores: [700, 1000, 1500]}
+    busqueda: [BTCUSDT, ETHUSDT]
+    corte_interno: 2022-08-20T16:00:00Z
+    ventanas:
+      BTCUSDT: {carga: 2020-01-01T00:00:00Z, desde: 2020-05-30T00:00:00Z}
+      ETHUSDT: {carga: 2020-09-01T00:00:00Z, desde: 2021-01-29T00:00:00Z}
+    riesgo: {}
+    largo:
+      abre:
+        rule: and
+        children:
+          - {rule: sma_above, params: {timeframe: 1h, sma_period: $R}}
+          - {rule: sma_above, params: {timeframe: 1h, sma_period: $L}}
+          - {rule: ema_trend, params: {timeframe: 1h, ema_period: $R}}
+      cierra: {rule: ema_trend_down, params: {timeframe: 1h, ema_period: $R}}
+    corto:
+      abre:
+        rule: and
+        children:
+          - {rule: sma_below, params: {timeframe: 1h, sma_period: $R}}
+          - {rule: sma_below, params: {timeframe: 1h, sma_period: $L}}
+          - {rule: ema_trend_down, params: {timeframe: 1h, ema_period: $R}}
+      cierra: {rule: ema_trend, params: {timeframe: 1h, ema_period: $R}}
+
+  H7:
+    # Cruce de medias en cripto, 4h, siempre en el mercado (enmienda v0.6,
+    # seccion 0.1). 9 celdas. Sin stop. Es H1 en velas de 4h: F=1 es el cierre.
+    # "Siempre en el mercado" solo en "largo y corto", y desde el primer cruce.
+    # Ventanas: la tabla de 0.1; el warmup de la peor celda son 1.200 velas de
+    # 4h (8 x 150).
+    grilla:
+      - {nombre: F, valores: [1, 10, 20]}
+      - {nombre: S, valores: [50, 100, 150]}
+    busqueda: [BTCUSDT, ETHUSDT]
+    corte_interno: 2022-09-06T08:00:00Z
+    ventanas:
+      BTCUSDT: {carga: 2020-01-01T00:00:00Z, desde: 2020-07-19T00:00:00Z}
+      ETHUSDT: {carga: 2020-09-01T00:00:00Z, desde: 2021-03-20T00:00:00Z}
+    riesgo: {}
+    largo:
+      abre: {rule: ema_cross_up, params: {timeframe: 4h, ema_fast: $F, ema_slow: $S}}
+      cierra: {rule: ema_cross_down, params: {timeframe: 4h, ema_fast: $F, ema_slow: $S}}
+    corto:
+      abre: {rule: ema_cross_down, params: {timeframe: 4h, ema_fast: $F, ema_slow: $S}}
+      cierra: {rule: ema_cross_up, params: {timeframe: 4h, ema_fast: $F, ema_slow: $S}}
+
+# Chicas (1.3, A3): SOL y XRP perp, cada variante que paso en las grandes con su
+# centro. Una sola ventana, sin particion: [inicio, fin), con trades desde
+# inicio + el warmup del centro (en velas; el perpetuo no tiene huecos).
+#
+# `inicio` de cada una = max(since de universe.yaml, primera vela, primer evento
+# de funding), con la regla de 1.3 (paso 10, segundo commit; Santi bajo la
+# historia el 2026-10-08). Las tres fechas coinciden en las dos: SOL perp,
+# since 2021-03-01, primera vela y primer evento de funding 2021-03-01 00:00;
+# XRP perp, 2020-09-01 en los tres. El `since` no se mueve despues del paso 3.
+chicas:
+  instrumentos: [SOLUSDT, XRPUSDT]
+  inicio:
+    SOLUSDT: 2021-03-01T00:00:00Z
+    XRPUSDT: 2020-09-01T00:00:00Z
+
+# Validacion cruzada de H1 (1.5, criterio 5): cada variante de H1 que paso en
+# el oro, con su centro, sin funding, sobre la lista cerrada de 13 series.
+# min_trades: una serie cuenta con al menos 20 trades (1.5; la seccion 5 lo
+# referencia en su punto 6). monedas: las seis series de monedas del bloque
+# "Monedas" de external.yaml, que en la segunda cuenta son un solo voto (con el
+# resto, 8 votos como maximo).
+#
+# carga: una sola fecha, anterior a toda serie, para las 13. 1.1 pide una sola
+# ventana desde la primera barra de cada serie mas el warmup del centro; en
+# estas series diarias de dias habiles ese warmup en barras no se traduce a una
+# fecha sin mirar la serie, y depende del centro (paso 14a). Por eso aca se fija
+# la regla, no la fecha (opcion A de Santi, paso 10b): cada corrida carga
+# [carga, fin), la serie entera hasta el corte (la primera barra real la da la
+# serie), y opera desde la barra numero warmup_bars (contando desde 0) de lo
+# cargado en la vela base, con warmup_bars = el warmup del centro en velas de
+# la base (en H1, todo 1d). Lo resuelve el codigo que corre, una sola vez.
+validacion_cruzada:
+  familia: H1
+  min_trades: 20
+  series: [DCOILBRENTEU, DHHNGSP, DEXUSEU, DEXJPUS, DEXUSUK, DTWEXBGS, DEXCAUS, DEXSZUS, NIKKEI225, NASDAQCOM, ^DAX, ^FTM, XAGUSD]
+  monedas: [DEXUSEU, DEXJPUS, DEXUSUK, DTWEXBGS, DEXCAUS, DEXSZUS]
+  carga: 1900-01-01T00:00:00Z

@@ -1,0 +1,4 @@
+# Finales de linea deterministas: CI corre en Linux, el desarrollo en Windows.
+# Sin esto, los fixtures de paridad pueden diferir entre plataformas.
+* text=auto eol=lf
+*.csv text eol=lf

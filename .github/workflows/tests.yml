@@ -1,0 +1,60 @@
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: requirements.lock
+
+      # Se instala desde el lock, no desde pyproject: CI tiene que correr
+      # contra las mismas versiones exactas que la maquina de desarrollo.
+      # Una suite verde con otras versiones no prueba lo mismo.
+      - name: Instalar dependencias (lock)
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.lock
+          pip install -e . --no-deps
+
+      - name: Lint
+        run: ruff check .
+
+      - name: Formato
+        run: ruff format --check .
+
+      - name: Tests
+        run: pytest -p no:cacheprovider
+
+      # El guard contra look-ahead es la razon de ser de la suite. Si alguna
+      # vez queda vacio por un error de registro de plugins, los tests
+      # parametrizados pasarian sin ejecutar nada.
+      - name: Verificar que el guard anti look-ahead no este vacio
+        run: pytest tests/test_truncation_invariance.py -p no:cacheprovider -q
+
+      # .env y .env.* en cualquier carpeta, menos .env.example (plantilla sin
+      # valores); bases SQLite con sus archivos de WAL y journal; claves.
+      # tests/test_data_timeframes.py prueba estos dos patrones.
+      - name: Verificar que no haya secretos ni bases de datos versionadas
+        run: |
+          if git ls-files | grep -Ev '(^|/)\.env\.example$' | grep -E '\.(db|db-wal|db-shm|db-journal|sqlite3?|key|pem)$|(^|/)\.env(\..+)?$'; then
+            echo "::error::Hay archivos sensibles versionados"
+            exit 1
+          fi
+          echo "OK: sin .db, .env ni claves en el indice de git"

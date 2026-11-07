@@ -1,0 +1,54 @@
+# === SECRETOS — critico ===
+.env
+.env.*
+!.env.example
+secrets/
+*.key
+*.pem
+
+# === Estado local: bases de datos ===
+# Ninguna .db entra a git. El estado es local y reconstruible; ademas
+# guarda credenciales y PnL real.
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+*.sqlite
+*.sqlite3
+# Dumps crudos de Binance y sus checksums, tambien fuera de /data/ (un --raw
+# apuntado a otra carpeta del repo). Datos publicos, pero no van a git.
+*.zip
+*.CHECKSUM
+# Anclado a la raiz: sin la barra inicial ignora tambien src/sr_aurum/data/.
+/data/
+
+# === Entornos ===
+.venv/
+venv/
+env/
+
+# === Python ===
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+
+# === Herramientas ===
+.pytest_cache/
+.hypothesis/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# === Sistema operativo / editor ===
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# === Relevo local del orquestador ===
+# Lo escribe el skill relevo-orquestador y no se commitea. Ignorado para que el
+# runner del exploratorio, que exige el arbol limpio, no lo vea como suciedad.
+# PROMPT_RELEVO_NUBE.md si esta versionado: no lo alcanza esta regla.
+/PROMPT_RELEVO.md

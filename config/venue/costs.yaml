@@ -1,0 +1,66 @@
+# Escenarios de costos (FASE_2_DISENO.md, D13 y 4.4). La carga
+# src/sr_aurum/venue/cost.py (load_cost_scenarios): claves conocidas, numeros
+# entre comillas (Decimal por texto), un valor para cada mercado (spot y
+# usdm_perp), fee_asset en su catalogo (usdm_perp solo quote, D11).
+#
+# Tasas: fraccion del nocional. slippage_bps: puntos basicos, solo ordenes de
+# mercado (D4.1). Quien paga funding no es del escenario: lo dice el mercado y
+# la corrida nombra los perpetuos sin funding (D24).
+#
+# Excepcion por par (overrides): pisa maker, taker y/o slippage_bps de un
+# (mercado, simbolo); nunca fee_asset, que es del mercado. Una excepcion sobre
+# un instrumento que no esta en el SpecBook de la corrida es error al armarla
+# (cost.check_overrides). La de PAXGUSDC solo rige en una corrida con cuenta
+# en USDC (D13); esta para dejar escrita la tabla.
+#
+# as_of es la fecha de la tabla. En exploratorio y sensibilidad, la del
+# pre-registro (config/research/exploratorio.yaml, 2026-10-08); en
+# reproduccion, la del diseño aprobado (2026-10-14).
+
+scenarios:
+  exploratorio:          # el de config/research/exploratorio.yaml, costos.base
+    as_of: 2026-10-08
+    source: "config/research/exploratorio.yaml, costos.base"
+    markets:
+      spot:      {maker: "0.0010", taker: "0.0010", fee_asset: quote, slippage_bps: "5"}
+      usdm_perp: {maker: "0.0010", taker: "0.0010", fee_asset: quote, slippage_bps: "5"}
+
+  sensibilidad:          # costos.sensibilidad
+    as_of: 2026-10-08
+    source: "config/research/exploratorio.yaml, costos.sensibilidad"
+    markets:
+      spot:      {maker: "0.0020", taker: "0.0020", fee_asset: quote, slippage_bps: "10"}
+      usdm_perp: {maker: "0.0020", taker: "0.0020", fee_asset: quote, slippage_bps: "10"}
+
+  reproduccion:          # para comparar contra el motor semilla (seccion 6.3): todo el costo como comision, sin slippage
+    as_of: 2026-10-14
+    source: "seccion 6.3 del diseño de la Fase 2"
+    markets:
+      spot:      {maker: "0.0015", taker: "0.0015", fee_asset: quote, slippage_bps: "0"}
+      usdm_perp: {maker: "0.0015", taker: "0.0015", fee_asset: quote, slippage_bps: "0"}
+
+  binance_2026_10_bnb:   # lo que paga hoy la cuenta de Santi: VIP 0, comisiones con BNB
+    as_of: 2026-10-09
+    source: "capturas de la cuenta de Santi del 2026-10-09 (fuera de git)"
+    declares:
+      - "descuento por BNB cobrado en la moneda de la cuenta: no se modela la tenencia de BNB ni su precio"
+      - "comisiones de 2026 aplicadas a toda la historia"
+      - "slippage de 5 puntos basicos, el del exploratorio 1; el de PAXG se afina en el research"
+    markets:
+      spot:      {maker: "0.00075", taker: "0.00075", fee_asset: quote, slippage_bps: "5"}
+      usdm_perp: {maker: "0.00018", taker: "0.00045", fee_asset: quote, slippage_bps: "5"}
+    overrides:           # excepcion por par sobre el valor del mercado: comision y/o slippage
+      - {market: spot, symbol: PAXGUSDC, taker: "0.0007125"}
+      # - {market: spot, symbol: PAXGUSDT, slippage_bps: "..."}   # un slippage propio de PAXG entraria asi
+
+  binance_2026_10_sin_bnb:
+    as_of: 2026-10-09
+    source: "capturas de la cuenta de Santi del 2026-10-09 (fuera de git)"
+    declares:
+      - "comisiones de 2026 aplicadas a toda la historia"
+      - "slippage de 5 puntos basicos, el del exploratorio 1; el de PAXG se afina en el research"
+    markets:
+      spot:      {maker: "0.0010", taker: "0.0010", fee_asset: received, slippage_bps: "5"}
+      usdm_perp: {maker: "0.0002", taker: "0.0005", fee_asset: quote, slippage_bps: "5"}
+    overrides:
+      - {market: spot, symbol: PAXGUSDC, taker: "0.00095"}

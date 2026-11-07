@@ -1,0 +1,85 @@
+# Sello del holdout del research exploratorio (EXPLORATORIO_DISENO.md, seccion 3).
+# Config versionada: mover el corte rompe tests/test_holdout_seal.py y se ve en
+# el diff. El runner se niega a correr si este archivo difiere de HEAD.
+#
+# cutoff: corte EXCLUSIVO para toda serie de market.db (velas y funding) y de
+#   external.db. Fecha y hora con zona UTC explicita (sufijo Z): sin zona, o
+#   con otra zona, la carga falla. No hay valor por defecto en el codigo.
+#   Una vela vale si CIERRA en el corte o antes (la 1d del 2023-09-30 si, la
+#   del 2023-10-01 no); un evento de funding vale si es anterior al corte.
+# applies_to: all. No hay excepciones ni segundo corte (seccion 1.1).
+#
+# known_exposure: recortes de datos posteriores al corte que YA estan en git.
+#   No se borran: fijan los peores casos de warmup y los tests de resampleo y
+#   de referencia. Tienen que coincidir con los recortes posteriores al corte
+#   que listan tests/fixtures/binance/sources.json y warmup_sources.json:
+#   sumar uno sin declararlo rompe el test (6).
+#   path: el archivo en git. listed_in: el JSON de procedencia. keys: sus
+#   claves en ese JSON. first y last: primera y ultima apertura del recorte
+#   (UTC). reason: para que esta.
+# known_exposure_docs: exposicion que no figura en esos JSON (el test (6) no
+#   la compara). Microestructura e indicadores, no retornos.
+#
+# Nada de esto se usa para elegir parametros: queda para el registro de F6.3 y
+# se declara en RESULTADO_EXPLORATORIO.md (seccion 7, fila 4).
+
+cutoff: 2023-10-01T00:00:00Z
+applies_to: all
+
+known_exposure:
+  - path: tests/fixtures/binance/BTCUSDT-1h-reference.csv
+    listed_in: sources.json
+    keys: [BTCUSDT-1h-2024-01.zip, BTCUSDT-1h-2024-02.zip, BTCUSDT-1h-2024-03.zip]
+    first: 2024-01-01
+    last: 2024-03-24
+    reason: "BTCUSDT spot 1h, 2000 velas: tramo real de la referencia externa contra TA-Lib (F1.10, tests/fixtures/reference/generate.py)"
+  - path: tests/fixtures/binance/BTCUSDT-1m-slice.csv
+    listed_in: sources.json
+    keys: [BTCUSDT-1m-2024-03-14.zip, BTCUSDT-1m-2024-03-15.zip, BTCUSDT-1m-2024-03-16.zip]
+    first: 2024-03-14
+    last: 2024-03-16
+    reason: "BTCUSDT spot 1m, 2880 velas: entrada del test exacto de resampleo contra Binance (F1.5, make_resample_fixture.py)"
+  - path: tests/fixtures/binance/BTCUSDT-1h-slice.csv
+    listed_in: sources.json
+    keys: [BTCUSDT-1h-2024-03-14.zip, BTCUSDT-1h-2024-03-15.zip, BTCUSDT-1h-2024-03-16.zip]
+    first: 2024-03-14
+    last: 2024-03-16
+    reason: "BTCUSDT spot 1h: referencia del test exacto de resampleo contra Binance (F1.5)"
+  - path: tests/fixtures/binance/BTCUSDT-4h-slice.csv
+    listed_in: sources.json
+    keys: [BTCUSDT-4h-2024-03-14.zip, BTCUSDT-4h-2024-03-15.zip, BTCUSDT-4h-2024-03-16.zip]
+    first: 2024-03-14
+    last: 2024-03-16
+    reason: "BTCUSDT spot 4h: referencia del test exacto de resampleo contra Binance (F1.5)"
+  - path: tests/fixtures/binance/BTCUSDT-1d-slice.csv
+    listed_in: sources.json
+    keys: [BTCUSDT-1d-2024-03-14.zip, BTCUSDT-1d-2024-03-15.zip, BTCUSDT-1d-2024-03-16.zip]
+    first: 2024-03-14
+    last: 2024-03-16
+    reason: "BTCUSDT spot 1d: referencia del test exacto de resampleo contra Binance (F1.5)"
+  - path: tests/fixtures/binance/warmup-spot-XRPUSDT-1d-2025-01-12.csv
+    listed_in: warmup_sources.json
+    keys: [warmup-spot-XRPUSDT-1d-2025-01-12.csv]
+    first: 2023-05-23
+    last: 2026-08-11
+    reason: "XRPUSDT spot 1d, 1177 velas: fija el peor inicio real del warmup del MACD (test_warmup_sufficiency.py)"
+  - path: tests/fixtures/binance/warmup-spot-PAXGUSDT-1h-2024-04-13.csv
+    listed_in: warmup_sources.json
+    keys: [warmup-spot-PAXGUSDT-1h-2024-04-13.csv]
+    first: 2024-03-19
+    last: 2024-05-08
+    reason: "PAXGUSDT spot 1h, 1197 velas: fija los peores inicios reales del warmup del ATR y del SRSI (test_warmup_sufficiency.py)"
+  - path: tests/fixtures/binance/warmup-spot-PAXGUSDT-1h-2025-10-17.csv
+    listed_in: warmup_sources.json
+    keys: [warmup-spot-PAXGUSDT-1h-2025-10-17.csv]
+    first: 2025-09-22
+    last: 2025-11-11
+    reason: "PAXGUSDT spot 1h, 1210 velas: fija el peor inicio real del warmup del ADX (test_warmup_sufficiency.py)"
+
+known_exposure_docs:
+  - path: tests/fixtures/reference/btcusdt_1h
+    reason: "Indicadores de TA-Lib sobre BTCUSDT spot 1h de 2024-01 a 2024-03 (el tramo de BTCUSDT-1h-reference.csv); ahi entra sma.csv (paso 4)"
+  - path: docs/research/RESULTADO_PAXG.md
+    reason: "Mediciones de PAXG (premio, spread, USDT/USDC, fin de semana) sobre datos hasta 2026-10: microestructura, no retornos"
+  - path: docs/research/REFERENCIA_INDICADORES.md
+    reason: "Warmups medidos con el store real: los peores casos caen en 2024 y 2025. Indicadores, no retornos"
