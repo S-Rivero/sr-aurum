@@ -247,6 +247,16 @@ func (t Timestamp) Raw() int64 {
 	return int64(t)
 }
 
+// Add suma una duración en milisegundos a la marca temporal.
+func (t Timestamp) Add(ms int64) Timestamp {
+	return t + Timestamp(ms)
+}
+
+// Sub calcula la diferencia en milisegundos entre dos marcas temporales (t - other).
+func (t Timestamp) Sub(other Timestamp) int64 {
+	return int64(t - other)
+}
+
 // --- Métodos para Rate ---
 
 func (r Rate) Raw() int64 {
