@@ -10,6 +10,7 @@ secrets/
 # Ninguna .db entra a git. El estado es local y reconstruible; ademas
 # guarda credenciales y PnL real.
 *.db
+*.db.bak*
 *.db-wal
 *.db-shm
 *.db-journal
@@ -21,6 +22,7 @@ secrets/
 *.CHECKSUM
 # Anclado a la raiz: sin la barra inicial ignora tambien src/sr_aurum/data/.
 /data/
+/z_legacy_python/data/
 
 # === Entornos ===
 .venv/
@@ -35,11 +37,11 @@ build/
 dist/
 
 # === Herramientas ===
-.pytest_cache/
-.hypothesis/
-.ruff_cache/
-.coverage
-htmlcov/
+*.pytest_cache/
+*.hypothesis/
+*.ruff_cache/
+*.coverage
+*htmlcov/
 
 # === Sistema operativo / editor ===
 .DS_Store
@@ -52,3 +54,14 @@ Thumbs.db
 # runner del exploratorio, que exige el arbol limpio, no lo vea como suciedad.
 # PROMPT_RELEVO_NUBE.md si esta versionado: no lo alcanza esta regla.
 /PROMPT_RELEVO.md
+
+# Logs de ejecucion local y binarios
+*.log
+.local_logs/
+.ai/candidates/
+*.exe
+
+# Herramientas y checks locales temporales
+/atomic_local_kit/
+/docs/CIERRE_FASE_1.md
+

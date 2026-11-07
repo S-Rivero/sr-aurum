@@ -1,0 +1,62 @@
+{
+  "errors": {
+    "proposito": "Errores Estáticos",
+    "cuando_usar": "Errores centinela constantes (`errors.New(\"...\")`)",
+    "prohibido": "No usar `fmt.Errorf` si el mensaje no tiene variables"
+  },
+  "fmt": {
+    "proposito": "Errores con Formato",
+    "cuando_usar": "Errores dinámicos con `%w`, `%s`, `%d` (`fmt.Errorf`)",
+    "prohibido": "github.com/pkg/errors"
+  },
+  "math\"`, `\"math/bits": {
+    "proposito": "Aritmética y Números",
+    "cuando_usar": "Constantes (`math.MaxInt64`), registros de 128 bits",
+    "prohibido": "Paquetes matemáticos de floats externos"
+  },
+  "strings\"`, `\"strconv": {
+    "proposito": "Strings y Conversión",
+    "cuando_usar": "Normalización (`ToLower`, `TrimSpace`), enteros a string",
+    "prohibido": "Regex (`regexp`) en el hot-path"
+  },
+  "time": {
+    "proposito": "Fechas y Tiempos",
+    "cuando_usar": "Pausas, duraciones (`time.Duration`), ticks",
+    "prohibido": "Paquetes de fechas externos (`jinzhu/now`, etc.)"
+  },
+  "context\"`, `\"sync": {
+    "proposito": "Concurrencia y Control",
+    "cuando_usar": "Cancelación de queries (`ctx`), mutexes",
+    "prohibido": "Canales sin buffer en bucles de alto throughput"
+  },
+  "database/sql": {
+    "proposito": "Base de Datos",
+    "cuando_usar": "Conexiones, queries, transacciones",
+    "prohibido": "ORMs (`gorm`, `sqlx`, `ent`)"
+  },
+  "_ \"github.com/mattn/go-sqlite3\"": {
+    "proposito": "Driver SQLite",
+    "cuando_usar": "Registro CGO del driver (SÓLO en `conn.go`)",
+    "prohibido": "Importar drivers directos en repositorios"
+  },
+  "iter": {
+    "proposito": "Streams (Go 1.23)",
+    "cuando_usar": "Iteradores secuenciales de bajo consumo de RAM (`iter.Seq2`)",
+    "prohibido": "Canales Go para streaming de base de datos"
+  },
+  "gopkg.in/yaml.v3": {
+    "proposito": "Serialización YAML",
+    "cuando_usar": "Lectura de archivos `.yaml` de configuración",
+    "prohibido": "`\"gopkg.in/yaml.v2\"`, paquetes no oficiales"
+  },
+  "encoding/json": {
+    "proposito": "Serialización JSON",
+    "cuando_usar": "Payloads JSON de exchanges",
+    "prohibido": "github.com/json-iterator/go"
+  },
+  "testing\"`, `\"os\"`, `\"path/filepath": {
+    "proposito": "Testing y Rutas",
+    "cuando_usar": "Suites unitarias y resolución portable de paths",
+    "prohibido": "Suites externas pesadas (`testify`, `gocheck`)"
+  }
+}

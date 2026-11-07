@@ -1,0 +1,54 @@
+{
+  "timezone": "UTC",
+  "serverTime": 1791504000000,
+  "futuresType": "U_MARGINED",
+  "rateLimits": [],
+  "exchangeFilters": [],
+  "assets": [{"asset": "USDT", "marginAvailable": true, "autoAssetExchange": "-10000"}],
+  "symbols": [
+    {
+      "symbol": "BTCUSDT",
+      "pair": "BTCUSDT",
+      "contractType": "PERPETUAL",
+      "status": "TRADING",
+      "baseAsset": "BTC",
+      "quoteAsset": "USDT",
+      "marginAsset": "USDT",
+      "pricePrecision": 2,
+      "quantityPrecision": 3,
+      "baseAssetPrecision": 8,
+      "quotePrecision": 8,
+      "filters": [
+        {"filterType": "PRICE_FILTER", "minPrice": "556.80", "maxPrice": "4529764", "tickSize": "0.10"},
+        {"filterType": "LOT_SIZE", "stepSize": "0.001", "maxQty": "1000", "minQty": "0.001"},
+        {"filterType": "MARKET_LOT_SIZE", "stepSize": "0.001", "maxQty": "120", "minQty": "0.001"},
+        {"filterType": "MAX_NUM_ORDERS", "limit": 200},
+        {"filterType": "MAX_NUM_ALGO_ORDERS", "limit": 10},
+        {"filterType": "MIN_NOTIONAL", "notional": "100"},
+        {"filterType": "PERCENT_PRICE", "multiplierUp": "1.0500", "multiplierDown": "0.9500", "multiplierDecimal": "4"}
+      ],
+      "orderTypes": ["LIMIT", "MARKET", "STOP", "STOP_MARKET", "TAKE_PROFIT", "TAKE_PROFIT_MARKET", "TRAILING_STOP_MARKET"],
+      "timeInForce": ["GTC", "IOC", "FOK", "GTX", "GTD"]
+    },
+    {
+      "symbol": "DOGEUSDT",
+      "pair": "DOGEUSDT",
+      "contractType": "PERPETUAL",
+      "status": "TRADING",
+      "baseAsset": "DOGE",
+      "quoteAsset": "USDT",
+      "marginAsset": "USDT",
+      "pricePrecision": 6,
+      "quantityPrecision": 0,
+      "baseAssetPrecision": 8,
+      "quotePrecision": 8,
+      "filters": [
+        {"filterType": "PRICE_FILTER", "minPrice": "0.002440", "maxPrice": "30", "tickSize": "0.000010"},
+        {"filterType": "LOT_SIZE", "stepSize": "1", "maxQty": "50000000", "minQty": "1"},
+        {"filterType": "MIN_NOTIONAL", "notional": "5"}
+      ],
+      "orderTypes": ["LIMIT", "MARKET", "STOP_MARKET", "TRAILING_STOP_MARKET"],
+      "timeInForce": ["GTC", "IOC"]
+    }
+  ]
+}

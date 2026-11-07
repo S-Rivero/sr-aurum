@@ -1,0 +1,14 @@
+{
+  "roots": [
+    "sr_aurum_proto"
+  ],
+  "packages": [
+    {
+      "name": "sr_aurum_proto",
+      "version": "0.1.0",
+      "dependencies": [],
+      "devDependencies": []
+    }
+  ],
+  "configVersion": 1
+}
