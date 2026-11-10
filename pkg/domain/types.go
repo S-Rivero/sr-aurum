@@ -17,6 +17,37 @@ import (
 const Scale int64 = 100_000_000
 const scaleFloat float64 = 100_000_000.0
 
+// MinuteInMs representa la duración exacta de 1 minuto en milisegundos (60.000 ms).
+const MinuteInMs int64 = 60_000
+
+// BpsScale representa el denominador de puntos básicos (10.000 bps = 100%).
+const BpsScale int64 = 10_000
+
+// Side representa la dirección de una orden o posición (Long o Short).
+type Side uint8
+
+const (
+	SideLong Side = iota + 1
+	SideShort
+)
+
+// String devuelve la representación textual de Side ("LONG", "SHORT" o "UNKNOWN").
+func (s Side) String() string {
+	switch s {
+	case SideLong:
+		return "LONG"
+	case SideShort:
+		return "SHORT"
+	default:
+		return "UNKNOWN"
+	}
+}
+
+// IsValid verifica si Side es SideLong o SideShort.
+func (s Side) IsValid() bool {
+	return s == SideLong || s == SideShort
+}
+
 // ============================================================================
 // 1. TIPOS MONETARIOS Y NUMÉRICOS CENTRALIZADOS (Requisitos 2a, 2b y 2c)
 // ============================================================================
@@ -191,6 +222,35 @@ func (p Price) Mul(q Qty) Amount {
 	return Amount(MulDiv(int64(p), int64(q), Scale))
 }
 
+// QuantizeFloor redondea el precio hacia abajo al múltiplo exacto de tickSize.
+// Si tickSize <= 0, retorna el precio sin cambios.
+func (p Price) QuantizeFloor(tickSize Price) Price {
+	if tickSize <= 0 {
+		return p
+	}
+	rem := p % tickSize
+	if rem < 0 {
+		rem += tickSize
+	}
+	return p - rem
+}
+
+// QuantizeCeil redondea el precio hacia arriba al múltiplo exacto de tickSize.
+// Si tickSize <= 0, retorna el precio sin cambios.
+func (p Price) QuantizeCeil(tickSize Price) Price {
+	if tickSize <= 0 {
+		return p
+	}
+	rem := p % tickSize
+	if rem < 0 {
+		rem += tickSize
+	}
+	if rem == 0 {
+		return p
+	}
+	return p + (tickSize - rem)
+}
+
 // --- Métodos para Qty ---
 
 func (q Qty) Raw() int64 {
@@ -211,6 +271,19 @@ func (q Qty) Add(other Qty) Qty {
 
 func (q Qty) Sub(other Qty) Qty {
 	return q - other
+}
+
+// QuantizeFloor redondea la cantidad hacia abajo al múltiplo exacto de lotSize.
+// Si lotSize <= 0, retorna la cantidad sin cambios.
+func (q Qty) QuantizeFloor(lotSize Qty) Qty {
+	if lotSize <= 0 {
+		return q
+	}
+	rem := q % lotSize
+	if rem < 0 {
+		rem += lotSize
+	}
+	return q - rem
 }
 
 // --- Métodos para Amount ---
@@ -321,6 +394,43 @@ func MulDiv(a, b, div int64) int64 {
 
 	// División de 128 bits por 64 bits
 	q, _ := bits.Div64(hi, lo, uint64(div))
+
+	res := int64(q)
+	if negative {
+		return -res
+	}
+	return res
+}
+
+// MulDivCeil calcula ceil((a * b) / div) hacia +infinito sin desborde intermedio de 64 bits.
+// Si existe resto positivo y el resultado no es negativo, incrementa el cociente en 1 unidad.
+func MulDivCeil(a, b, div int64) int64 {
+	if a == 0 || b == 0 {
+		return 0
+	}
+	if div == 0 {
+		panic("domain.MulDivCeil: división por cero")
+	}
+
+	negative := false
+	if a < 0 {
+		negative = !negative
+		a = -a
+	}
+	if b < 0 {
+		negative = !negative
+		b = -b
+	}
+	if div < 0 {
+		negative = !negative
+		div = -div
+	}
+
+	hi, lo := bits.Mul64(uint64(a), uint64(b))
+	q, rem := bits.Div64(hi, lo, uint64(div))
+	if rem > 0 && !negative {
+		q++
+	}
 
 	res := int64(q)
 	if negative {

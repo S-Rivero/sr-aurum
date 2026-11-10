@@ -4,7 +4,7 @@
     "en_domain": "`Price` (sin prefijo)",
     "fuera_domain": "`domain.Price` (prefijado)",
     "base": "int64 (1e-8)",
-    "constructores": "NewPrice(f)`, `p.ToFloat()`, `p.Raw()",
+    "constructores": "NewPrice(f)`, `PriceFromRaw(r)`, `p.ToFloat()`, `p.Raw()`, `p.Mul(q)`, `p.QuantizeFloor(tick)`, `p.QuantizeCeil(tick)",
     "regla_uso": "Entero fijo 1e-8. Prohibido operar con float64 directo."
   },
   "Qty": {
@@ -12,7 +12,7 @@
     "en_domain": "`Qty` (sin prefijo)",
     "fuera_domain": "`domain.Qty` (prefijado)",
     "base": "int64 (1e-8)",
-    "constructores": "NewQty(f)`, `q.ToFloat()`, `q.Raw()",
+    "constructores": "NewQty(f)`, `QtyFromRaw(r)`, `q.ToFloat()`, `q.Raw()`, `q.QuantizeFloor(lot)",
     "regla_uso": "Entero fijo 1e-8. `c.VolumeQty()` devuelve `Qty`."
   },
   "Rate": {
@@ -20,7 +20,7 @@
     "en_domain": "`Rate` (sin prefijo)",
     "fuera_domain": "`domain.Rate` (prefijado)",
     "base": "int64 (1e-8)",
-    "constructores": "NewRate(f)`, `r.ToFloat()`, `r.Raw()",
+    "constructores": "NewRate(f)`, `RateFromRaw(r)`, `r.ToFloat()`, `r.Raw()",
     "regla_uso": "Entero con signo escala 1e-8."
   },
   "Amount": {
@@ -28,8 +28,16 @@
     "en_domain": "`Amount` (sin prefijo)",
     "fuera_domain": "`domain.Amount` (prefijado)",
     "base": "int64 (1e-8)",
-    "constructores": "NewAmount(f)`, `a.ToFloat()`, `a.Raw()",
+    "constructores": "NewAmount(f)`, `AmountFromRaw(r)`, `a.ToFloat()`, `a.Raw()`, `a.Add(b)`, `a.Sub(b)`, `a.MulRate(f)",
     "regla_uso": "Entero fijo 1e-8 para balances y nocional."
+  },
+  "Side": {
+    "concepto": "Dirección",
+    "en_domain": "`Side` (sin prefijo)",
+    "fuera_domain": "`domain.Side` (prefijado)",
+    "base": "uint8 enum",
+    "constructores": "Constantes: `SideLong`, `SideShort`. Métodos: `s.IsValid()`, `s.String()`",
+    "regla_uso": "Constantes enum: `domain.SideLong` (1), `domain.SideShort` (2)."
   },
   "VenueType": {
     "concepto": "Mercado",
@@ -49,18 +57,18 @@
   },
   "Timestamp": {
     "concepto": "Timestamp",
-    "en_domain": "`int64` (sin prefijo)",
-    "fuera_domain": "`int64` (en DB: `open_time`)",
+    "en_domain": "`Timestamp` (sin prefijo)",
+    "fuera_domain": "`domain.Timestamp` (prefijado)",
     "base": "int64 ms",
-    "constructores": "`open_time` (Unix UTC ms)",
-    "regla_uso": "Grilla de 60000ms. En structs es Timestamp, en SQL es open_time."
+    "constructores": "NewTimestamp(ms)`, `t.Raw()`, `t.Add(ms)`, `t.Sub(other)",
+    "regla_uso": "Grilla de `MinuteInMs` (60000ms). En structs es `domain.Timestamp`."
   },
   "Timeframe": {
     "concepto": "Timeframe",
     "en_domain": "`Timeframe` (sin prefijo)",
     "fuera_domain": "`domain.Timeframe` (prefijado)",
     "base": "string enum",
-    "constructores": "Constantes: `TF1m`..`TF1d`. `tf.DurationMs()`, `tf.BucketStart(ts)`",
+    "constructores": "Constantes: `TF1m`..`TF1d`. `tf.DurationMs()`, `tf.BucketStart(ts)`, `tf.IsLastMinute(ts)`",
     "regla_uso": "Constantes de string enum. Prohibido invocar `domain.TF1m()`."
   },
   "OrderID": {
@@ -68,7 +76,7 @@
     "en_domain": "`OrderID` (sin prefijo)",
     "fuera_domain": "`domain.OrderID` (prefijado)",
     "base": "struct opaco",
-    "constructores": "NewOrderID(s)`, `id.String()",
+    "constructores": "NewOrderID(s)`, `OrderIDFromInt(i)`, `id.String()",
     "regla_uso": "Identificador seguro para auditoría de órdenes."
   },
   "CandleSeries": {
@@ -76,7 +84,15 @@
     "en_domain": "`CandleSeries` (sin prefijo)",
     "fuera_domain": "`domain.CandleSeries` (prefijado)",
     "base": "struct (SoA/AoS)",
-    "constructores": "NewCandleSeries(...)`, `.Len()`, `.IsEmpty()`, `.Timestamps()`, `.Candles",
-    "regla_uso": "Struct de composición. PROHIBIDO len(cs) o range cs directo (usar cs.Timestamps() o cs.Candles)."
+    "constructores": "NewCandleSeries(...)`, `.Len()`, `.IsEmpty()`, `.Timestamps()`, `.ClosesFloatInto(dst)`, `.Candles",
+    "regla_uso": "Struct de composición. PROHIBIDO len(cs) o range cs directo (usar cs.Len() o cs.Candles)."
+  },
+  "MulDiv` / `MulDivCeil": {
+    "concepto": "Aritmética 128b",
+    "en_domain": "MulDiv`, `MulDivCeil",
+    "fuera_domain": "domain.MulDiv(a,b,d)`, `domain.MulDivCeil(a,b,d)",
+    "base": "func int64",
+    "constructores": "Constantes: `domain.Scale` (1e8), `domain.BpsScale` (10000), `domain.MinuteInMs` (60000)",
+    "regla_uso": "Multiplicación y división de 128 bits sin overflow (`MulDiv` trunca; `MulDivCeil` redondea al techo)."
   }
 }

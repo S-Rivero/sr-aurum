@@ -23,16 +23,18 @@ Este documento formaliza la correspondencia de tipos fuertes del proyecto `sr-au
 
 | Concepto | Tipo Go | En `package domain` | Fuera (`storage`, `sqlite`, etc.) | Base | Constructor / Métodos | Regla Crítica de Uso |
 |:---|:---|:---|:---|:---|:---|:---|
-| **Precio** | `Price` | `Price` (sin prefijo) | `domain.Price` (prefijado) | int64 (1e-8) | `NewPrice(f)`, `p.ToFloat()`, `p.Raw()` | Entero fijo 1e-8. Prohibido operar con float64 directo. |
-| **Cantidad / Vol** | `Qty` | `Qty` (sin prefijo) | `domain.Qty` (prefijado) | int64 (1e-8) | `NewQty(f)`, `q.ToFloat()`, `q.Raw()` | Entero fijo 1e-8. `c.VolumeQty()` devuelve `Qty`. |
-| **Funding / Ratio** | `Rate` | `Rate` (sin prefijo) | `domain.Rate` (prefijado) | int64 (1e-8) | `NewRate(f)`, `r.ToFloat()`, `r.Raw()` | Entero con signo escala 1e-8. |
-| **Dinero / Balance** | `Amount` | `Amount` (sin prefijo) | `domain.Amount` (prefijado) | int64 (1e-8) | `NewAmount(f)`, `a.ToFloat()`, `a.Raw()` | Entero fijo 1e-8 para balances y nocional. |
+| **Precio** | `Price` | `Price` (sin prefijo) | `domain.Price` (prefijado) | int64 (1e-8) | `NewPrice(f)`, `PriceFromRaw(r)`, `p.ToFloat()`, `p.Raw()`, `p.Mul(q)`, `p.QuantizeFloor(tick)`, `p.QuantizeCeil(tick)` | Entero fijo 1e-8. Prohibido operar con float64 directo. |
+| **Cantidad / Vol** | `Qty` | `Qty` (sin prefijo) | `domain.Qty` (prefijado) | int64 (1e-8) | `NewQty(f)`, `QtyFromRaw(r)`, `q.ToFloat()`, `q.Raw()`, `q.QuantizeFloor(lot)` | Entero fijo 1e-8. `c.VolumeQty()` devuelve `Qty`. |
+| **Funding / Ratio** | `Rate` | `Rate` (sin prefijo) | `domain.Rate` (prefijado) | int64 (1e-8) | `NewRate(f)`, `RateFromRaw(r)`, `r.ToFloat()`, `r.Raw()` | Entero con signo escala 1e-8. |
+| **Dinero / Balance** | `Amount` | `Amount` (sin prefijo) | `domain.Amount` (prefijado) | int64 (1e-8) | `NewAmount(f)`, `AmountFromRaw(r)`, `a.ToFloat()`, `a.Raw()`, `a.Add(b)`, `a.Sub(b)`, `a.MulRate(f)` | Entero fijo 1e-8 para balances y nocional. |
+| **Dirección** | `Side` | `Side` (sin prefijo) | `domain.Side` (prefijado) | uint8 enum | Constantes: `SideLong`, `SideShort`. Métodos: `s.IsValid()`, `s.String()` | Constantes enum: `domain.SideLong` (1), `domain.SideShort` (2). |
 | **Mercado** | `VenueType` | `VenueType` (sin prefijo) | `domain.VenueType` (prefijado) | string enum | Constantes: `VenueSpot` ("spot"), `VenuePerp` ("usdm_perp"). Constructor: `NewVenueType(s)` | `VenueSpot` y `VenuePerp` son CONSTANTES (NO funciones, NO llevan paréntesis). Solo existen 2 venues: "spot" y "usdm_perp". |
 | **Instrumento** | `Symbol` | `Symbol` (sin prefijo) | `domain.Symbol` (prefijado) | string | `NewSymbol(s)`, `s.String()` (5..20 chars) | `NewSymbol` devuelve 2 valores obligatorios: `sym, err := domain.NewSymbol(s)`. Conversión directa: `domain.Symbol("BTCUSDT")`. |
-| **Timestamp** | `Timestamp` | `int64` (sin prefijo) | `int64` (en DB: `open_time`) | int64 ms | `open_time` (Unix UTC ms) | Grilla de 60000ms. En structs es Timestamp, en SQL es open_time. |
-| **Timeframe** | `Timeframe` | `Timeframe` (sin prefijo) | `domain.Timeframe` (prefijado) | string enum | Constantes: `TF1m`..`TF1d`. `tf.DurationMs()`, `tf.BucketStart(ts)` | Constantes de string enum. Prohibido invocar `domain.TF1m()`. |
-| **ID Orden** | `OrderID` | `OrderID` (sin prefijo) | `domain.OrderID` (prefijado) | struct opaco | `NewOrderID(s)`, `id.String()` | Identificador seguro para auditoría de órdenes. |
-| **Serie de Velas** | `CandleSeries` | `CandleSeries` (sin prefijo) | `domain.CandleSeries` (prefijado) | struct (SoA/AoS) | `NewCandleSeries(...)`, `.Len()`, `.IsEmpty()`, `.Timestamps()`, `.Candles` | Struct de composición. PROHIBIDO len(cs) o range cs directo (usar cs.Timestamps() o cs.Candles). |
+| **Timestamp** | `Timestamp` | `Timestamp` (sin prefijo) | `domain.Timestamp` (prefijado) | int64 ms | `NewTimestamp(ms)`, `t.Raw()`, `t.Add(ms)`, `t.Sub(other)` | Grilla de `MinuteInMs` (60000ms). En structs es `domain.Timestamp`. |
+| **Timeframe** | `Timeframe` | `Timeframe` (sin prefijo) | `domain.Timeframe` (prefijado) | string enum | Constantes: `TF1m`..`TF1d`. `tf.DurationMs()`, `tf.BucketStart(ts)`, `tf.IsLastMinute(ts)` | Constantes de string enum. Prohibido invocar `domain.TF1m()`. |
+| **ID Orden** | `OrderID` | `OrderID` (sin prefijo) | `domain.OrderID` (prefijado) | struct opaco | `NewOrderID(s)`, `OrderIDFromInt(i)`, `id.String()` | Identificador seguro para auditoría de órdenes. |
+| **Serie de Velas** | `CandleSeries` | `CandleSeries` (sin prefijo) | `domain.CandleSeries` (prefijado) | struct (SoA/AoS) | `NewCandleSeries(...)`, `.Len()`, `.IsEmpty()`, `.Timestamps()`, `.ClosesFloatInto(dst)`, `.Candles` | Struct de composición. PROHIBIDO len(cs) o range cs directo (usar cs.Len() o cs.Candles). |
+| **Aritmética 128b** | `MulDiv` / `MulDivCeil` | `MulDiv`, `MulDivCeil` | `domain.MulDiv(a,b,d)`, `domain.MulDivCeil(a,b,d)` | func int64 | Constantes: `domain.Scale` (1e8), `domain.BpsScale` (10000), `domain.MinuteInMs` (60000) | Multiplicación y división de 128 bits sin overflow (`MulDiv` trunca; `MulDivCeil` redondea al techo). |
 
 ---
 
