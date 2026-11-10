@@ -48,7 +48,7 @@
     {
       "id": "T1_indicators_types",
       "tier": "fast",
-      "dual_sample": false,
+      "dual_sample": true,
       "target_file": "pkg/indicators/types.go",
       "context_files": [
         "pkg/indicators/types_test.go"
@@ -199,7 +199,7 @@
     {
       "id": "T10_clock_historical",
       "tier": "fast",
-      "dual_sample": false,
+      "dual_sample": true,
       "target_file": "internal/engine/clock/clock.go",
       "context_files": [
         "pkg/domain/timeframe.go",
@@ -302,7 +302,7 @@
     {
       "id": "T16_ledger_drawdown_sampler",
       "tier": "cascade",
-      "dual_sample": false,
+      "dual_sample": true,
       "target_file": "internal/engine/ledger/sampler.go",
       "context_files": [
         "pkg/domain/types.go",
@@ -336,7 +336,7 @@
     {
       "id": "T18_rules_boolean_dsl",
       "tier": "fast",
-      "dual_sample": false,
+      "dual_sample": true,
       "target_file": "internal/engine/rules/rules.go",
       "context_files": [
         "pkg/indicators/types.go",

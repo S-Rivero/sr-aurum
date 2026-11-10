@@ -66,10 +66,10 @@ type InstrumentSpec struct {
 
 // ApplySlippageAndQuantize calcula el precio de ejecución Taker aplicando slippage adverso de slippageBps
 // sobre rawPrice y cuantizando direccionalmente al tickSize en contra del trader:
-// - En compra (isBuyOrder == true): aplica domain.MulDivCeil(rawPrice.Raw(), domain.BpsScale + slippageBps, domain.BpsScale)
-//   y luego cuantiza hacia arriba con Price.QuantizeCeil(tickSize).
-// - En venta (isBuyOrder == false): aplica domain.MulDiv(rawPrice.Raw(), domain.BpsScale - slippageBps, domain.BpsScale)
-//   y luego cuantiza hacia abajo con Price.QuantizeFloor(tickSize), garantizando que el resultado sea >= max(1, tickSize).
+//   - En compra (isBuyOrder == true): aplica domain.MulDivCeil(rawPrice.Raw(), domain.BpsScale + slippageBps, domain.BpsScale)
+//     y luego cuantiza hacia arriba con Price.QuantizeCeil(tickSize).
+//   - En venta (isBuyOrder == false): aplica domain.MulDiv(rawPrice.Raw(), domain.BpsScale - slippageBps, domain.BpsScale)
+//     y luego cuantiza hacia abajo con Price.QuantizeFloor(tickSize), garantizando que el resultado sea >= max(1, tickSize).
 func ApplySlippageAndQuantize(rawPrice domain.Price, isBuyOrder bool, slippageBps int64, tickSize domain.Price) domain.Price {
 	// TODO: implementar en T11
 	return 0

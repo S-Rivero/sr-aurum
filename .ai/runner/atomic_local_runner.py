@@ -938,6 +938,9 @@ def run_attempt_loop(
         log_msg(f"  {label_prefix}Intento k={k}: {status_str} | TTFT={infer['ttft_ms']}ms | {infer['tps']} tok/s | Test={val['duration_sec']}s")
 
         if val["passed"]:
+            if target_rel.endswith(".go"):
+                subprocess.run(["gofmt", "-w", str(target_abs)], cwd=str(root_dir), capture_output=True)
+                code = target_abs.read_text(encoding="utf-8")
             return {
                 "passed": True,
                 "code": code,

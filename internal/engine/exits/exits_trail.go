@@ -18,10 +18,10 @@ type RatchetStep struct {
 // TrailAndRatchetConfig agrupa las configuraciones de Stop Loss Fijo, Trailing Stop y Trinquete (Ratchet).
 // Todos los porcentajes (Rate) están expresados sobre el capital arriesgado en la operación (se dividen por Leverage para obtener variación del activo).
 type TrailAndRatchetConfig struct {
-	FixedStopCapitalPct  domain.Rate   // Ej. 0.10 = perder 10% del margen puesto (se capea a MaxFixedStopCapitalRate = 30%)
-	TrailingActivationROI domain.Rate  // Ganancia sobre el margen puesto para activar el trailing (0 = desactivado)
-	TrailingDistanceROI  domain.Rate   // Distancia de seguimiento expresada sobre el margen puesto
-	RatchetSteps         []RatchetStep // Escalones de trinquete ordenados
+	FixedStopCapitalPct   domain.Rate   // Ej. 0.10 = perder 10% del margen puesto (se capea a MaxFixedStopCapitalRate = 30%)
+	TrailingActivationROI domain.Rate   // Ganancia sobre el margen puesto para activar el trailing (0 = desactivado)
+	TrailingDistanceROI   domain.Rate   // Distancia de seguimiento expresada sobre el margen puesto
+	RatchetSteps          []RatchetStep // Escalones de trinquete ordenados
 }
 
 // ComputeInitialStopPrice calcula el precio inicial del Stop Loss Fijo a partir del precio de entrada, el lado y el apalancamiento.

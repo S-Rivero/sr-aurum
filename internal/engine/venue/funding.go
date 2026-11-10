@@ -4,10 +4,10 @@ import "sr-aurum/pkg/domain"
 
 // FundingSettlement describe el resultado contable de aplicar un evento de Funding sobre una posición abierta.
 type FundingSettlement struct {
-	Cashflow          domain.Amount // Positivo si la posición cobra funding; negativo si paga
-	DeductedFromCash  domain.Amount // Monto descontado de AvailableBalance (>= 0)
+	Cashflow           domain.Amount // Positivo si la posición cobra funding; negativo si paga
+	DeductedFromCash   domain.Amount // Monto descontado de AvailableBalance (>= 0)
 	DeductedFromMargin domain.Amount // Déficit descontado de pos.LockedMargin cuando AvailableBalance llegó a 0 (>= 0)
-	TriggeredLiq      bool          // True si la reducción de LockedMargin dejó a la posición en liquidación
+	TriggeredLiq       bool          // True si la reducción de LockedMargin dejó a la posición en liquidación
 }
 
 // ComputeFundingCashflow calcula el flujo de caja de un evento de Funding para la posición pos.

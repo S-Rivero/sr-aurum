@@ -38,10 +38,10 @@ func TargetPriceForStage(side domain.Side, entryPrice domain.Price, leverage int
 }
 
 // ResolvePartialCloseQty calcula la cantidad exacta a cerrar en un escalón de TP aplicando la Regla Anti-Dust:
-// - Si reaction == ReactionClose100Pct: retorna pos.Qty.
-// - Si reaction == ReactionClosePartialPct: calcula candidate = MulDiv(pos.InitialQty, closePct, Scale).QuantizeFloor(lotSize).
-//   Si candidate <= 0, usa lotSize. Si candidate >= pos.Qty o si el remanente (pos.Qty - candidate) < lotSize,
-//   retorna pos.Qty (cierra el 100% remanente para no dejar polvo invendible).
+//   - Si reaction == ReactionClose100Pct: retorna pos.Qty.
+//   - Si reaction == ReactionClosePartialPct: calcula candidate = MulDiv(pos.InitialQty, closePct, Scale).QuantizeFloor(lotSize).
+//     Si candidate <= 0, usa lotSize. Si candidate >= pos.Qty o si el remanente (pos.Qty - candidate) < lotSize,
+//     retorna pos.Qty (cierra el 100% remanente para no dejar polvo invendible).
 func ResolvePartialCloseQty(pos venue.Position, reaction StageReaction, closePct domain.Rate, lotSize domain.Qty) domain.Qty {
 	// TODO: implementar en T20
 	return 0

@@ -36,16 +36,16 @@ func (d *DrawdownTracker) Update(currentEquity domain.Amount) {
 }
 
 // UpdateMinute evalúa el patrimonio del minuto aplicando la Regla de Tope Post-SL:
-// - Si exitedBySLOrLiq == true: la posición ya se cerró en el precio del SL/Liq; evalúa únicamente postCloseCashBalance
-//   (ignorando el resto de la mecha adversa que ocurrió cuando ya estaba 100% en USDT).
-// - Si exitedBySLOrLiq == false: evalúa primero favorableEquity (para registrar picos si corresponde) y luego adverseWickEquity.
+//   - Si exitedBySLOrLiq == true: la posición ya se cerró en el precio del SL/Liq; evalúa únicamente postCloseCashBalance
+//     (ignorando el resto de la mecha adversa que ocurrió cuando ya estaba 100% en USDT).
+//   - Si exitedBySLOrLiq == false: evalúa primero favorableEquity (para registrar picos si corresponde) y luego adverseWickEquity.
 func (d *DrawdownTracker) UpdateMinute(exitedBySLOrLiq bool, postCloseCashBalance, favorableEquity, adverseWickEquity domain.Amount) {
 	// TODO: implementar en T16
 }
 
-func (d DrawdownTracker) PeakEquity() domain.Amount     { return d.peakEquity }
-func (d DrawdownTracker) MaxDrawdown() domain.Amount    { return d.maxDrawdown }
-func (d DrawdownTracker) MaxDrawdownPct() domain.Rate   { return d.maxDrawdownPct }
+func (d DrawdownTracker) PeakEquity() domain.Amount   { return d.peakEquity }
+func (d DrawdownTracker) MaxDrawdown() domain.Amount  { return d.maxDrawdown }
+func (d DrawdownTracker) MaxDrawdownPct() domain.Rate { return d.maxDrawdownPct }
 
 // NewEquitySampler crea un muestreador MTM para el timeframe de muestreo dado (ej. TF1h, TF6h, TF12h, TF1d).
 func NewEquitySampler(intervalTF domain.Timeframe, prealloc int) *EquitySampler {
