@@ -1,21 +1,20 @@
 package ledger
 
-import "sr-aurum/pkg/domain"
+import (
+	"sr-aurum/pkg/domain"
+)
 
-// DrawdownTracker mantiene en O(1) y exactamente 24 bytes (3 x int64) el pico de capital y la caída máxima.
 type DrawdownTracker struct {
 	peakEquity     domain.Amount
 	maxDrawdown    domain.Amount
 	maxDrawdownPct domain.Rate
 }
 
-// EquitySample representa un punto muestreado de la curva de patrimonio Mark-to-Market.
 type EquitySample struct {
 	Timestamp domain.Timestamp
 	Equity    domain.Amount
 }
 
-// EquitySampler muestrea el patrimonio a intervalos discretos (1h, 6h, 12h, 1d) sin rellenar huecos fantasma.
 type EquitySampler struct {
 	intervalTF   domain.Timeframe
 	intervalMs   int64
@@ -23,39 +22,83 @@ type EquitySampler struct {
 	Samples      []EquitySample
 }
 
-// NewDrawdownTracker inicializa el DrawdownTracker con el capital inicial como primer pico.
 func NewDrawdownTracker(initialEquity domain.Amount) DrawdownTracker {
-	// TODO: implementar en T16
-	return DrawdownTracker{}
+	return DrawdownTracker{
+		peakEquity:     initialEquity,
+		maxDrawdown:    domain.Amount(0),
+		maxDrawdownPct: domain.Rate(0),
+	}
 }
 
-// Update registra un valor de patrimonio currentEquity, actualizando peakEquity si marca nuevo máximo
-// o actualizando maxDrawdown (en dólares) y maxDrawdownPct (en escala 1e-8) si cae desde el pico.
 func (d *DrawdownTracker) Update(currentEquity domain.Amount) {
-	// TODO: implementar en T16
+	if currentEquity.Raw() > d.peakEquity.Raw() {
+		d.peakEquity = currentEquity
+		return
+	}
+
+	if d.peakEquity.Raw() <= 0 {
+		return
+	}
+
+	dd := d.peakEquity.Sub(currentEquity)
+	if dd.Raw() > d.maxDrawdown.Raw() {
+		d.maxDrawdown = dd
+	}
+
+	ddPct := domain.RateFromRaw(domain.MulDiv(dd.Raw(), domain.Scale, d.peakEquity.Raw()))
+	if ddPct.Raw() > d.maxDrawdownPct.Raw() {
+		d.maxDrawdownPct = ddPct
+	}
 }
 
-// UpdateMinute evalúa el patrimonio del minuto aplicando la Regla de Tope Post-SL:
-//   - Si exitedBySLOrLiq == true: la posición ya se cerró en el precio del SL/Liq; evalúa únicamente postCloseCashBalance
-//     (ignorando el resto de la mecha adversa que ocurrió cuando ya estaba 100% en USDT).
-//   - Si exitedBySLOrLiq == false: evalúa primero favorableEquity (para registrar picos si corresponde) y luego adverseWickEquity.
 func (d *DrawdownTracker) UpdateMinute(exitedBySLOrLiq bool, postCloseCashBalance, favorableEquity, adverseWickEquity domain.Amount) {
-	// TODO: implementar en T16
+	if exitedBySLOrLiq {
+		d.Update(postCloseCashBalance)
+		return
+	}
+
+	d.Update(favorableEquity)
+	d.Update(adverseWickEquity)
 }
 
-func (d DrawdownTracker) PeakEquity() domain.Amount   { return d.peakEquity }
-func (d DrawdownTracker) MaxDrawdown() domain.Amount  { return d.maxDrawdown }
-func (d DrawdownTracker) MaxDrawdownPct() domain.Rate { return d.maxDrawdownPct }
+func (d DrawdownTracker) PeakEquity() domain.Amount {
+	return d.peakEquity
+}
 
-// NewEquitySampler crea un muestreador MTM para el timeframe de muestreo dado (ej. TF1h, TF6h, TF12h, TF1d).
+func (d DrawdownTracker) MaxDrawdown() domain.Amount {
+	return d.maxDrawdown
+}
+
+func (d DrawdownTracker) MaxDrawdownPct() domain.Rate {
+	return d.maxDrawdownPct
+}
+
 func NewEquitySampler(intervalTF domain.Timeframe, prealloc int) *EquitySampler {
-	// TODO: implementar en T16
-	return nil
+	if intervalTF.DurationMs() <= 0 {
+		intervalTF = domain.TF1h
+	}
+
+	sampler := &EquitySampler{
+		intervalTF:   intervalTF,
+		intervalMs:   intervalTF.DurationMs(),
+		nextSampleTs: domain.Timestamp(0),
+		Samples:      make([]EquitySample, 0, prealloc),
+	}
+
+	return sampler
 }
 
-// Observe registra una muestra cuando currentMinuteEndTs >= nextSampleTs y alinea nextSampleTs al siguiente borde
-// posterior a currentMinuteEndTs: intervalTF.BucketStart(currentMinuteEndTs).Add(intervalMs).
 func (s *EquitySampler) Observe(currentMinuteEndTs domain.Timestamp, equity domain.Amount) bool {
-	// TODO: implementar en T16
-	return false
+	if s.nextSampleTs != 0 && currentMinuteEndTs < s.nextSampleTs {
+		return false
+	}
+
+	s.Samples = append(s.Samples, EquitySample{
+		Timestamp: currentMinuteEndTs,
+		Equity:    equity,
+	})
+
+	s.nextSampleTs = s.intervalTF.BucketStart(currentMinuteEndTs).Add(s.intervalMs)
+
+	return true
 }
