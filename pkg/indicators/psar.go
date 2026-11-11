@@ -1,17 +1,80 @@
 package indicators
 
-// ParabolicSAR calcula el Parabolic Stop And Reverse con paso inicial step y máximo maxStep (ej. 0.02, 0.20).
+import (
+	"math"
+)
+
 func ParabolicSAR(high, low []float64, step, maxStep float64) IndicatorResult {
 	return ParabolicSARInto(nil, high, low, step, maxStep)
 }
 
-// ParabolicSARInto calcula ParabolicSAR reutilizando dst (Offset = 1).
-// Dirección inicial en i = 1: isLong = (high[1] - high[0]) >= (low[0] - low[1]).
-// Si isLong: SAR[1] = low[0], EP = high[1], AF = step. Si !isLong: SAR[1] = high[0], EP = low[1], AF = step.
-// Para i >= 2: proyecta sar = SAR[i-1] + AF*(EP - SAR[i-1]), aplica clamping a las barras previas
-// (en Long: sar = min(sar, low[i-1], low[i-2] si i>=2); en Short: sar = max(sar, high[i-1], high[i-2] si i>=2)),
-// y si el precio cruza el sar (en Long: low[i] < sar; en Short: high[i] > sar) invierte dirección con SAR[i] = EP previo, AF = step y nuevo EP.
 func ParabolicSARInto(dst, high, low []float64, step, maxStep float64) IndicatorResult {
-	// TODO: implementar en T8
-	return IndicatorResult{}
+	if len(high) == 0 || len(high) != len(low) || step <= 0 || maxStep <= 0 {
+		return IndicatorResult{}
+	}
+	offset := 1
+	out := PrepareBuffer(dst, len(high), offset)
+	if len(high) < 2 {
+		return IndicatorResult{Values: out, Offset: offset}
+	}
+
+	// Inicialización
+	isLong := (high[1] - high[0]) >= (low[0] - low[1])
+	af := step
+	var sar float64
+	var ep float64
+
+	if isLong {
+		sar = low[0]
+		ep = high[1]
+	} else {
+		sar = high[0]
+		ep = low[1]
+	}
+	out[1] = sar
+
+	for i := 2; i < len(high); i++ {
+		sar = sar + af*(ep-sar)
+
+		if isLong {
+			// Clamping
+			if sar > low[i-1] {
+				sar = low[i-1]
+			}
+			if sar > low[i-2] {
+				sar = low[i-2]
+			}
+			// Reversión
+			if low[i] < sar {
+				isLong = false
+				sar = ep
+				ep = low[i]
+				af = step
+			} else if high[i] > ep {
+				ep = high[i]
+				af = math.Min(maxStep, af+step)
+			}
+		} else {
+			// Clamping
+			if sar < high[i-1] {
+				sar = high[i-1]
+			}
+			if sar < high[i-2] {
+				sar = high[i-2]
+			}
+			// Reversión
+			if high[i] > sar {
+				isLong = true
+				sar = ep
+				ep = high[i]
+				af = step
+			} else if low[i] < ep {
+				ep = low[i]
+				af = math.Min(maxStep, af+step)
+			}
+		}
+		out[i] = sar
+	}
+
+	return IndicatorResult{Values: out, Offset: offset}
 }
