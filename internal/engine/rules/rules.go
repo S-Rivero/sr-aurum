@@ -1,41 +1,158 @@
 package rules
 
-import "sr-aurum/pkg/indicators"
+import (
+	"math"
+	"sr-aurum/pkg/indicators"
+)
 
-// Operand representa un enchufe universal de una regla: puede ser una línea pre-resuelta del FeatureStore
-// en un timeframe específico (TFSlot) o una constante escalar fija (cuando Result.Values == nil).
 type Operand struct {
 	Result   indicators.IndicatorResult
 	TFSlot   int
 	Constant float64
 }
 
-// NewSeriesOperand crea un Operand conectado a un IndicatorResult del slot de timeframe tfSlot.
 func NewSeriesOperand(res indicators.IndicatorResult, tfSlot int) Operand {
 	return Operand{Result: res, TFSlot: tfSlot}
 }
 
-// NewConstOperand crea un Operand de valor escalar constante (ej. 70.0 para RSI > 70).
 func NewConstOperand(val float64) Operand {
 	return Operand{Constant: val}
 }
 
-// ValueAt obtiene el valor del operando en el índice cerrado actual más lag (ej. lag=0 actual, lag=-1 barra previa).
-// Si es una constante, devuelve Constant. Si es una serie y el índice está fuera de rango o < Offset, devuelve math.NaN().
 func (op Operand) ValueAt(closedBarIdx []int, lag int) float64 {
-	// TODO: implementar en T18
-	return 0
+	if op.Result.Values == nil {
+		return op.Constant
+	}
+	if op.TFSlot < 0 || op.TFSlot >= len(closedBarIdx) {
+		return math.NaN()
+	}
+	idx := closedBarIdx[op.TFSlot] + lag
+	return op.Result.ValueAt(idx)
 }
 
-// Rule define cualquier condición booleana evaluable sin alocaciones sobre los índices cerrados de cada timeframe.
 type Rule interface {
 	Eval(closedBarIdx []int) bool
 }
 
-func GreaterThan(a, b Operand) Rule { return nil }
-func LessThan(a, b Operand) Rule    { return nil }
-func CrossAbove(a, b Operand) Rule  { return nil }
-func CrossBelow(a, b Operand) Rule  { return nil }
-func And(rules ...Rule) Rule        { return nil }
-func Or(rules ...Rule) Rule         { return nil }
-func Not(r Rule) Rule               { return nil }
+func GreaterThan(a, b Operand) Rule {
+	return &greaterRule{a: a, b: b}
+}
+
+func LessThan(a, b Operand) Rule {
+	return &lessRule{a: a, b: b}
+}
+
+func CrossAbove(a, b Operand) Rule {
+	return &crossAboveRule{a: a, b: b}
+}
+
+func CrossBelow(a, b Operand) Rule {
+	return &crossBelowRule{a: a, b: b}
+}
+
+func And(rules ...Rule) Rule {
+	if len(rules) == 0 {
+		return &alwaysFalseRule{}
+	}
+	return &andRule{rules: rules}
+}
+
+func Or(rules ...Rule) Rule {
+	if len(rules) == 0 {
+		return &alwaysFalseRule{}
+	}
+	return &orRule{rules: rules}
+}
+
+func Not(r Rule) Rule {
+	return &notRule{r: r}
+}
+
+type greaterRule struct {
+	a, b Operand
+}
+
+func (r *greaterRule) Eval(closedBarIdx []int) bool {
+	valA := r.a.ValueAt(closedBarIdx, 0)
+	valB := r.b.ValueAt(closedBarIdx, 0)
+	return valA > valB
+}
+
+type lessRule struct {
+	a, b Operand
+}
+
+func (r *lessRule) Eval(closedBarIdx []int) bool {
+	valA := r.a.ValueAt(closedBarIdx, 0)
+	valB := r.b.ValueAt(closedBarIdx, 0)
+	return valA < valB
+}
+
+type crossAboveRule struct {
+	a, b Operand
+}
+
+func (r *crossAboveRule) Eval(closedBarIdx []int) bool {
+	valAPrev := r.a.ValueAt(closedBarIdx, -1)
+	valBPrev := r.b.ValueAt(closedBarIdx, -1)
+	valACurr := r.a.ValueAt(closedBarIdx, 0)
+	valBCurr := r.b.ValueAt(closedBarIdx, 0)
+
+	return valAPrev <= valBPrev && valACurr > valBCurr
+}
+
+type crossBelowRule struct {
+	a, b Operand
+}
+
+func (r *crossBelowRule) Eval(closedBarIdx []int) bool {
+	valAPrev := r.a.ValueAt(closedBarIdx, -1)
+	valBPrev := r.b.ValueAt(closedBarIdx, -1)
+	valACurr := r.a.ValueAt(closedBarIdx, 0)
+	valBCurr := r.b.ValueAt(closedBarIdx, 0)
+
+	return valAPrev >= valBPrev && valACurr < valBCurr
+}
+
+type andRule struct {
+	rules []Rule
+}
+
+func (r *andRule) Eval(closedBarIdx []int) bool {
+	for _, rule := range r.rules {
+		if !rule.Eval(closedBarIdx) {
+			return false
+		}
+	}
+	return true
+}
+
+type orRule struct {
+	rules []Rule
+}
+
+func (r *orRule) Eval(closedBarIdx []int) bool {
+	for _, rule := range r.rules {
+		if rule.Eval(closedBarIdx) {
+			return true
+		}
+	}
+	return false
+}
+
+type notRule struct {
+	r Rule
+}
+
+func (r *notRule) Eval(closedBarIdx []int) bool {
+	if r.r == nil {
+		return false
+	}
+	return !r.r.Eval(closedBarIdx)
+}
+
+type alwaysFalseRule struct{}
+
+func (r *alwaysFalseRule) Eval(closedBarIdx []int) bool {
+	return false
+}
