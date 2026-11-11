@@ -2,7 +2,7 @@ package venue
 
 import "sr-aurum/pkg/domain"
 
-// OrderType representa el tipo de orden en el mercado simulado de Binance.
+// OrderType representa el tipo de orden (Market, Limit, etc.)
 type OrderType uint8
 
 const (
@@ -12,7 +12,7 @@ const (
 	OrderTakeProfitLimit
 )
 
-// ExitReason identifica la causa exacta de resolución de una salida en el Venue.
+// ExitReason representa la razón por la cual se cierra una posición
 type ExitReason uint8
 
 const (
@@ -23,7 +23,7 @@ const (
 	ExitReasonSignal
 )
 
-// Order representa una intención de orden enviada al SimVenue.
+// Order representa una orden de trading
 type Order struct {
 	Seq       int64
 	Side      domain.Side
@@ -33,7 +33,7 @@ type Order struct {
 	Timestamp domain.Timestamp
 }
 
-// Position representa el estado de una posición aislada abierta en la estrategia.
+// Position representa una posición abierta
 type Position struct {
 	IsOpen       bool
 	Side         domain.Side
@@ -47,37 +47,73 @@ type Position struct {
 	LiqPrice     domain.Price
 }
 
-// ExitResolution describe el resultado de evaluar una vela de 1m contra una posición abierta.
+// ExitResolution representa la resolución de salida de una posición
 type ExitResolution struct {
 	Reason    ExitReason
 	FillPrice domain.Price
 	IsMaker   bool
 }
 
-// InstrumentSpec define las reglas de cuantización y tarifas de un instrumento en el Venue.
+// InstrumentSpec define las especificaciones de un instrumento
 type InstrumentSpec struct {
 	Venue        domain.VenueType
 	TickSize     domain.Price
 	LotSize      domain.Qty
-	MakerFeeRate domain.Rate // Tarifa base sin descuento BNB (escala 1e-8)
-	TakerFeeRate domain.Rate // Tarifa base sin descuento BNB (escala 1e-8)
-	SlippageBps  int64       // Slippage Taker en puntos básicos (default 2 bps)
+	MakerFeeRate domain.Rate
+	TakerFeeRate domain.Rate
+	SlippageBps  int64
 }
 
-// ApplySlippageAndQuantize calcula el precio de ejecución Taker aplicando slippage adverso de slippageBps
-// sobre rawPrice y cuantizando direccionalmente al tickSize en contra del trader:
-//   - En compra (isBuyOrder == true): aplica domain.MulDivCeil(rawPrice.Raw(), domain.BpsScale + slippageBps, domain.BpsScale)
-//     y luego cuantiza hacia arriba con Price.QuantizeCeil(tickSize).
-//   - En venta (isBuyOrder == false): aplica domain.MulDiv(rawPrice.Raw(), domain.BpsScale - slippageBps, domain.BpsScale)
-//     y luego cuantiza hacia abajo con Price.QuantizeFloor(tickSize), garantizando que el resultado sea >= max(1, tickSize).
+// ApplySlippageAndQuantize aplica deslizamiento y cuantización a un precio
 func ApplySlippageAndQuantize(rawPrice domain.Price, isBuyOrder bool, slippageBps int64, tickSize domain.Price) domain.Price {
-	// TODO: implementar en T11
-	return 0
+	if isBuyOrder {
+		// Para compras, usamos MulDivCeil para redondear hacia arriba
+		slipped := domain.PriceFromRaw(domain.MulDivCeil(rawPrice.Raw(), domain.BpsScale+slippageBps, domain.BpsScale))
+		return slipped.QuantizeCeil(tickSize)
+	} else {
+		// Para ventas, usamos MulDiv para redondear hacia abajo
+		slipped := domain.PriceFromRaw(domain.MulDiv(rawPrice.Raw(), domain.BpsScale-slippageBps, domain.BpsScale))
+		q := slipped.QuantizeFloor(tickSize)
+		// Si el resultado es menor que tickSize o 1, devolvemos tickSize o 1
+		if tickSize > 0 && q < tickSize {
+			return tickSize
+		}
+		if q < 1 {
+			return 1
+		}
+		return q
+	}
 }
 
-// CalculateFillFees calcula la comisión bruta (GrossFee) y la comisión neta con descuento BNB (NetFee: 25% off en Spot, 10% off en Perp)
-// sobre el nocional (fillPrice.Mul(qty)).
+// CalculateFillFees calcula las comisiones de ejecución de una orden
 func CalculateFillFees(spec InstrumentSpec, fillPrice domain.Price, qty domain.Qty, isMaker bool) (netFee, grossFee domain.Amount) {
-	// TODO: implementar en T11
-	return 0, 0
+	// Calculamos el nocional
+	notional := fillPrice.Mul(qty)
+
+	// Seleccionamos la tasa de comisión según si es maker o taker
+	var rate domain.Rate
+	if isMaker {
+		rate = spec.MakerFeeRate
+	} else {
+		rate = spec.TakerFeeRate
+	}
+
+	// Calculamos la comisión bruta
+	grossFee = domain.AmountFromRaw(domain.MulDiv(notional.Raw(), rate.Raw(), domain.Scale))
+
+	// Aplicamos descuento según el tipo de venue
+	var netAmount domain.Amount
+	switch spec.Venue {
+	case domain.VenueSpot:
+		// Descuento del 25% para spot (75% del monto)
+		netAmount = domain.AmountFromRaw(domain.MulDiv(grossFee.Raw(), 7500, domain.BpsScale))
+	case domain.VenuePerp:
+		// Descuento del 10% para perp (90% del monto)
+		netAmount = domain.AmountFromRaw(domain.MulDiv(grossFee.Raw(), 9000, domain.BpsScale))
+	default:
+		// Sin descuento si no es spot ni perp
+		netAmount = grossFee
+	}
+
+	return netAmount, grossFee
 }
