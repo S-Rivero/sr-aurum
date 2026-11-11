@@ -1,16 +1,99 @@
 package indicators
 
-// ADX calcula el sistema direccional de Wilder (+DI, -DI y ADX) de período period.
+import (
+	"math"
+)
+
 func ADX(high, low, close []float64, period int) ADXResult {
 	return ADXInto(nil, nil, nil, high, low, close, period)
 }
 
-// ADXInto calcula +DI, -DI y ADX reutilizando dstPlusDI, dstMinusDI y dstADX.
-// +DI y -DI tienen Offset = period (suma inicial de TR, +DM, -DM en i = 1..period; luego suavizado Wilder prev - prev/N + curr).
-// DX[i] = 100 * abs(PlusDI[i] - MinusDI[i]) / (PlusDI[i] + MinusDI[i]) (si suma == 0, DX = 0).
-// ADX tiene Offset = 2*period - 1: semilla en i = 2*period - 1 igual al promedio simple de DX[period .. 2*period-1],
-// y para i >= 2*period recursión Wilder: ADX[i] = (ADX[i-1]*float64(period-1) + DX[i]) / float64(period).
 func ADXInto(dstPlusDI, dstMinusDI, dstADX, high, low, close []float64, period int) ADXResult {
-	// TODO: implementar en T7
-	return ADXResult{}
+	if period <= 0 || len(close) == 0 || len(high) != len(close) || len(low) != len(close) {
+		return ADXResult{}
+	}
+
+	n := len(close)
+	diOffset := period
+	adxOffset := 2*period - 1
+
+	pdi := PrepareBuffer(dstPlusDI, n, diOffset)
+	mdi := PrepareBuffer(dstMinusDI, n, diOffset)
+	adx := PrepareBuffer(dstADX, n, adxOffset)
+
+	if n <= adxOffset {
+		return ADXResult{
+			PlusDI:  IndicatorResult{Values: pdi, Offset: diOffset},
+			MinusDI: IndicatorResult{Values: mdi, Offset: diOffset},
+			ADX:     IndicatorResult{Values: adx, Offset: adxOffset},
+		}
+	}
+
+	var smoothTR, smoothPDM, smoothMDM float64
+
+	for i := 1; i <= period; i++ {
+		upMove := high[i] - high[i-1]
+		downMove := low[i-1] - low[i]
+		var plusDM, minusDM float64
+		if upMove > downMove && upMove > 0 {
+			plusDM = upMove
+		}
+		if downMove > upMove && downMove > 0 {
+			minusDM = downMove
+		}
+		tr := math.Max(high[i]-low[i], math.Max(math.Abs(high[i]-close[i-1]), math.Abs(low[i]-close[i-1])))
+		smoothTR += tr
+		smoothPDM += plusDM
+		smoothMDM += minusDM
+	}
+
+	for i := period; i < n; i++ {
+		upMove := high[i] - high[i-1]
+		downMove := low[i-1] - low[i]
+		var plusDM, minusDM float64
+		if upMove > downMove && upMove > 0 {
+			plusDM = upMove
+		}
+		if downMove > upMove && downMove > 0 {
+			minusDM = downMove
+		}
+		tr := math.Max(high[i]-low[i], math.Max(math.Abs(high[i]-close[i-1]), math.Abs(low[i]-close[i-1])))
+
+		smoothTR = smoothTR - smoothTR/float64(period) + tr
+		smoothPDM = smoothPDM - smoothPDM/float64(period) + plusDM
+		smoothMDM = smoothMDM - smoothMDM/float64(period) + minusDM
+
+		if smoothTR == 0 {
+			pdi[i] = 0
+			mdi[i] = 0
+		} else {
+			pdi[i] = 100.0 * smoothPDM / smoothTR
+			mdi[i] = 100.0 * smoothMDM / smoothTR
+		}
+
+		var dx float64
+		if pdi[i]+mdi[i] == 0 {
+			dx = 0
+		} else {
+			dx = 100.0 * math.Abs(pdi[i]-mdi[i]) / (pdi[i] + mdi[i])
+		}
+
+		if i >= adxOffset {
+			if i == adxOffset {
+				var sumDX float64
+				for j := period; j <= i; j++ {
+					sumDX += dx
+				}
+				adx[i] = sumDX / float64(period)
+			} else {
+				adx[i] = (adx[i-1]*float64(period-1) + dx) / float64(period)
+			}
+		}
+	}
+
+	return ADXResult{
+		PlusDI:  IndicatorResult{Values: pdi, Offset: diOffset},
+		MinusDI: IndicatorResult{Values: mdi, Offset: diOffset},
+		ADX:     IndicatorResult{Values: adx, Offset: adxOffset},
+	}
 }
