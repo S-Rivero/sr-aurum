@@ -7,24 +7,20 @@ import (
 	"sr-aurum/pkg/domain"
 )
 
-// SizingMode define cómo la estrategia calcula el capital a asignar en cada operación a partir de su Caja.
 type SizingMode uint8
 
 const (
-	// SizingPctAvailable asigna un porcentaje de la Caja USDT Disponible actual (interés compuesto; ej. 3% scalper, 40% swing).
 	SizingPctAvailable SizingMode = iota + 1
-	// SizingFixedUSDT asigna siempre un monto fijo en USDT (o porcentaje fijo sobre el Capital Inicial), limitado al saldo disponible.
 	SizingFixedUSDT
 )
 
-// LoopConfig reúne la configuración completa de una corrida de simulación para una estrategia aislada.
 type LoopConfig struct {
 	Symbol          domain.Symbol
 	InitialCapital  domain.Amount
 	Leverage        int64
 	SizingMode      SizingMode
-	SizingRate      domain.Rate   // Usado en SizingPctAvailable (ej. 0.03 = 3%, 0.40 = 40%)
-	FixedOrderUSDT  domain.Amount // Usado en SizingFixedUSDT (ej. $100 fijos por trade)
+	SizingRate      domain.Rate
+	FixedOrderUSDT  domain.Amount
 	Instrument      venue.InstrumentSpec
 	PessimisticMode bool
 	SampleInterval  domain.Timeframe
@@ -37,20 +33,66 @@ type LoopConfig struct {
 	DCALevels       []exits.DCALevel
 }
 
-// ComputeOrderMarginBudget calcula el margen en USDT a comprometer en una nueva operación según el SizingMode:
-// - En SizingPctAvailable: MulDiv(availableCash, cfg.SizingRate, Scale).
-// - En SizingFixedUSDT: min(cfg.FixedOrderUSDT, availableCash).
-// Si el presupuesto calculado es <= 0 o > availableCash, retorna 0.
 func ComputeOrderMarginBudget(cfg LoopConfig, availableCash domain.Amount) domain.Amount {
-	// TODO: implementar en T21
-	return 0
+	if availableCash <= 0 {
+		return 0
+	}
+	var b domain.Amount
+	switch cfg.SizingMode {
+	case SizingPctAvailable:
+		b = domain.AmountFromRaw(domain.MulDiv(availableCash.Raw(), cfg.SizingRate.Raw(), domain.Scale))
+		if b > availableCash {
+			b = availableCash
+		}
+	case SizingFixedUSDT:
+		b = cfg.FixedOrderUSDT
+		if b > availableCash {
+			b = availableCash
+		}
+	default:
+		b = 0
+	}
+	if b <= 0 {
+		return 0
+	}
+	return b
 }
 
-// BuildMarketEntryPosition construye la Position abierta inicial al ejecutarse una entrada a mercado en nextOpenPrice:
-// Aplica slippage Taker y cuantización con venue.ApplySlippageAndQuantize, calcula el nocional = marginBudget * leverage,
-// cuantiza la cantidad qty = (notional / fillPrice).QuantizeFloor(lotSize), y si qty <= 0 retorna Position{IsOpen: false}.
-// Calcula el StopPrice inicial con exits.ComputeInitialStopPrice y el LiqPrice con venue.CalculateIsolatedLiqPrice.
 func BuildMarketEntryPosition(cfg LoopConfig, marginBudget domain.Amount, nextOpenPrice domain.Price) (venue.Position, domain.Amount, domain.Amount) {
-	// TODO: implementar en T21
-	return venue.Position{}, 0, 0
+	if marginBudget <= 0 || nextOpenPrice <= 0 {
+		return venue.Position{}, 0, 0
+	}
+	lev := cfg.Leverage
+	if lev < 1 {
+		lev = 1
+	}
+	side := cfg.EntrySide
+	if !side.IsValid() {
+		side = domain.SideLong
+	}
+	fillPrice := venue.ApplySlippageAndQuantize(nextOpenPrice, side == domain.SideLong, cfg.Instrument.SlippageBps, cfg.Instrument.TickSize)
+	notional := domain.AmountFromRaw(marginBudget.Raw() * lev)
+	qty := domain.QtyFromRaw(domain.MulDiv(notional.Raw(), domain.Scale, fillPrice.Raw())).QuantizeFloor(cfg.Instrument.LotSize)
+	if qty <= 0 {
+		return venue.Position{}, 0, 0
+	}
+	stopPrice := exits.ComputeInitialStopPrice(side, fillPrice, lev, cfg.TrailCfg.FixedStopCapitalPct, cfg.Instrument.TickSize)
+	tpPrice := domain.Price(0)
+	if len(cfg.TPStages) > 0 {
+		tpPrice = exits.TargetPriceForStage(side, fillPrice, lev, cfg.TPStages[0].TargetCapitalROI, cfg.Instrument.TickSize)
+	}
+	liqPrice := venue.CalculateIsolatedLiqPrice(side, fillPrice, qty, marginBudget, venue.DefaultMaintMarginRate)
+	netFee, grossFee := venue.CalculateFillFees(cfg.Instrument, fillPrice, qty, false)
+	return venue.Position{
+		IsOpen:       true,
+		Side:         side,
+		EntryPrice:   fillPrice,
+		Qty:          qty,
+		InitialQty:   qty,
+		LockedMargin: marginBudget,
+		Leverage:     lev,
+		StopPrice:    stopPrice,
+		TPPrice:      tpPrice,
+		LiqPrice:     liqPrice,
+	}, netFee, grossFee
 }
