@@ -31,10 +31,6 @@ func ConciliateBNB(records []FeeRecord, bnbCandles []domain.Candle, bnbStepMs in
 		FallbackGrossUSDT: domain.AmountFromRaw(0),
 	}
 
-	if len(bnbCandles) == 0 {
-		return res
-	}
-
 	bnbIdx := 0
 
 	for _, rec := range records {

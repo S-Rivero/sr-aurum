@@ -2,7 +2,7 @@ package venue
 
 import "sr-aurum/pkg/domain"
 
-// OrderType representa el tipo de orden (Market, Limit, etc.)
+// OrderType representa el tipo de orden (Mercado, Límite, etc.)
 type OrderType uint8
 
 const (
@@ -33,7 +33,7 @@ type Order struct {
 	Timestamp domain.Timestamp
 }
 
-// Position representa una posición abierta
+// Position representa una posición abierta en el mercado
 type Position struct {
 	IsOpen       bool
 	Side         domain.Side
@@ -54,7 +54,7 @@ type ExitResolution struct {
 	IsMaker   bool
 }
 
-// InstrumentSpec define las especificaciones de un instrumento
+// InstrumentSpec define las especificaciones del instrumento para trading
 type InstrumentSpec struct {
 	Venue        domain.VenueType
 	TickSize     domain.Price
@@ -64,56 +64,45 @@ type InstrumentSpec struct {
 	SlippageBps  int64
 }
 
-// ApplySlippageAndQuantize aplica deslizamiento y cuantización a un precio
+// ApplySlippageAndQuantize aplica slippage y cuantiza el precio según la dirección de la orden.
 func ApplySlippageAndQuantize(rawPrice domain.Price, isBuyOrder bool, slippageBps int64, tickSize domain.Price) domain.Price {
 	if isBuyOrder {
-		// Para compras, usamos MulDivCeil para redondear hacia arriba
+		// Para compras: aplicar slippage hacia arriba (ceil)
 		slipped := domain.PriceFromRaw(domain.MulDivCeil(rawPrice.Raw(), domain.BpsScale+slippageBps, domain.BpsScale))
 		return slipped.QuantizeCeil(tickSize)
-	} else {
-		// Para ventas, usamos MulDiv para redondear hacia abajo
-		slipped := domain.PriceFromRaw(domain.MulDiv(rawPrice.Raw(), domain.BpsScale-slippageBps, domain.BpsScale))
-		q := slipped.QuantizeFloor(tickSize)
-		// Si el resultado es menor que tickSize o 1, devolvemos tickSize o 1
-		if tickSize > 0 && q < tickSize {
-			return tickSize
-		}
-		if q < 1 {
-			return 1
-		}
-		return q
 	}
+	// Para ventas: aplicar slippage hacia abajo (floor)
+	slipped := domain.PriceFromRaw(domain.MulDiv(rawPrice.Raw(), domain.BpsScale-slippageBps, domain.BpsScale))
+	q := slipped.QuantizeFloor(tickSize)
+	if tickSize > 0 && q < tickSize {
+		return tickSize
+	}
+	if q < 1 {
+		return 1
+	}
+	return q
 }
 
-// CalculateFillFees calcula las comisiones de ejecución de una orden
+// CalculateFillFees calcula las comisiones de ejecución (gross y net) según el tipo de venue.
 func CalculateFillFees(spec InstrumentSpec, fillPrice domain.Price, qty domain.Qty, isMaker bool) (netFee, grossFee domain.Amount) {
-	// Calculamos el nocional
 	notional := fillPrice.Mul(qty)
-
-	// Seleccionamos la tasa de comisión según si es maker o taker
 	var rate domain.Rate
 	if isMaker {
 		rate = spec.MakerFeeRate
 	} else {
 		rate = spec.TakerFeeRate
 	}
-
-	// Calculamos la comisión bruta
 	grossFee = domain.AmountFromRaw(domain.MulDiv(notional.Raw(), rate.Raw(), domain.Scale))
 
-	// Aplicamos descuento según el tipo de venue
-	var netAmount domain.Amount
+	var discount int64
 	switch spec.Venue {
 	case domain.VenueSpot:
-		// Descuento del 25% para spot (75% del monto)
-		netAmount = domain.AmountFromRaw(domain.MulDiv(grossFee.Raw(), 7500, domain.BpsScale))
+		discount = 7500 // 25% off (75%)
 	case domain.VenuePerp:
-		// Descuento del 10% para perp (90% del monto)
-		netAmount = domain.AmountFromRaw(domain.MulDiv(grossFee.Raw(), 9000, domain.BpsScale))
+		discount = 9000 // 10% off (90%)
 	default:
-		// Sin descuento si no es spot ni perp
-		netAmount = grossFee
+		discount = domain.BpsScale
 	}
-
-	return netAmount, grossFee
+	netFee = domain.AmountFromRaw(domain.MulDiv(grossFee.Raw(), discount, domain.BpsScale))
+	return netFee, grossFee
 }

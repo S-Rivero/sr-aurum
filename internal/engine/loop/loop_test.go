@@ -80,3 +80,63 @@ func TestTradingLoopEndToEndCausalityAndInvariants(t *testing.T) {
 		t.Fatalf("MaxDrawdown midió la mecha posterior al SL: obtenido %s (esperado <= $125)", tl.DDTracker.MaxDrawdown())
 	}
 }
+
+func BenchmarkTradingLoop_OnMinuteCandle(b *testing.B) {
+	t0 := domain.NewTimestamp(1_600_000_000_000)
+	const n = 2000
+	candles := make([]domain.Candle, n)
+	vals := make([]float64, n)
+	for i := range candles {
+		p := 100.0 + float64(i%10)
+		candles[i] = domain.Candle{
+			Timestamp: t0.Add(int64(i) * domain.MinuteInMs),
+			Open:      domain.NewPrice(p),
+			High:      domain.NewPrice(p + 2),
+			Low:       domain.NewPrice(p - 2),
+			Close:     domain.NewPrice(p + 0.5),
+			Volume:    domain.NewQty(10),
+		}
+		if i%50 == 0 {
+			vals[i] = 1.0
+		}
+	}
+	entryRule := rules.GreaterThan(
+		rules.NewSeriesOperand(indicators.IndicatorResult{Values: vals, Offset: 0}, 0),
+		rules.NewConstOperand(0.5),
+	)
+	exitRule := rules.LessThan(
+		rules.NewSeriesOperand(indicators.IndicatorResult{Values: vals, Offset: 0}, 0),
+		rules.NewConstOperand(-1.0),
+	)
+	cfg := LoopConfig{
+		Symbol:         "BTCUSDT",
+		InitialCapital: domain.NewAmount(10000.0),
+		Leverage:       2,
+		SizingMode:     SizingPctAvailable,
+		SizingRate:     domain.NewRate(0.25),
+		Instrument: venue.InstrumentSpec{
+			Venue:        domain.VenuePerp,
+			TickSize:     domain.NewPrice(0.01),
+			LotSize:      domain.NewQty(0.001),
+			MakerFeeRate: domain.NewRate(0.0002),
+			TakerFeeRate: domain.NewRate(0.0005),
+			SlippageBps:  2,
+		},
+		SampleInterval: domain.TF1h,
+		ActiveTFs:      []domain.Timeframe{domain.TF1m},
+		EntrySide:      domain.SideLong,
+		EntryRule:      entryRule,
+		ExitRule:       exitRule,
+		TrailCfg:       exits.TrailAndRatchetConfig{FixedStopCapitalPct: domain.NewRate(0.05)},
+	}
+
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		b.StopTimer()
+		tl := NewTradingLoop(cfg, [][]domain.Candle{candles}, nil)
+		b.StartTimer()
+		for j := 0; j < n; j++ {
+			tl.OnMinuteCandle(candles[j])
+		}
+	}
+}

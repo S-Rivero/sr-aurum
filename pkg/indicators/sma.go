@@ -17,14 +17,14 @@ func SMAInto(dst []float64, src []float64, period int) IndicatorResult {
 	}
 
 	var sum float64
-	for i := 0; i < len(src); i++ {
+	for i := 0; i < period; i++ {
 		sum += src[i]
-		if i >= period {
-			sum -= src[i-period]
-		}
-		if i >= period-1 {
-			out[i] = sum / float64(period)
-		}
+	}
+	out[offset] = sum / float64(period)
+
+	for i := period; i < len(src); i++ {
+		sum += src[i] - src[i-period]
+		out[i] = sum / float64(period)
 	}
 
 	return IndicatorResult{Values: out, Offset: offset}

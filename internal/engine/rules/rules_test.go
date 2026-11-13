@@ -55,4 +55,9 @@ func TestBooleanRulesMultiTFAndCross(t *testing.T) {
 	if combined.Eval([]int{-1, -1}) {
 		t.Fatal("Con closedBarIdx = -1 toda regla debe retornar false")
 	}
+
+	// 5. Seguridad: Or() y And() vacíos nunca deben evaluar true
+	if Or().Eval([]int{2, 1}) || And().Eval([]int{2, 1}) {
+		t.Fatal("Or() y And() vacíos deben retornar false por seguridad")
+	}
 }

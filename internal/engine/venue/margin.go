@@ -19,13 +19,17 @@ func CalculateIsolatedLiqPrice(side domain.Side, entryPrice domain.Price, qty do
 	maint := CalculateMaintenanceMargin(entryPrice, qty, mmr)
 	buffer := lockedMargin.Sub(maint)
 	deltaPrice := domain.PriceFromRaw(domain.MulDiv(buffer.Raw(), domain.Scale, qty.Raw()))
-	if side == domain.SideLong {
+
+	switch side {
+	case domain.SideLong:
 		if deltaPrice >= entryPrice {
 			return 0
 		}
 		return entryPrice - deltaPrice
-	} else {
+	case domain.SideShort:
 		return entryPrice + deltaPrice
+	default:
+		return 0
 	}
 }
 
@@ -34,16 +38,19 @@ func MaxIsolatedLossExceedsMargin(pos Position, fillPrice domain.Price) bool {
 		return false
 	}
 	var loss domain.Amount
-	if pos.Side == domain.SideLong {
+	switch pos.Side {
+	case domain.SideLong:
 		if fillPrice >= pos.EntryPrice {
 			return false
 		}
 		loss = (pos.EntryPrice - fillPrice).Mul(pos.Qty)
-	} else {
+	case domain.SideShort:
 		if fillPrice <= pos.EntryPrice {
 			return false
 		}
 		loss = (fillPrice - pos.EntryPrice).Mul(pos.Qty)
+	default:
+		return false
 	}
 	return loss >= pos.LockedMargin
 }

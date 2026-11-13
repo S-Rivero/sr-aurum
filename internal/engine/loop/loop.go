@@ -28,13 +28,28 @@ type TradingLoop struct {
 
 // NewTradingLoop inicializa una instancia completa de TradingLoop lista para correr en Backtest o en Vivo.
 func NewTradingLoop(cfg LoopConfig, tfCandles [][]domain.Candle, fundingEvents []domain.FundingEvent) *TradingLoop {
+	ledgerCap := 256
+	samplerCap := 64
+	if len(tfCandles) > 0 && len(tfCandles[0]) > 0 {
+		minutes := len(tfCandles[0])
+		if minutes/4 > ledgerCap {
+			ledgerCap = minutes / 4
+		}
+		durMs := cfg.SampleInterval.DurationMs()
+		if durMs <= 0 {
+			durMs = domain.TF1h.DurationMs()
+		}
+		if estSamples := minutes/int(durMs/domain.MinuteInMs) + 8; estSamples > samplerCap {
+			samplerCap = estSamples
+		}
+	}
 	return &TradingLoop{
 		Cfg:           cfg,
 		Clock:         clock.NewHistoricalClock(cfg.ActiveTFs, tfCandles),
 		Venue:         venue.NewSimVenue(cfg.Instrument, cfg.PessimisticMode),
-		Ledger:        ledger.NewLedger(cfg.Symbol, cfg.InitialCapital, 64),
+		Ledger:        ledger.NewLedger(cfg.Symbol, cfg.InitialCapital, ledgerCap),
 		DDTracker:     ledger.NewDrawdownTracker(cfg.InitialCapital),
-		Sampler:       ledger.NewEquitySampler(cfg.SampleInterval, 64),
+		Sampler:       ledger.NewEquitySampler(cfg.SampleInterval, samplerCap),
 		FundingEvents: fundingEvents,
 	}
 }

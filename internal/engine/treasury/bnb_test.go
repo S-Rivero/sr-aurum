@@ -38,4 +38,11 @@ func TestBNBConciliatorASOFAnd2017Fallback(t *testing.T) {
 	if res.TotalFeesPaidBNB != domain.NewQty(2.75) || res.FinalBalanceBNB != domain.NewQty(0.25) {
 		t.Fatalf("Invariante 3 de Gas BNB incorrecto: Paid=%s Final=%s", res.TotalFeesPaidBNB, res.FinalBalanceBNB)
 	}
+
+	// Caso sin velas BNB disponibles en absoluto (ej. pre-listado): todos los fees deben caer a FallbackGrossUSDT
+	emptyRes := ConciliateBNB(records, nil, domain.MinuteInMs, domain.NewQty(1.0), domain.NewAmount(10.0))
+	wantFallback := domain.NewAmount(1.0).Add(domain.NewAmount(30.0)).Add(domain.NewAmount(6.0))
+	if emptyRes.FallbackGrossUSDT != wantFallback || emptyRes.FinalBalanceBNB != domain.NewQty(1.0) || emptyRes.RefillCount != 0 {
+		t.Fatalf("ConciliateBNB sin velas BNB falló fallback: obtenido %+v wantFallback=%s", emptyRes, wantFallback)
+	}
 }
