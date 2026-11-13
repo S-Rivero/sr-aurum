@@ -15,43 +15,129 @@ const (
 	ReactionCancelRemaining
 )
 
-// TPStage define un escalón individual de Take Profit (máximo 4 escalones).
+// TPStage define un escalón individual de Take Profit.
 type TPStage struct {
-	TargetCapitalROI domain.Rate   // Ganancia sobre la plata puesta que dispara el escalón (se divide por Leverage)
-	Reaction         StageReaction // Reacción al tocar el escalón
-	ClosePct         domain.Rate   // Porcentaje de InitialQty a cerrar (ej. 0.25 = 25%) si Reaction == ReactionClosePartialPct
-	MoveToBreakeven  bool          // Si true, además propone mover el StopPrice a EntryPrice para el minuto t+1
+	TargetCapitalROI domain.Rate
+	Reaction         StageReaction
+	ClosePct         domain.Rate
+	MoveToBreakeven  bool
 }
 
 // DCALevel define un escalón de compra en la Escalera DCA a la baja.
 type DCALevel struct {
-	DropCapitalROI domain.Rate // Caída porcentual desde el precio inicial (sobre capital o activo)
-	WeightPct      domain.Rate // Fracción del presupuesto total DCA asignada a este escalón (la suma de todos debe ser Scale = 1.0)
+	DropCapitalROI domain.Rate
+	WeightPct      domain.Rate
 }
 
-// TargetPriceForStage calcula el precio objetivo del activo para un TPStage dado entryPrice, side y leverage:
-// delta = MulDiv(entryPrice, TargetCapitalROI, Scale * leverage).
-// En Long: entryPrice + delta (QuantizeCeil(tickSize)). En Short: entryPrice - delta (QuantizeFloor(tickSize)).
+// TargetPriceForStage calcula el precio objetivo del activo para un TPStage dado entryPrice, side y leverage.
 func TargetPriceForStage(side domain.Side, entryPrice domain.Price, leverage int64, targetCapitalROI domain.Rate, tickSize domain.Price) domain.Price {
-	// TODO: implementar en T20
-	return 0
+	if entryPrice <= 0 {
+		return 0
+	}
+	if leverage < 1 {
+		leverage = 1
+	}
+
+	delta := domain.PriceFromRaw(domain.MulDiv(entryPrice.Raw(), targetCapitalROI.Raw(), domain.Scale*leverage))
+	switch side {
+	case domain.SideLong:
+		return (entryPrice + delta).QuantizeCeil(tickSize)
+	case domain.SideShort:
+		res := (entryPrice - delta).QuantizeFloor(tickSize)
+		if res < 0 {
+			return 0
+		}
+		return res
+	default:
+		return 0
+	}
 }
 
-// ResolvePartialCloseQty calcula la cantidad exacta a cerrar en un escalón de TP aplicando la Regla Anti-Dust:
-//   - Si reaction == ReactionClose100Pct: retorna pos.Qty.
-//   - Si reaction == ReactionClosePartialPct: calcula candidate = MulDiv(pos.InitialQty, closePct, Scale).QuantizeFloor(lotSize).
-//     Si candidate <= 0, usa lotSize. Si candidate >= pos.Qty o si el remanente (pos.Qty - candidate) < lotSize,
-//     retorna pos.Qty (cierra el 100% remanente para no dejar polvo invendible).
+// ResolvePartialCloseQty calcula la cantidad exacta a cerrar en un escalón de TP aplicando la Regla Anti-Dust.
 func ResolvePartialCloseQty(pos venue.Position, reaction StageReaction, closePct domain.Rate, lotSize domain.Qty) domain.Qty {
-	// TODO: implementar en T20
-	return 0
+	if !pos.IsOpen || pos.Qty <= 0 {
+		return 0
+	}
+	if reaction == ReactionClose100Pct {
+		return pos.Qty
+	}
+	if reaction != ReactionClosePartialPct {
+		return 0
+	}
+
+	baseQty := pos.InitialQty
+	if baseQty <= 0 {
+		baseQty = pos.Qty
+	}
+
+	cand := domain.QtyFromRaw(domain.MulDiv(baseQty.Raw(), closePct.Raw(), domain.Scale)).QuantizeFloor(lotSize)
+	if cand <= 0 {
+		cand = lotSize
+	}
+
+	if cand >= pos.Qty || (lotSize > 0 && pos.Qty.Sub(cand) < lotSize) {
+		return pos.Qty
+	}
+	return cand
 }
 
-// ValidateDCALadder verifica antes de abrir la operación que una escalera DCA sea segura frente a liquidación:
-// Simula la acumulación de compras nivel por nivel (0..len-1) repartiendo totalBudgetUSDT según WeightPct,
-// calculando en cada paso el precio promedio ponderado (WAP) y el LiqPrice aislado acumulado.
-// En Long, el precio de entrada del nivel k debe ser estrictamente mayor que el LiqPrice acumulado del nivel k-1.
+// ValidateDCALadder verifica antes de abrir la operación que una escalera DCA sea segura frente a liquidación.
 func ValidateDCALadder(side domain.Side, initialEntryPrice domain.Price, leverage int64, totalBudgetUSDT domain.Amount, levels []DCALevel, mmr domain.Rate, lotSize domain.Qty) bool {
-	// TODO: implementar en T20
-	return false
+	if len(levels) == 0 || !side.IsValid() || initialEntryPrice <= 0 || totalBudgetUSDT <= 0 {
+		return false
+	}
+	if leverage < 1 {
+		leverage = 1
+	}
+
+	var accQty domain.Qty
+	var accMargin domain.Amount
+	var accNotional domain.Amount
+	var prevLiqPrice domain.Price
+
+	for k := 0; k < len(levels); k++ {
+		lvl := levels[k]
+		if lvl.WeightPct <= 0 || lvl.DropCapitalROI < 0 {
+			return false
+		}
+
+		delta := domain.PriceFromRaw(domain.MulDiv(initialEntryPrice.Raw(), lvl.DropCapitalROI.Raw(), domain.Scale*leverage))
+		var lvlPrice domain.Price
+		if side == domain.SideLong {
+			lvlPrice = initialEntryPrice - delta
+		} else {
+			lvlPrice = initialEntryPrice + delta
+		}
+		if lvlPrice <= 0 {
+			return false
+		}
+
+		if k > 0 {
+			if side == domain.SideLong && lvlPrice <= prevLiqPrice {
+				return false
+			}
+			if side == domain.SideShort && prevLiqPrice > 0 && lvlPrice >= prevLiqPrice {
+				return false
+			}
+		}
+
+		lvlMargin := domain.AmountFromRaw(domain.MulDiv(totalBudgetUSDT.Raw(), lvl.WeightPct.Raw(), domain.Scale))
+		if lvlMargin <= 0 {
+			return false
+		}
+
+		lvlQty := domain.QtyFromRaw(domain.MulDiv(lvlMargin.Raw()*leverage, domain.Scale, lvlPrice.Raw())).QuantizeFloor(lotSize)
+		if lvlQty <= 0 {
+			return false
+		}
+
+		accNotional = accNotional.Add(lvlPrice.Mul(lvlQty))
+		accQty = accQty.Add(lvlQty)
+		accMargin = accMargin.Add(lvlMargin)
+
+		wap := domain.PriceFromRaw(domain.MulDiv(accNotional.Raw(), domain.Scale, accQty.Raw()))
+		prevLiqPrice = venue.CalculateIsolatedLiqPrice(side, wap, accQty, accMargin, mmr)
+	}
+
+	return true
 }
