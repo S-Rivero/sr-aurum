@@ -2,6 +2,7 @@ package loop
 
 import (
 	"sr-aurum/internal/engine/clock"
+	"sr-aurum/internal/engine/exits"
 	"sr-aurum/internal/engine/ledger"
 	"sr-aurum/internal/engine/venue"
 	"sr-aurum/pkg/domain"
@@ -27,22 +28,251 @@ type TradingLoop struct {
 
 // NewTradingLoop inicializa una instancia completa de TradingLoop lista para correr en Backtest o en Vivo.
 func NewTradingLoop(cfg LoopConfig, tfCandles [][]domain.Candle, fundingEvents []domain.FundingEvent) *TradingLoop {
-	// TODO: implementar en T22
-	return nil
+	return &TradingLoop{
+		Cfg:           cfg,
+		Clock:         clock.NewHistoricalClock(cfg.ActiveTFs, tfCandles),
+		Venue:         venue.NewSimVenue(cfg.Instrument, cfg.PessimisticMode),
+		Ledger:        ledger.NewLedger(cfg.Symbol, cfg.InitialCapital, 64),
+		DDTracker:     ledger.NewDrawdownTracker(cfg.InitialCapital),
+		Sampler:       ledger.NewEquitySampler(cfg.SampleInterval, 64),
+		FundingEvents: fundingEvents,
+	}
 }
 
-// OnMinuteCandle procesa exactamente 1 vela cerrada de 1 minuto (c1m):
-// 0. Si había pendingEntry o pendingExit emitida al cierre del minuto anterior (t-1), la ejecuta en c1m.Open (Causalidad Invariante 1).
-// 1. Procesa eventos de Funding cuyo FundingTimeMs <= currentMinuteEndTs.
-// 2. FASE 1 DEL MINUTO: Si hay posición abierta, evalúa salidas OCO (Liq, SL de t-1, TP) contra c1m y actualiza DrawdownTracker (con tope al SL si salió por SL).
-// 3. FASE 2 DEL MINUTO: Si la posición sigue abierta, actualiza stops monotónicos (Ratchet / Trailing) para t+1.
-// 4. Avanza HistoricalClock.Advance1m(c1m.Timestamp): si cerró algún TF activo, evalúa EntryRule / ExitRule y agenda pendingEntry / pendingExit para el Open del minuto t+1.
-// 5. Registra muestra en EquitySampler.Observe(currentMinuteEndTs, currentEquity).
+// OnMinuteCandle procesa exactamente 1 vela cerrada de 1 minuto (c1m) garantizando causalidad (Invariante 1).
 func (tl *TradingLoop) OnMinuteCandle(c1m domain.Candle) {
-	// TODO: implementar en T22
+	currentMinuteEndTs := c1m.Timestamp.Add(domain.MinuteInMs)
+	exitedSLOrLiqThisMin := false
+
+	// Paso 0: Órdenes pendientes emitidas al cierre de t-1 ejecutadas en c1m.Open.
+	if tl.pendingExit && tl.CurrentPos.IsOpen {
+		fillPrice := venue.ApplySlippageAndQuantize(
+			c1m.Open,
+			tl.CurrentPos.Side == domain.SideShort,
+			tl.Cfg.Instrument.SlippageBps,
+			tl.Cfg.Instrument.TickSize,
+		)
+		rawPnL := positionPnL(tl.CurrentPos, tl.CurrentPos.Qty, fillPrice)
+		netFee, grossFee := venue.CalculateFillFees(tl.Cfg.Instrument, fillPrice, tl.CurrentPos.Qty, false)
+		isLiq := venue.MaxIsolatedLossExceedsMargin(tl.CurrentPos, fillPrice)
+
+		tl.orderSeq++
+		tl.Ledger.SettleClose(
+			tl.orderSeq,
+			c1m.Timestamp,
+			tl.CurrentPos.Qty,
+			tl.CurrentPos.Qty,
+			rawPnL,
+			netFee,
+			grossFee,
+			isLiq,
+			uint8(venue.ExitReasonSignal),
+		)
+		tl.CurrentPos.IsOpen = false
+		tl.CurrentPos.Qty = 0
+		tl.CurrentPos.LockedMargin = 0
+		tl.pendingExit = false
+	}
+
+	if tl.pendingEntry && !tl.CurrentPos.IsOpen {
+		budget := ComputeOrderMarginBudget(tl.Cfg, tl.Ledger.AvailableCash)
+		pos, netFee, grossFee := BuildMarketEntryPosition(tl.Cfg, budget, c1m.Open)
+		if pos.IsOpen {
+			tl.orderSeq++
+			if tl.Ledger.LockMargin(tl.orderSeq, c1m.Timestamp, pos.LockedMargin, netFee, grossFee) {
+				tl.CurrentPos = pos
+				tl.peakPosPrice = pos.EntryPrice
+				tl.nextTPStageIdx = 0
+			}
+		}
+		tl.pendingEntry = false
+	}
+
+	// Paso 1: Cursor monotónico de Funding cada 8h.
+	for tl.fundingCursor < len(tl.FundingEvents) && tl.FundingEvents[tl.fundingCursor].FundingTimeMs <= currentMinuteEndTs {
+		ev := tl.FundingEvents[tl.fundingCursor]
+		tl.fundingCursor++
+		if tl.CurrentPos.IsOpen {
+			cf := venue.ComputeFundingCashflow(tl.CurrentPos, ev, c1m.Open)
+			if cf != 0 {
+				tl.Ledger.SettleFunding(currentMinuteEndTs, cf)
+				tl.CurrentPos.LockedMargin = tl.Ledger.LockedMargin
+				tl.CurrentPos.LiqPrice = venue.CalculateIsolatedLiqPrice(
+					tl.CurrentPos.Side,
+					tl.CurrentPos.EntryPrice,
+					tl.CurrentPos.Qty,
+					tl.CurrentPos.LockedMargin,
+					venue.DefaultMaintMarginRate,
+				)
+				maint := venue.CalculateMaintenanceMargin(tl.CurrentPos.EntryPrice, tl.CurrentPos.Qty, venue.DefaultMaintMarginRate)
+				if tl.CurrentPos.LockedMargin <= maint {
+					tl.orderSeq++
+					tl.Ledger.SettleClose(
+						tl.orderSeq,
+						currentMinuteEndTs,
+						tl.CurrentPos.Qty,
+						tl.CurrentPos.Qty,
+						-tl.CurrentPos.LockedMargin,
+						0,
+						0,
+						true,
+						uint8(venue.ExitReasonLiquidation),
+					)
+					tl.CurrentPos.IsOpen = false
+					tl.CurrentPos.Qty = 0
+					tl.CurrentPos.LockedMargin = 0
+					tl.DDTracker.UpdateMinute(true, tl.Ledger.AvailableCash, tl.Ledger.AvailableCash, tl.Ledger.AvailableCash)
+					exitedSLOrLiqThisMin = true
+				}
+			}
+		}
+	}
+
+	// Paso 2: Fase 1 de Salidas OCO contra c1m e Invariante Drawdown Post-SL.
+	if tl.CurrentPos.IsOpen {
+		res := tl.Venue.EvaluatePositionExits(c1m, tl.CurrentPos)
+		switch res.Reason {
+		case venue.ExitReasonStopLoss, venue.ExitReasonLiquidation:
+			rawPnL := positionPnL(tl.CurrentPos, tl.CurrentPos.Qty, res.FillPrice)
+			netFee, grossFee := venue.CalculateFillFees(tl.Cfg.Instrument, res.FillPrice, tl.CurrentPos.Qty, res.IsMaker)
+			isLiq := res.Reason == venue.ExitReasonLiquidation
+
+			tl.orderSeq++
+			tl.Ledger.SettleClose(
+				tl.orderSeq,
+				currentMinuteEndTs,
+				tl.CurrentPos.Qty,
+				tl.CurrentPos.Qty,
+				rawPnL,
+				netFee,
+				grossFee,
+				isLiq,
+				uint8(res.Reason),
+			)
+			tl.CurrentPos.IsOpen = false
+			tl.CurrentPos.Qty = 0
+			tl.CurrentPos.LockedMargin = 0
+			tl.DDTracker.UpdateMinute(true, tl.Ledger.AvailableCash, tl.Ledger.AvailableCash, tl.Ledger.AvailableCash)
+			exitedSLOrLiqThisMin = true
+
+		case venue.ExitReasonTakeProfit:
+			closeQty := tl.CurrentPos.Qty
+			if tl.nextTPStageIdx < len(tl.Cfg.TPStages) {
+				stage := tl.Cfg.TPStages[tl.nextTPStageIdx]
+				if stage.Reaction == exits.ReactionCancelRemaining {
+					tl.CurrentPos.TPPrice = 0
+					closeQty = 0
+				} else {
+					closeQty = exits.ResolvePartialCloseQty(tl.CurrentPos, stage.Reaction, stage.ClosePct, tl.Cfg.Instrument.LotSize)
+					if stage.Reaction == exits.ReactionMoveSLToBreakeven || stage.MoveToBreakeven {
+						if tl.CurrentPos.Side == domain.SideLong && (tl.CurrentPos.StopPrice == 0 || tl.CurrentPos.EntryPrice > tl.CurrentPos.StopPrice) {
+							tl.CurrentPos.StopPrice = tl.CurrentPos.EntryPrice
+						} else if tl.CurrentPos.Side == domain.SideShort && (tl.CurrentPos.StopPrice == 0 || tl.CurrentPos.EntryPrice < tl.CurrentPos.StopPrice) {
+							tl.CurrentPos.StopPrice = tl.CurrentPos.EntryPrice
+						}
+					}
+				}
+			}
+
+			if closeQty > 0 {
+				rawPnL := positionPnL(tl.CurrentPos, closeQty, res.FillPrice)
+				netFee, grossFee := venue.CalculateFillFees(tl.Cfg.Instrument, res.FillPrice, closeQty, res.IsMaker)
+				totalQty := tl.CurrentPos.Qty
+
+				tl.orderSeq++
+				tl.Ledger.SettleClose(
+					tl.orderSeq,
+					currentMinuteEndTs,
+					closeQty,
+					totalQty,
+					rawPnL,
+					netFee,
+					grossFee,
+					false,
+					uint8(venue.ExitReasonTakeProfit),
+				)
+				tl.CurrentPos.Qty = tl.CurrentPos.Qty.Sub(closeQty)
+				tl.CurrentPos.LockedMargin = tl.Ledger.LockedMargin
+				if tl.CurrentPos.Qty <= 0 {
+					tl.CurrentPos.IsOpen = false
+					tl.CurrentPos.TPPrice = 0
+				} else {
+					tl.nextTPStageIdx++
+					if tl.nextTPStageIdx < len(tl.Cfg.TPStages) {
+						tl.CurrentPos.TPPrice = exits.TargetPriceForStage(
+							tl.CurrentPos.Side,
+							tl.CurrentPos.EntryPrice,
+							tl.CurrentPos.Leverage,
+							tl.Cfg.TPStages[tl.nextTPStageIdx].TargetCapitalROI,
+							tl.Cfg.Instrument.TickSize,
+						)
+					} else {
+						tl.CurrentPos.TPPrice = 0
+					}
+				}
+			}
+			tl.updateMinuteDrawdown(c1m)
+
+		default:
+			tl.updateMinuteDrawdown(c1m)
+		}
+	} else if !exitedSLOrLiqThisMin {
+		tl.DDTracker.UpdateMinute(false, tl.Ledger.AvailableCash, tl.Ledger.AvailableCash, tl.Ledger.AvailableCash)
+	}
+
+	// Paso 3: Fase 2 Monotónica (Ratchet y Trailing Stop para t+1).
+	if tl.CurrentPos.IsOpen {
+		exits.UpdateMonotonicStop(c1m, &tl.CurrentPos, &tl.peakPosPrice, tl.Cfg.TrailCfg, tl.Cfg.Instrument.TickSize)
+	}
+
+	// Paso 4: Reloj Multi-TF y evaluación booleana de reglas sobre velas 100% cerradas.
+	if tl.Clock.Advance1m(c1m.Timestamp) {
+		idxs := tl.Clock.ClosedBarIndices()
+		if !tl.CurrentPos.IsOpen && tl.Cfg.EntryRule != nil && tl.Cfg.EntryRule.Eval(idxs) {
+			tl.pendingEntry = true
+		}
+		if tl.CurrentPos.IsOpen && tl.Cfg.ExitRule != nil && tl.Cfg.ExitRule.Eval(idxs) {
+			tl.pendingExit = true
+		}
+	}
+
+	// Paso 5: Sampler MTM al cierre del minuto.
+	mtmEquity := tl.Ledger.AvailableCash.Add(tl.Ledger.LockedMargin)
+	if tl.CurrentPos.IsOpen {
+		mtmEquity = mtmEquity.Add(positionPnL(tl.CurrentPos, tl.CurrentPos.Qty, c1m.Close))
+	}
+	tl.Sampler.Observe(currentMinuteEndTs, mtmEquity)
 }
 
 // Run ejecuta el bucle completo sobre baseCandles1m de principio a fin.
 func (tl *TradingLoop) Run(baseCandles1m []domain.Candle) {
-	// TODO: implementar en T22
+	for i := range baseCandles1m {
+		tl.OnMinuteCandle(baseCandles1m[i])
+	}
+}
+
+func (tl *TradingLoop) updateMinuteDrawdown(c1m domain.Candle) {
+	if !tl.CurrentPos.IsOpen {
+		tl.DDTracker.UpdateMinute(false, tl.Ledger.AvailableCash, tl.Ledger.AvailableCash, tl.Ledger.AvailableCash)
+		return
+	}
+	baseEq := tl.Ledger.AvailableCash.Add(tl.Ledger.LockedMargin)
+	favPrice, advPrice := c1m.High, c1m.Low
+	if tl.CurrentPos.Side == domain.SideShort {
+		favPrice, advPrice = c1m.Low, c1m.High
+	}
+	closeEq := baseEq.Add(positionPnL(tl.CurrentPos, tl.CurrentPos.Qty, c1m.Close))
+	favEq := baseEq.Add(positionPnL(tl.CurrentPos, tl.CurrentPos.Qty, favPrice))
+	advEq := baseEq.Add(positionPnL(tl.CurrentPos, tl.CurrentPos.Qty, advPrice))
+	tl.DDTracker.UpdateMinute(false, closeEq, favEq, advEq)
+}
+
+func positionPnL(pos venue.Position, qty domain.Qty, exitPrice domain.Price) domain.Amount {
+	if qty <= 0 {
+		return 0
+	}
+	if pos.Side == domain.SideLong {
+		return (exitPrice - pos.EntryPrice).Mul(qty)
+	}
+	return (pos.EntryPrice - exitPrice).Mul(qty)
 }
