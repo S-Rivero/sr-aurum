@@ -690,6 +690,41 @@ def auto_sanitize_go_source(code: str, error_text: str) -> tuple[str, bool]:
         if modified:
             code = "".join(lines)
 
+    # 3. Método inexistente .Neg() en tipos numéricos de dominio (Amount, Price, Qty, Rate)
+    if "has no field or method Neg" in error_text:
+        new_code, n = re.subn(
+            r'\b([a-zA-Z_][a-zA-Z0-9_]*(?:\.[a-zA-Z_][a-zA-Z0-9_]*)*)\.Neg\(\)',
+            r'(-\1)',
+            code,
+        )
+        if n > 0:
+            code = new_code
+            modified = True
+
+    # 4. Métodos inexistentes .Add() / .Sub() en domain.Price (type Price int64)
+    price_op_lines = re.findall(
+        r':(\d+):\d+:\s*([a-zA-Z_][a-zA-Z0-9_]*(?:\.[a-zA-Z_][a-zA-Z0-9_]*)*)\.(Add|Sub) undefined \(type domain\.Price',
+        error_text,
+    )
+    if price_op_lines:
+        lines = code.splitlines(keepends=True)
+        lines_changed = False
+        for line_str, recv, op in price_op_lines:
+            idx = int(line_str) - 1
+            if 0 <= idx < len(lines):
+                sym = "+" if op == "Add" else "-"
+                patched = re.sub(
+                    rf'\b{re.escape(recv)}\.{op}\(([^()]+)\)',
+                    rf'({recv} {sym} \1)',
+                    lines[idx],
+                )
+                if patched != lines[idx]:
+                    lines[idx] = patched
+                    lines_changed = True
+        if lines_changed:
+            code = "".join(lines)
+            modified = True
+
     return code, modified
 
 
@@ -710,7 +745,7 @@ def resolve_initial_tier(task: dict) -> str:
     return "fast"
 
 
-def run_plan(plan_path: Path, max_attempts: int = 3, auto_commit: bool = False, task_id_filter: str = None, force_dual: bool = False):
+def run_plan(plan_path: Path, max_attempts: int = 3, auto_commit: bool = False, task_id_filter: str = None, force_dual: bool = False, phase: str = None):
     # Sincronización automática de reglas (reglas_formato_humano -> reglas_formato_llm)
     try:
         sync_all_rules()
@@ -723,14 +758,29 @@ def run_plan(plan_path: Path, max_attempts: int = 3, auto_commit: bool = False, 
     if not (root_dir / ".git").exists() and (Path.cwd() / ".git").exists():
         root_dir = Path.cwd().resolve()
 
+    phase_name = phase or plan_data.get("phase") or project_cfg.get("phase")
+    if not phase_name:
+        for part in reversed(plan_path.parts):
+            if "fase" in part.lower():
+                phase_name = part.lower()
+                break
+    if not phase_name:
+        phase_name = "fase_2"
+    project_cfg["phase"] = phase_name
+
     protected = {Path(p).as_posix() for p in project_cfg.get("protected_files", [])}
     tasks = plan_data.get("tasks", [])
+    for t in tasks:
+        t["_phase"] = phase_name
+
     log_dir = plan_path.resolve().parent / ".local_logs"
     status_path = plan_path.resolve().parent / "local_run_status.json"
 
     # Clasificar tareas pendientes para agrupar por modelo (evitar hot-swap en VRAM)
     pending_fast = []
     pending_heavy = []
+    target_to_task = {Path(t["target_file"]).as_posix(): t for t in tasks}
+
     for t in tasks:
         if task_id_filter and t.get("id") != task_id_filter:
             continue
@@ -744,7 +794,21 @@ def run_plan(plan_path: Path, max_attempts: int = 3, auto_commit: bool = False, 
         mode = resolve_initial_tier(t)
         t["_resolved_mode"] = mode
         if mode in ("fast", "cascade"):
-            pending_fast.append(t)
+            # Verificar si depende de alguna tarea previa aún no aprobada (PASSED)
+            has_unpassed_dep = False
+            for cf in t.get("context_files", []):
+                cf_posix = Path(cf).as_posix()
+                if cf_posix in target_to_task:
+                    dep_task = target_to_task[cf_posix]
+                    if dep_task["id"] != t["id"] and dep_task.get("status") != "PASSED":
+                        has_unpassed_dep = True
+                        log_msg(f"  [DEP DEFER] `{t['id']}` depende de `{dep_task['id']}` (`{cf_posix}`) que aún no está PASSED -> diferida a 'heavy'...")
+                        break
+            if has_unpassed_dep:
+                t["_resolved_mode"] = "heavy"
+                pending_heavy.append(t)
+            else:
+                pending_fast.append(t)
         else:
             pending_heavy.append(t)
 
@@ -797,7 +861,15 @@ def run_plan(plan_path: Path, max_attempts: int = 3, auto_commit: bool = False, 
                         save_progress(plan_path, plan_data, status_path, results_summary)
 
         # FASE B: Lote Heavy (tareas nativas Heavy + escaladas por Cascade) en Qwen3-Coder-30B-A3B
-        heavy_queue = fallbacks_to_heavy + pending_heavy
+        # Ordenar heavy_queue respetando estrictamente el orden original de tareas en plan_data["tasks"]
+        task_order = {t["id"]: idx for idx, t in enumerate(tasks)}
+        combined_heavy = []
+        seen_ids = set()
+        for t in fallbacks_to_heavy + pending_heavy:
+            if t["id"] not in seen_ids:
+                seen_ids.add(t["id"])
+                combined_heavy.append(t)
+        heavy_queue = sorted(combined_heavy, key=lambda t: task_order.get(t["id"], 9999))
         if heavy_queue:
             if not server.ensure_tier_running("heavy", log_dir):
                 sys.exit(1)
@@ -937,6 +1009,27 @@ def run_attempt_loop(
         status_str = "PASS" if val["passed"] else ("COMPILE_ERR" if val["is_compile_err"] else "TEST_FAIL")
         log_msg(f"  {label_prefix}Intento k={k}: {status_str} | TTFT={infer['ttft_ms']}ms | {infer['tps']} tok/s | Test={val['duration_sec']}s")
 
+        if not val["passed"]:
+            save_error_candidate(
+                root_dir=root_dir,
+                phase_name=project_cfg.get("phase") or task.get("_phase") or "fase_2",
+                task=task,
+                target_rel=target_rel,
+                tier=tier,
+                candidate_label=candidate_label,
+                k=k,
+                code=code,
+                val_output=val["output"],
+                status_str=status_str,
+                duration_sec=step_sec,
+                temp=temp,
+                infer_meta={
+                    "ttft_ms": infer.get("ttft_ms", 0.0),
+                    "tps": infer.get("tps", 0.0),
+                    "tokens": infer.get("tokens", 0)
+                }
+            )
+
         if val["passed"]:
             if target_rel.endswith(".go"):
                 subprocess.run(["gofmt", "-w", str(target_abs)], cwd=str(root_dir), capture_output=True)
@@ -975,14 +1068,87 @@ def run_attempt_loop(
     }
 
 
+def save_error_candidate(
+    root_dir: Path,
+    phase_name: str,
+    task: dict,
+    target_rel: str,
+    tier: str,
+    candidate_label: str,
+    k: int,
+    code: str,
+    val_output: str,
+    status_str: str,
+    duration_sec: float,
+    temp: float,
+    infer_meta: dict = None
+) -> Path:
+    """
+    Preserva los códigos que fallaron en validación para inspección forense y rescate de ideas:
+    Se guardan en .ai/candidates/<phase_name>/<task_id>/ con prefijo de tier y variant (ej. error_fast_strict_k1.go, error_heavy_free_k2.go).
+    """
+    phase = phase_name or task.get("_phase") or "fase_2"
+    cand_dir = root_dir / ".ai" / "candidates" / phase / task["id"]
+    cand_dir.mkdir(parents=True, exist_ok=True)
+
+    if candidate_label:
+        clean_label = candidate_label.lower().replace("-", "_").strip()
+    else:
+        clean_label = tier.lower().strip()
+
+    ext = Path(target_rel).suffix or ".go"
+    err_src_file = cand_dir / f"error_{clean_label}_k{k}{ext}"
+    err_meta_file = cand_dir / f"error_{clean_label}_k{k}.json"
+    err_txt_file = cand_dir / f"error_{clean_label}_k{k}.err.txt"
+
+    comment_pfx = "// " if ext in (".go", ".js", ".ts", ".java", ".c", ".cpp") else "# "
+    indented_err = "\n".join(comment_pfx + line for line in val_output.strip().splitlines()[:30])
+    divider = comment_pfx + "=" * 76
+    header = (
+        f"{divider}\n"
+        f"{comment_pfx}[FAILED ATTEMPT] Tier: {tier} | Variant: {candidate_label or tier} | Attempt: k={k}\n"
+        f"{comment_pfx}Status: {status_str} | Duration: {duration_sec}s | Temp: {temp}\n"
+        f"{comment_pfx}Timestamp: {datetime.now().isoformat()}\n"
+        f"{comment_pfx}Task: {task.get('id', '')} -> {target_rel}\n"
+        f"{comment_pfx}Error:\n"
+        f"{indented_err}\n"
+        f"{divider}\n\n"
+    )
+
+    err_src_file.write_text(header + code, encoding="utf-8")
+    err_txt_file.write_text(val_output, encoding="utf-8")
+
+    meta_payload = {
+        "task_id": task.get("id", ""),
+        "target_file": target_rel,
+        "phase": phase,
+        "tier": tier,
+        "variant": candidate_label or tier,
+        "attempt": k,
+        "status": status_str,
+        "temperature": temp,
+        "duration_sec": duration_sec,
+        "timestamp": datetime.now().isoformat(),
+        "error": val_output,
+        "infer_meta": infer_meta or {}
+    }
+    err_meta_file.write_text(json.dumps(meta_payload, indent=2, ensure_ascii=False), encoding="utf-8")
+
+    label_msg = f"[{candidate_label}] " if candidate_label else ""
+    log_msg(f"  {label_msg}[PRESERVED ERROR] Código con error guardado en `{err_src_file.relative_to(root_dir)}` ({status_str})")
+    return err_src_file
+
+
 def save_dual_candidates(
     root_dir: Path,
     task: dict,
     target_rel: str,
     strict_res: dict,
-    free_res: dict
+    free_res: dict,
+    phase_name: str = ""
 ) -> tuple[Path, int]:
-    cand_dir = root_dir / ".ai" / "candidates" / task["id"]
+    phase = phase_name or task.get("_phase") or "fase_2"
+    cand_dir = root_dir / ".ai" / "candidates" / phase / task["id"]
     cand_dir.mkdir(parents=True, exist_ok=True)
 
     ext = Path(target_rel).suffix or ".go"
@@ -1025,6 +1191,7 @@ def save_dual_candidates(
     comp_file.write_text(json.dumps({
         "task_id": task["id"],
         "target_file": target_rel,
+        "phase": phase,
         "strict": {
             "passed": strict_res.get("passed", False),
             "tier": strict_res.get("tier", "unknown"),
@@ -1113,6 +1280,8 @@ def resolve_dual_workspace(
             target_abs.write_text(skeleton, encoding="utf-8")
         elif backup_content is not None:
             target_abs.write_text(backup_content, encoding="utf-8")
+        if target_rel.endswith(".go"):
+            subprocess.run(["gofmt", "-w", str(target_abs)], cwd=str(root_dir), capture_output=True)
 
         task["status"] = "CIRCUIT_BREAKER"
         task["last_attempt"] = max(strict_res.get("attempts", 1), free_res.get("attempts", 1))
@@ -1239,6 +1408,13 @@ def execute_dual_task_fast(
     strict_status = "PASS" if strict_res["passed"] else "FAIL"
     free_status = "PASS" if free_res["passed"] else "FAIL"
     log_msg(f"  [DUAL CASCADE ESCALATE] Strict={strict_status}, Free={free_status}. Escalando candidatos pendientes a Heavy...")
+    skeleton = task.get("skeleton")
+    if skeleton:
+        target_abs.write_text(skeleton, encoding="utf-8")
+    elif backup_content is not None:
+        target_abs.write_text(backup_content, encoding="utf-8")
+    if target_rel.endswith(".go"):
+        subprocess.run(["gofmt", "-w", str(target_abs)], cwd=str(root_dir), capture_output=True)
     return False, None
 
 
@@ -1461,6 +1637,8 @@ def execute_single_task(
             target_abs.write_text(skeleton, encoding="utf-8")
         elif backup_content is not None:
             target_abs.write_text(backup_content, encoding="utf-8")
+        if target_rel.endswith(".go"):
+            subprocess.run(["gofmt", "-w", str(target_abs)], cwd=str(root_dir), capture_output=True)
 
         if max_attempts >= 3 or task.get("_resolved_mode") != "cascade":
             task["status"] = "CIRCUIT_BREAKER"
@@ -1486,6 +1664,7 @@ def save_progress(plan_path: Path, plan_data: dict, status_path: Path, results_s
         k_clean.pop("_prev_error", None)
         k_clean.pop("_dual_strict_res", None)
         k_clean.pop("_dual_free_res", None)
+        k_clean.pop("_phase", None)
     plan_path.write_text(json.dumps(clean_data, indent=2, ensure_ascii=False), encoding="utf-8")
     status_payload = {
         "updated_at": datetime.now().isoformat(),
@@ -1498,6 +1677,7 @@ def save_progress(plan_path: Path, plan_data: dict, status_path: Path, results_s
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Motor de ejecución local para /atomic_local (Régimen C, N*=3)")
     parser.add_argument("--plan", required=True, help="Ruta al archivo local_tasks.json del plan")
+    parser.add_argument("--phase", default=None, help="Nombre de fase (ej. fase_2) para organizar .ai/candidates/<fase>/")
     parser.add_argument("--task", default=None, help="Filtrar por ID de tarea específica (ej. T5_storage_gaps)")
     parser.add_argument("--dual", action="store_true", help="Forzar modo dual_sample (Strict vs Free) para las tareas ejecutadas")
     parser.add_argument("--max-attempts", type=int, default=3, help="Intentos máximos por tarea (default N*=3)")
@@ -1507,7 +1687,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
 
     plan_path = Path(args.plan).resolve()
-    run_plan(plan_path, max_attempts=args.max_attempts, auto_commit=args.auto_commit, task_id_filter=args.task, force_dual=args.dual)
+    run_plan(plan_path, max_attempts=args.max_attempts, auto_commit=args.auto_commit, task_id_filter=args.task, force_dual=args.dual, phase=args.phase)
 
     if args.dual or args.comparator:
         try:

@@ -3,33 +3,33 @@
     "concepto": "Precio",
     "en_domain": "`Price` (sin prefijo)",
     "fuera_domain": "`domain.Price` (prefijado)",
-    "base": "int64 (1e-8)",
+    "base": "`type Price int64` (1e-8)",
     "constructores": "NewPrice(f)`, `PriceFromRaw(r)`, `p.ToFloat()`, `p.Raw()`, `p.Mul(q)`, `p.QuantizeFloor(tick)`, `p.QuantizeCeil(tick)",
-    "regla_uso": "Entero fijo 1e-8. Prohibido operar con float64 directo."
+    "regla_uso": "Entero int64 fijo 1e-8. SIN `.Add()`, `.Sub()` ni `.Neg()`: usar `+`, `-`, `-p` nativos. Prohibido float64 directo."
   },
   "Qty": {
     "concepto": "Cantidad / Vol",
     "en_domain": "`Qty` (sin prefijo)",
     "fuera_domain": "`domain.Qty` (prefijado)",
-    "base": "int64 (1e-8)",
-    "constructores": "NewQty(f)`, `QtyFromRaw(r)`, `q.ToFloat()`, `q.Raw()`, `q.QuantizeFloor(lot)",
-    "regla_uso": "Entero fijo 1e-8. `c.VolumeQty()` devuelve `Qty`."
+    "base": "`type Qty int64` (1e-8)",
+    "constructores": "NewQty(f)`, `QtyFromRaw(r)`, `q.ToFloat()`, `q.Raw()`, `q.Add(b)`, `q.Sub(b)`, `q.QuantizeFloor(lot)",
+    "regla_uso": "Entero int64 fijo 1e-8. SIN `.Neg()`: usar `-q` nativo. `c.VolumeQty()` devuelve `Qty`."
   },
   "Rate": {
     "concepto": "Funding / Ratio",
     "en_domain": "`Rate` (sin prefijo)",
     "fuera_domain": "`domain.Rate` (prefijado)",
-    "base": "int64 (1e-8)",
+    "base": "`type Rate int64` (1e-8)",
     "constructores": "NewRate(f)`, `RateFromRaw(r)`, `r.ToFloat()`, `r.Raw()",
-    "regla_uso": "Entero con signo escala 1e-8."
+    "regla_uso": "Entero int64 con signo escala 1e-8. SIN `.Neg()`/`.Add()`: usar `+`, `-`, `-r` nativos."
   },
   "Amount": {
     "concepto": "Dinero / Balance",
     "en_domain": "`Amount` (sin prefijo)",
     "fuera_domain": "`domain.Amount` (prefijado)",
-    "base": "int64 (1e-8)",
+    "base": "`type Amount int64` (1e-8)",
     "constructores": "NewAmount(f)`, `AmountFromRaw(r)`, `a.ToFloat()`, `a.Raw()`, `a.Add(b)`, `a.Sub(b)`, `a.MulRate(f)",
-    "regla_uso": "Entero fijo 1e-8 para balances y nocional."
+    "regla_uso": "Entero int64 fijo 1e-8. SIN `.Neg()`: para negar usar `-a` unario (`0 - a`)."
   },
   "Side": {
     "concepto": "Dirección",
