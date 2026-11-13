@@ -16,16 +16,42 @@ func WMAInto(dst []float64, src []float64, period int) IndicatorResult {
 		return IndicatorResult{Values: out, Offset: offset}
 	}
 
-	// Calcular WMA para cada posición válida
-	for i := period - 1; i < len(src); i++ {
-		var sum float64
-		for j := 0; j < period; j++ {
-			weight := float64(j + 1)
-			sum += src[i-period+1+j] * weight
+	if period == 1 {
+		copy(out, src)
+		return IndicatorResult{Values: out, Offset: offset}
+	}
+
+	weightSum := float64(period*(period+1)) / 2.0
+	pf := float64(period)
+
+	// Re-anclaje periódico + desplazamiento por ancla local para mantener O(N) amortizado
+	// evitando deriva de punto flotante en series largas o precios altos.
+	reanchorStep := 1024
+	if period*4 > reanchorStep {
+		reanchorStep = period * 4
+	}
+
+	var anchor, simpleSum, weightedSum float64
+	nextReanchor := offset
+
+	for i := offset; i < len(src); i++ {
+		if i == nextReanchor || weightedSum != weightedSum {
+			anchor = src[i]
+			simpleSum = 0.0
+			weightedSum = 0.0
+			for j := 0; j < period; j++ {
+				d := src[i-period+1+j] - anchor
+				simpleSum += d
+				weightedSum += d * float64(j+1)
+			}
+			nextReanchor = i + reanchorStep
+		} else {
+			dIn := src[i] - anchor
+			dOut := src[i-period] - anchor
+			weightedSum += pf*dIn - simpleSum
+			simpleSum += dIn - dOut
 		}
-		// Dividir por la suma de los pesos: 1 + 2 + ... + period = period*(period+1)/2
-		weightSum := float64(period*(period+1)) / 2.0
-		out[i] = sum / weightSum
+		out[i] = anchor + weightedSum/weightSum
 	}
 
 	return IndicatorResult{Values: out, Offset: offset}
