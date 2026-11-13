@@ -69,3 +69,87 @@ func TestFeatureStoreBatchAndAppend(t *testing.T) {
 		t.Fatal("Get sobre clave inexistente debe retornar false")
 	}
 }
+
+func TestFeatureStoreOHLCAndZeroAllocAppend(t *testing.T) {
+	fs := NewFeatureStore()
+	candles := make([]domain.Candle, 40)
+	for i := range candles {
+		base := 100.0 + float64((i%7)-3)*2.5 + float64(i)*0.4
+		candles[i] = domain.Candle{
+			Timestamp: domain.NewTimestamp(int64(i) * domain.MinuteInMs),
+			Open:      domain.NewPrice(base - 1.0),
+			High:      domain.NewPrice(base + 4.0),
+			Low:       domain.NewPrice(base - 4.0),
+			Close:     domain.NewPrice(base + 1.0),
+			Volume:    domain.NewQty(10.0),
+		}
+	}
+
+	fs.SetCandles(domain.TF1h, candles[:20])
+	specs := []FeatureSpec{
+		{Name: "atr3", Timeframe: domain.TF1h, Kind: KindATR, Period: 3},
+		{Name: "adx3", Timeframe: domain.TF1h, Kind: KindADX, Period: 3},
+		{Name: "willr3", Timeframe: domain.TF1h, Kind: KindWillR, Period: 3},
+		{Name: "psar", Timeframe: domain.TF1h, Kind: KindPSAR, Step: 0.02, MaxStep: 0.2},
+		{Name: "stoch_k", Timeframe: domain.TF1h, Kind: KindStochK, Period: 5, StochKSlow: 3, StochDPeriod: 3},
+		{Name: "stoch_d", Timeframe: domain.TF1h, Kind: KindStochD, Period: 5, StochKSlow: 3, StochDPeriod: 3},
+		{Name: "macd_sig", Timeframe: domain.TF1h, Kind: KindMACDSignal, FastPeriod: 3, SlowPeriod: 6, SigPeriod: 2},
+		{Name: "bb_low", Timeframe: domain.TF1h, Kind: KindBBLower, Period: 5, Mult: 2.0},
+	}
+	fs.ComputeBatch(specs)
+	fs.Reserve(domain.TF1h, len(candles))
+
+	// Referencia directa H/L/C sobre las primeras 20 velas (detecta si H/L se pasan en ceros)
+	h := make([]float64, 20)
+	l := make([]float64, 20)
+	c := make([]float64, 20)
+	for i := 0; i < 20; i++ {
+		h[i] = candles[i].HighPrice().ToFloat()
+		l[i] = candles[i].LowPrice().ToFloat()
+		c[i] = candles[i].ClosePrice().ToFloat()
+	}
+	wantATR := ATR(h, l, c, 3)
+	wantADX := ADX(h, l, c, 3)
+	wantStoch := Stochastic(h, l, c, 5, 3, 3)
+	wantWillR := WilliamsR(h, l, c, 3)
+	wantPSAR := ParabolicSAR(h, l, 0.02, 0.2)
+
+	gotATR, _ := fs.Get("atr3")
+	gotADX, _ := fs.Get("adx3")
+	gotSK, _ := fs.Get("stoch_k")
+	gotSD, _ := fs.Get("stoch_d")
+	gotWR, _ := fs.Get("willr3")
+	gotPSAR, _ := fs.Get("psar")
+
+	for i := 0; i < 20; i++ {
+		if i >= wantATR.Offset && !almostEqual(gotATR.ValueAt(i), wantATR.ValueAt(i), 1e-9) {
+			t.Fatalf("ATR parity mismatch i=%d: got=%v want=%v", i, gotATR.ValueAt(i), wantATR.ValueAt(i))
+		}
+		if i >= wantADX.ADX.Offset && !almostEqual(gotADX.ValueAt(i), wantADX.ADX.ValueAt(i), 1e-9) {
+			t.Fatalf("ADX parity mismatch i=%d: got=%v want=%v", i, gotADX.ValueAt(i), wantADX.ADX.ValueAt(i))
+		}
+		if i >= wantStoch.K.Offset && !almostEqual(gotSK.ValueAt(i), wantStoch.K.ValueAt(i), 1e-9) {
+			t.Fatalf("StochK(5,3,3) parity mismatch i=%d: got=%v want=%v", i, gotSK.ValueAt(i), wantStoch.K.ValueAt(i))
+		}
+		if i >= wantStoch.D.Offset && !almostEqual(gotSD.ValueAt(i), wantStoch.D.ValueAt(i), 1e-9) {
+			t.Fatalf("StochD(5,3,3) parity mismatch i=%d: got=%v want=%v", i, gotSD.ValueAt(i), wantStoch.D.ValueAt(i))
+		}
+		if i >= wantWillR.Offset && !almostEqual(gotWR.ValueAt(i), wantWillR.ValueAt(i), 1e-9) {
+			t.Fatalf("WillR parity mismatch i=%d: got=%v want=%v", i, gotWR.ValueAt(i), wantWillR.ValueAt(i))
+		}
+		if i >= wantPSAR.Offset && !almostEqual(gotPSAR.ValueAt(i), wantPSAR.ValueAt(i), 1e-9) {
+			t.Fatalf("PSAR parity mismatch i=%d: got=%v want=%v", i, gotPSAR.ValueAt(i), wantPSAR.ValueAt(i))
+		}
+	}
+
+	// Validar 0 allocs/op durante Append cuando la capacidad ya está reservada
+	idx := 20
+	allocs := testing.AllocsPerRun(1, func() {
+		for k := 0; k < 10; k++ {
+			fs.Append(domain.TF1h, candles[idx+k])
+		}
+	})
+	if allocs != 0 {
+		t.Fatalf("FeatureStore.Append debe ejecutar con 0 allocs/op tras Reserve, obtenido %v", allocs)
+	}
+}

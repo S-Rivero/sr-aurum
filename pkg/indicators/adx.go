@@ -29,8 +29,10 @@ func ADXInto(dstPlusDI, dstMinusDI, dstADX, high, low, close []float64, period i
 		}
 	}
 
+	pf := float64(period)
 	var smoothTR, smoothPDM, smoothMDM float64
 
+	// Semilla inicial de Wilder: suma de TR, +DM y -DM sobre barras [1..period]
 	for i := 1; i <= period; i++ {
 		upMove := high[i] - high[i-1]
 		downMove := low[i-1] - low[i]
@@ -47,21 +49,25 @@ func ADXInto(dstPlusDI, dstMinusDI, dstADX, high, low, close []float64, period i
 		smoothMDM += minusDM
 	}
 
-	for i := period; i < n; i++ {
-		upMove := high[i] - high[i-1]
-		downMove := low[i-1] - low[i]
-		var plusDM, minusDM float64
-		if upMove > downMove && upMove > 0 {
-			plusDM = upMove
-		}
-		if downMove > upMove && downMove > 0 {
-			minusDM = downMove
-		}
-		tr := math.Max(high[i]-low[i], math.Max(math.Abs(high[i]-close[i-1]), math.Abs(low[i]-close[i-1])))
+	var sumDX float64
 
-		smoothTR = smoothTR - smoothTR/float64(period) + tr
-		smoothPDM = smoothPDM - smoothPDM/float64(period) + plusDM
-		smoothMDM = smoothMDM - smoothMDM/float64(period) + minusDM
+	for i := period; i < n; i++ {
+		if i > period {
+			upMove := high[i] - high[i-1]
+			downMove := low[i-1] - low[i]
+			var plusDM, minusDM float64
+			if upMove > downMove && upMove > 0 {
+				plusDM = upMove
+			}
+			if downMove > upMove && downMove > 0 {
+				minusDM = downMove
+			}
+			tr := math.Max(high[i]-low[i], math.Max(math.Abs(high[i]-close[i-1]), math.Abs(low[i]-close[i-1])))
+
+			smoothTR = smoothTR - smoothTR/pf + tr
+			smoothPDM = smoothPDM - smoothPDM/pf + plusDM
+			smoothMDM = smoothMDM - smoothMDM/pf + minusDM
+		}
 
 		if smoothTR == 0 {
 			pdi[i] = 0
@@ -72,22 +78,18 @@ func ADXInto(dstPlusDI, dstMinusDI, dstADX, high, low, close []float64, period i
 		}
 
 		var dx float64
-		if pdi[i]+mdi[i] == 0 {
-			dx = 0
-		} else {
-			dx = 100.0 * math.Abs(pdi[i]-mdi[i]) / (pdi[i] + mdi[i])
+		diSum := pdi[i] + mdi[i]
+		if diSum != 0 {
+			dx = 100.0 * math.Abs(pdi[i]-mdi[i]) / diSum
 		}
 
-		if i >= adxOffset {
-			if i == adxOffset {
-				var sumDX float64
-				for j := period; j <= i; j++ {
-					sumDX += dx
-				}
-				adx[i] = sumDX / float64(period)
-			} else {
-				adx[i] = (adx[i-1]*float64(period-1) + dx) / float64(period)
-			}
+		if i < adxOffset {
+			sumDX += dx
+		} else if i == adxOffset {
+			sumDX += dx
+			adx[i] = sumDX / pf
+		} else {
+			adx[i] = (adx[i-1]*(pf-1.0) + dx) / pf
 		}
 	}
 

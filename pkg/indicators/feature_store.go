@@ -31,20 +31,31 @@ const (
 )
 
 type FeatureSpec struct {
-	Name       string
-	Timeframe  domain.Timeframe
-	Kind       IndicatorKind
-	Period     int
-	FastPeriod int
-	SlowPeriod int
-	SigPeriod  int
-	Mult       float64
-	Step       float64
-	MaxStep    float64
+	Name         string
+	Timeframe    domain.Timeframe
+	Kind         IndicatorKind
+	Period       int
+	StochKSlow   int
+	StochDPeriod int
+	FastPeriod   int
+	SlowPeriod   int
+	SigPeriod    int
+	Mult         float64
+	Step         float64
+	MaxStep      float64
+}
+
+type tfBuffers struct {
+	high     []float64
+	low      []float64
+	close    []float64
+	scratch1 []float64
+	scratch2 []float64
 }
 
 type FeatureStore struct {
 	series  map[domain.Timeframe][]domain.Candle
+	buffers map[domain.Timeframe]*tfBuffers
 	specs   []FeatureSpec
 	results map[string]IndicatorResult
 }
@@ -52,209 +63,143 @@ type FeatureStore struct {
 func NewFeatureStore() *FeatureStore {
 	return &FeatureStore{
 		series:  make(map[domain.Timeframe][]domain.Candle),
+		buffers: make(map[domain.Timeframe]*tfBuffers),
 		results: make(map[string]IndicatorResult),
 	}
 }
 
+func ensureFloatBuf(buf []float64, n, extraCap int) []float64 {
+	if cap(buf) >= n {
+		return buf[:n]
+	}
+	targetCap := n + extraCap
+	if targetCap < cap(buf)*2 {
+		targetCap = cap(buf) * 2
+	}
+	if targetCap < 64 {
+		targetCap = 64
+	}
+	if targetCap < n {
+		targetCap = n
+	}
+	return make([]float64, n, targetCap)
+}
+
+func (fs *FeatureStore) getOrCreateBuffers(tf domain.Timeframe) *tfBuffers {
+	buf, ok := fs.buffers[tf]
+	if !ok {
+		buf = &tfBuffers{}
+		fs.buffers[tf] = buf
+	}
+	return buf
+}
+
+// Reserve prealoca capacidad para series, buffers OHLC y resultados de cada spec del timeframe
+// garantizando 0 allocs/op durante Append en el hot-path.
+func (fs *FeatureStore) Reserve(tf domain.Timeframe, capacity int) {
+	if capacity <= 0 {
+		return
+	}
+	cur := fs.series[tf]
+	if cap(cur) < capacity {
+		grown := make([]domain.Candle, len(cur), capacity)
+		copy(grown, cur)
+		fs.series[tf] = grown
+	}
+	buf := fs.getOrCreateBuffers(tf)
+	if cap(buf.high) < capacity {
+		nh := make([]float64, len(buf.high), capacity)
+		copy(nh, buf.high)
+		buf.high = nh
+	}
+	if cap(buf.low) < capacity {
+		nl := make([]float64, len(buf.low), capacity)
+		copy(nl, buf.low)
+		buf.low = nl
+	}
+	if cap(buf.close) < capacity {
+		nc := make([]float64, len(buf.close), capacity)
+		copy(nc, buf.close)
+		buf.close = nc
+	}
+	if cap(buf.scratch1) < capacity {
+		buf.scratch1 = make([]float64, len(buf.scratch1), capacity)
+	}
+	if cap(buf.scratch2) < capacity {
+		buf.scratch2 = make([]float64, len(buf.scratch2), capacity)
+	}
+	for _, spec := range fs.specs {
+		if spec.Timeframe != tf {
+			continue
+		}
+		res := fs.results[spec.Name]
+		if cap(res.Values) < capacity {
+			nr := make([]float64, len(res.Values), capacity)
+			copy(nr, res.Values)
+			res.Values = nr
+			fs.results[spec.Name] = res
+		}
+	}
+}
+
 func (fs *FeatureStore) SetCandles(tf domain.Timeframe, candles []domain.Candle) {
-	copied := make([]domain.Candle, len(candles))
-	copy(copied, candles)
-	fs.series[tf] = copied
+	cur := fs.series[tf]
+	if cap(cur) >= len(candles) {
+		cur = cur[:len(candles)]
+	} else {
+		cur = make([]domain.Candle, len(candles))
+	}
+	copy(cur, candles)
+	fs.series[tf] = cur
+	fs.syncTimeframeOHLC(tf)
+}
+
+func (fs *FeatureStore) syncTimeframeOHLC(tf domain.Timeframe) *tfBuffers {
+	candles := fs.series[tf]
+	n := len(candles)
+	buf := fs.getOrCreateBuffers(tf)
+	buf.high = ensureFloatBuf(buf.high, n, 0)
+	buf.low = ensureFloatBuf(buf.low, n, 0)
+	buf.close = ensureFloatBuf(buf.close, n, 0)
+	buf.scratch1 = ensureFloatBuf(buf.scratch1, n, 0)
+	buf.scratch2 = ensureFloatBuf(buf.scratch2, n, 0)
+	for i, c := range candles {
+		buf.high[i] = c.HighPrice().ToFloat()
+		buf.low[i] = c.LowPrice().ToFloat()
+		buf.close[i] = c.ClosePrice().ToFloat()
+	}
+	return buf
 }
 
 func (fs *FeatureStore) ComputeBatch(specs []FeatureSpec) {
 	fs.specs = specs
 
+	// Asegurar buffers OHLC actualizados una sola vez por timeframe presente en specs
+	var syncedTFs [16]domain.Timeframe
+	syncedCount := 0
 	for _, spec := range specs {
-		var src []float64
-		switch spec.Kind {
-		case KindClose:
-			src = make([]float64, len(fs.series[spec.Timeframe]))
-			for i, c := range fs.series[spec.Timeframe] {
-				src[i] = c.ClosePrice().ToFloat()
-			}
-		case KindHigh:
-			src = make([]float64, len(fs.series[spec.Timeframe]))
-			for i, c := range fs.series[spec.Timeframe] {
-				src[i] = c.HighPrice().ToFloat()
-			}
-		case KindLow:
-			src = make([]float64, len(fs.series[spec.Timeframe]))
-			for i, c := range fs.series[spec.Timeframe] {
-				src[i] = c.LowPrice().ToFloat()
-			}
-		default:
-			// Para otros tipos, usamos el cierre
-			src = make([]float64, len(fs.series[spec.Timeframe]))
-			for i, c := range fs.series[spec.Timeframe] {
-				src[i] = c.ClosePrice().ToFloat()
+		seen := false
+		for i := 0; i < syncedCount; i++ {
+			if syncedTFs[i] == spec.Timeframe {
+				seen = true
+				break
 			}
 		}
+		if !seen {
+			fs.syncTimeframeOHLC(spec.Timeframe)
+			if syncedCount < len(syncedTFs) {
+				syncedTFs[syncedCount] = spec.Timeframe
+				syncedCount++
+			}
+		}
+	}
 
-		var result IndicatorResult
-		switch spec.Kind {
-		case KindClose, KindHigh, KindLow:
-			result = IndicatorResult{
-				Values: src,
-				Offset: 0,
-			}
-		case KindSMA:
-			result = SMAInto(fs.results[spec.Name].Values, src, spec.Period)
-		case KindWMA:
-			result = WMAInto(fs.results[spec.Name].Values, src, spec.Period)
-		case KindEMA:
-			result = EMAInto(fs.results[spec.Name].Values, src, spec.Period)
-		case KindRSI:
-			result = RSIInto(fs.results[spec.Name].Values, src, spec.Period)
-		case KindMACDLine:
-			macd := MACDInto(
-				fs.results[spec.Name].Values,
-				nil,
-				nil,
-				src,
-				spec.FastPeriod,
-				spec.SlowPeriod,
-				spec.SigPeriod,
-			)
-			result = macd.Line
-		case KindMACDSignal:
-			macd := MACDInto(
-				nil,
-				fs.results[spec.Name].Values,
-				nil,
-				src,
-				spec.FastPeriod,
-				spec.SlowPeriod,
-				spec.SigPeriod,
-			)
-			result = macd.Signal
-		case KindMACDHist:
-			macd := MACDInto(
-				nil,
-				nil,
-				fs.results[spec.Name].Values,
-				src,
-				spec.FastPeriod,
-				spec.SlowPeriod,
-				spec.SigPeriod,
-			)
-			result = macd.Hist
-		case KindStochK:
-			stoch := StochasticInto(
-				fs.results[spec.Name].Values,
-				nil,
-				make([]float64, len(fs.series[spec.Timeframe])),
-				make([]float64, len(fs.series[spec.Timeframe])),
-				src,
-				spec.Period,
-				spec.Period,
-				spec.Period,
-			)
-			result = stoch.K
-		case KindStochD:
-			stoch := StochasticInto(
-				nil,
-				fs.results[spec.Name].Values,
-				make([]float64, len(fs.series[spec.Timeframe])),
-				make([]float64, len(fs.series[spec.Timeframe])),
-				src,
-				spec.Period,
-				spec.Period,
-				spec.Period,
-			)
-			result = stoch.D
-		case KindWillR:
-			result = WilliamsRInto(
-				fs.results[spec.Name].Values,
-				make([]float64, len(fs.series[spec.Timeframe])),
-				make([]float64, len(fs.series[spec.Timeframe])),
-				src,
-				spec.Period,
-			)
-		case KindATR:
-			result = ATRInto(
-				fs.results[spec.Name].Values,
-				make([]float64, len(fs.series[spec.Timeframe])),
-				make([]float64, len(fs.series[spec.Timeframe])),
-				src,
-				spec.Period,
-			)
-		case KindBBUpper:
-			bb := BollingerBandsInto(
-				fs.results[spec.Name].Values,
-				nil,
-				nil,
-				src,
-				spec.Period,
-				spec.Mult,
-			)
-			result = bb.Upper
-		case KindBBMiddle:
-			bb := BollingerBandsInto(
-				nil,
-				fs.results[spec.Name].Values,
-				nil,
-				src,
-				spec.Period,
-				spec.Mult,
-			)
-			result = bb.Middle
-		case KindBBLower:
-			bb := BollingerBandsInto(
-				nil,
-				nil,
-				fs.results[spec.Name].Values,
-				src,
-				spec.Period,
-				spec.Mult,
-			)
-			result = bb.Lower
-		case KindPlusDI:
-			adx := ADXInto(
-				fs.results[spec.Name].Values,
-				nil,
-				nil,
-				make([]float64, len(fs.series[spec.Timeframe])),
-				make([]float64, len(fs.series[spec.Timeframe])),
-				src,
-				spec.Period,
-			)
-			result = adx.PlusDI
-		case KindMinusDI:
-			adx := ADXInto(
-				nil,
-				fs.results[spec.Name].Values,
-				nil,
-				make([]float64, len(fs.series[spec.Timeframe])),
-				make([]float64, len(fs.series[spec.Timeframe])),
-				src,
-				spec.Period,
-			)
-			result = adx.MinusDI
-		case KindADX:
-			adx := ADXInto(
-				nil,
-				nil,
-				fs.results[spec.Name].Values,
-				make([]float64, len(fs.series[spec.Timeframe])),
-				make([]float64, len(fs.series[spec.Timeframe])),
-				src,
-				spec.Period,
-			)
-			result = adx.ADX
-		case KindPSAR:
-			result = ParabolicSARInto(
-				fs.results[spec.Name].Values,
-				make([]float64, len(fs.series[spec.Timeframe])),
-				make([]float64, len(fs.series[spec.Timeframe])),
-				spec.Step,
-				spec.MaxStep,
-			)
-		default:
-			// No implementado
-			result = IndicatorResult{Values: fs.results[spec.Name].Values[:0], Offset: 0}
+	for _, spec := range specs {
+		buf := fs.buffers[spec.Timeframe]
+		if buf == nil {
+			buf = fs.syncTimeframeOHLC(spec.Timeframe)
 		}
-		fs.results[spec.Name] = result
+		fs.computeSpec(spec, buf)
 	}
 }
 
@@ -264,200 +209,115 @@ func (fs *FeatureStore) Get(name string) (IndicatorResult, bool) {
 }
 
 func (fs *FeatureStore) Append(tf domain.Timeframe, candle domain.Candle) {
-	fs.series[tf] = append(fs.series[tf], candle)
+	candles := append(fs.series[tf], candle)
+	fs.series[tf] = candles
+	n := len(candles)
+
+	buf := fs.getOrCreateBuffers(tf)
+	if len(buf.close) == n-1 && len(buf.high) == n-1 && len(buf.low) == n-1 {
+		buf.high = append(buf.high, candle.HighPrice().ToFloat())
+		buf.low = append(buf.low, candle.LowPrice().ToFloat())
+		buf.close = append(buf.close, candle.ClosePrice().ToFloat())
+		buf.scratch1 = ensureFloatBuf(buf.scratch1, n, n)
+		buf.scratch2 = ensureFloatBuf(buf.scratch2, n, n)
+	} else {
+		buf = fs.syncTimeframeOHLC(tf)
+	}
 
 	for _, spec := range fs.specs {
 		if spec.Timeframe != tf {
 			continue
 		}
-		var src []float64
-		switch spec.Kind {
-		case KindClose:
-			src = make([]float64, len(fs.series[spec.Timeframe]))
-			for i, c := range fs.series[spec.Timeframe] {
-				src[i] = c.ClosePrice().ToFloat()
-			}
-		case KindHigh:
-			src = make([]float64, len(fs.series[spec.Timeframe]))
-			for i, c := range fs.series[spec.Timeframe] {
-				src[i] = c.HighPrice().ToFloat()
-			}
-		case KindLow:
-			src = make([]float64, len(fs.series[spec.Timeframe]))
-			for i, c := range fs.series[spec.Timeframe] {
-				src[i] = c.LowPrice().ToFloat()
-			}
-		default:
-			// Para otros tipos, usamos el cierre
-			src = make([]float64, len(fs.series[spec.Timeframe]))
-			for i, c := range fs.series[spec.Timeframe] {
-				src[i] = c.ClosePrice().ToFloat()
-			}
-		}
-
-		var result IndicatorResult
-		switch spec.Kind {
-		case KindClose, KindHigh, KindLow:
-			result = IndicatorResult{
-				Values: src,
-				Offset: 0,
-			}
-		case KindSMA:
-			result = SMAInto(fs.results[spec.Name].Values, src, spec.Period)
-		case KindWMA:
-			result = WMAInto(fs.results[spec.Name].Values, src, spec.Period)
-		case KindEMA:
-			result = EMAInto(fs.results[spec.Name].Values, src, spec.Period)
-		case KindRSI:
-			result = RSIInto(fs.results[spec.Name].Values, src, spec.Period)
-		case KindMACDLine:
-			macd := MACDInto(
-				fs.results[spec.Name].Values,
-				nil,
-				nil,
-				src,
-				spec.FastPeriod,
-				spec.SlowPeriod,
-				spec.SigPeriod,
-			)
-			result = macd.Line
-		case KindMACDSignal:
-			macd := MACDInto(
-				nil,
-				fs.results[spec.Name].Values,
-				nil,
-				src,
-				spec.FastPeriod,
-				spec.SlowPeriod,
-				spec.SigPeriod,
-			)
-			result = macd.Signal
-		case KindMACDHist:
-			macd := MACDInto(
-				nil,
-				nil,
-				fs.results[spec.Name].Values,
-				src,
-				spec.FastPeriod,
-				spec.SlowPeriod,
-				spec.SigPeriod,
-			)
-			result = macd.Hist
-		case KindStochK:
-			stoch := StochasticInto(
-				fs.results[spec.Name].Values,
-				nil,
-				make([]float64, len(fs.series[spec.Timeframe])),
-				make([]float64, len(fs.series[spec.Timeframe])),
-				src,
-				spec.Period,
-				spec.Period,
-				spec.Period,
-			)
-			result = stoch.K
-		case KindStochD:
-			stoch := StochasticInto(
-				nil,
-				fs.results[spec.Name].Values,
-				make([]float64, len(fs.series[spec.Timeframe])),
-				make([]float64, len(fs.series[spec.Timeframe])),
-				src,
-				spec.Period,
-				spec.Period,
-				spec.Period,
-			)
-			result = stoch.D
-		case KindWillR:
-			result = WilliamsRInto(
-				fs.results[spec.Name].Values,
-				make([]float64, len(fs.series[spec.Timeframe])),
-				make([]float64, len(fs.series[spec.Timeframe])),
-				src,
-				spec.Period,
-			)
-		case KindATR:
-			result = ATRInto(
-				fs.results[spec.Name].Values,
-				make([]float64, len(fs.series[spec.Timeframe])),
-				make([]float64, len(fs.series[spec.Timeframe])),
-				src,
-				spec.Period,
-			)
-		case KindBBUpper:
-			bb := BollingerBandsInto(
-				fs.results[spec.Name].Values,
-				nil,
-				nil,
-				src,
-				spec.Period,
-				spec.Mult,
-			)
-			result = bb.Upper
-		case KindBBMiddle:
-			bb := BollingerBandsInto(
-				nil,
-				fs.results[spec.Name].Values,
-				nil,
-				src,
-				spec.Period,
-				spec.Mult,
-			)
-			result = bb.Middle
-		case KindBBLower:
-			bb := BollingerBandsInto(
-				nil,
-				nil,
-				fs.results[spec.Name].Values,
-				src,
-				spec.Period,
-				spec.Mult,
-			)
-			result = bb.Lower
-		case KindPlusDI:
-			adx := ADXInto(
-				fs.results[spec.Name].Values,
-				nil,
-				nil,
-				make([]float64, len(fs.series[spec.Timeframe])),
-				make([]float64, len(fs.series[spec.Timeframe])),
-				src,
-				spec.Period,
-			)
-			result = adx.PlusDI
-		case KindMinusDI:
-			adx := ADXInto(
-				nil,
-				fs.results[spec.Name].Values,
-				nil,
-				make([]float64, len(fs.series[spec.Timeframe])),
-				make([]float64, len(fs.series[spec.Timeframe])),
-				src,
-				spec.Period,
-			)
-			result = adx.MinusDI
-		case KindADX:
-			adx := ADXInto(
-				nil,
-				nil,
-				fs.results[spec.Name].Values,
-				make([]float64, len(fs.series[spec.Timeframe])),
-				make([]float64, len(fs.series[spec.Timeframe])),
-				src,
-				spec.Period,
-			)
-			result = adx.ADX
-		case KindPSAR:
-			result = ParabolicSARInto(
-				fs.results[spec.Name].Values,
-				make([]float64, len(fs.series[spec.Timeframe])),
-				make([]float64, len(fs.series[spec.Timeframe])),
-				spec.Step,
-				spec.MaxStep,
-			)
-		default:
-			// No implementado
-			result = IndicatorResult{Values: fs.results[spec.Name].Values[:0], Offset: 0}
-		}
-		fs.results[spec.Name] = result
+		fs.computeSpec(spec, buf)
 	}
+}
+
+func (fs *FeatureStore) computeSpec(spec FeatureSpec, buf *tfBuffers) {
+	n := len(buf.close)
+	dst := fs.results[spec.Name].Values
+	if cap(dst) < n {
+		dst = ensureFloatBuf(dst, n, n)
+	}
+
+	var result IndicatorResult
+	switch spec.Kind {
+	case KindClose:
+		out := PrepareBuffer(dst, n, 0)
+		copy(out, buf.close)
+		result = IndicatorResult{Values: out, Offset: 0}
+	case KindHigh:
+		out := PrepareBuffer(dst, n, 0)
+		copy(out, buf.high)
+		result = IndicatorResult{Values: out, Offset: 0}
+	case KindLow:
+		out := PrepareBuffer(dst, n, 0)
+		copy(out, buf.low)
+		result = IndicatorResult{Values: out, Offset: 0}
+	case KindSMA:
+		result = SMAInto(dst, buf.close, spec.Period)
+	case KindWMA:
+		result = WMAInto(dst, buf.close, spec.Period)
+	case KindEMA:
+		result = EMAInto(dst, buf.close, spec.Period)
+	case KindRSI:
+		result = RSIInto(dst, buf.close, spec.Period)
+	case KindMACDLine:
+		macd := MACDInto(dst, buf.scratch1, buf.scratch2, buf.close, spec.FastPeriod, spec.SlowPeriod, spec.SigPeriod)
+		result = macd.Line
+	case KindMACDSignal:
+		macd := MACDInto(buf.scratch1, dst, buf.scratch2, buf.close, spec.FastPeriod, spec.SlowPeriod, spec.SigPeriod)
+		result = macd.Signal
+	case KindMACDHist:
+		macd := MACDInto(buf.scratch1, buf.scratch2, dst, buf.close, spec.FastPeriod, spec.SlowPeriod, spec.SigPeriod)
+		result = macd.Hist
+	case KindStochK:
+		kSlow := spec.StochKSlow
+		if kSlow <= 0 {
+			kSlow = spec.Period
+		}
+		dPeriod := spec.StochDPeriod
+		if dPeriod <= 0 {
+			dPeriod = spec.Period
+		}
+		stoch := StochasticInto(dst, buf.scratch1, buf.high, buf.low, buf.close, spec.Period, kSlow, dPeriod)
+		result = stoch.K
+	case KindStochD:
+		kSlow := spec.StochKSlow
+		if kSlow <= 0 {
+			kSlow = spec.Period
+		}
+		dPeriod := spec.StochDPeriod
+		if dPeriod <= 0 {
+			dPeriod = spec.Period
+		}
+		stoch := StochasticInto(buf.scratch1, dst, buf.high, buf.low, buf.close, spec.Period, kSlow, dPeriod)
+		result = stoch.D
+	case KindWillR:
+		result = WilliamsRInto(dst, buf.high, buf.low, buf.close, spec.Period)
+	case KindATR:
+		result = ATRInto(dst, buf.high, buf.low, buf.close, spec.Period)
+	case KindBBUpper:
+		bb := BollingerBandsInto(dst, buf.scratch1, buf.scratch2, buf.close, spec.Period, spec.Mult)
+		result = bb.Upper
+	case KindBBMiddle:
+		bb := BollingerBandsInto(buf.scratch1, dst, buf.scratch2, buf.close, spec.Period, spec.Mult)
+		result = bb.Middle
+	case KindBBLower:
+		bb := BollingerBandsInto(buf.scratch1, buf.scratch2, dst, buf.close, spec.Period, spec.Mult)
+		result = bb.Lower
+	case KindPlusDI:
+		adx := ADXInto(dst, buf.scratch1, buf.scratch2, buf.high, buf.low, buf.close, spec.Period)
+		result = adx.PlusDI
+	case KindMinusDI:
+		adx := ADXInto(buf.scratch1, dst, buf.scratch2, buf.high, buf.low, buf.close, spec.Period)
+		result = adx.MinusDI
+	case KindADX:
+		adx := ADXInto(buf.scratch1, buf.scratch2, dst, buf.high, buf.low, buf.close, spec.Period)
+		result = adx.ADX
+	case KindPSAR:
+		result = ParabolicSARInto(dst, buf.high, buf.low, spec.Step, spec.MaxStep)
+	default:
+		result = IndicatorResult{Values: dst[:0], Offset: 0}
+	}
+	fs.results[spec.Name] = result
 }

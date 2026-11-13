@@ -1,0 +1,37 @@
+package indicators
+
+import (
+	"math"
+)
+
+// ATR calcula el Average True Range de Wilder para una serie (high, low, close) con período period.
+func ATR(high, low, close []float64, period int) IndicatorResult {
+	return ATRInto(nil, high, low, close, period)
+}
+
+// ATRInto calcula el Average True Range de Wilder reutilizando el buffer dst prealocado sin alocaciones internas.
+func ATRInto(dst, high, low, close []float64, period int) IndicatorResult {
+	if period <= 0 || len(close) == 0 || len(high) != len(close) || len(low) != len(close) {
+		return IndicatorResult{Values: dst[:0], Offset: 0}
+	}
+	offset := period
+	out := PrepareBuffer(dst, len(close), offset)
+	if len(close) <= period {
+		return IndicatorResult{Values: out, Offset: offset}
+	}
+
+	pf := float64(period)
+	sum := 0.0
+	for i := 1; i <= period; i++ {
+		tr := math.Max(high[i]-low[i], math.Max(math.Abs(high[i]-close[i-1]), math.Abs(low[i]-close[i-1])))
+		sum += tr
+	}
+	out[period] = sum / pf
+
+	for i := period + 1; i < len(close); i++ {
+		tr := math.Max(high[i]-low[i], math.Max(math.Abs(high[i]-close[i-1]), math.Abs(low[i]-close[i-1])))
+		out[i] = (out[i-1]*(pf-1.0) + tr) / pf
+	}
+
+	return IndicatorResult{Values: out, Offset: offset}
+}
