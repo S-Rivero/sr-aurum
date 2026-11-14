@@ -68,6 +68,16 @@ func Not(r Rule) Rule {
 	return &notRule{r: r}
 }
 
+// AlwaysTrue retorna una regla constante que siempre evalúa a true (útil en tests y baselines).
+func AlwaysTrue() Rule {
+	return &alwaysTrueRule{}
+}
+
+// AlwaysFalse retorna una regla constante que siempre evalúa a false.
+func AlwaysFalse() Rule {
+	return &alwaysFalseRule{}
+}
+
 type greaterRule struct {
 	a, b Operand
 }
@@ -155,4 +165,10 @@ type alwaysFalseRule struct{}
 
 func (r *alwaysFalseRule) Eval(closedBarIdx []int) bool {
 	return false
+}
+
+type alwaysTrueRule struct{}
+
+func (r *alwaysTrueRule) Eval(closedBarIdx []int) bool {
+	return true
 }

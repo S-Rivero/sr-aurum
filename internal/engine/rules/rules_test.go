@@ -60,4 +60,12 @@ func TestBooleanRulesMultiTFAndCross(t *testing.T) {
 	if Or().Eval([]int{2, 1}) || And().Eval([]int{2, 1}) {
 		t.Fatal("Or() y And() vacíos deben retornar false por seguridad")
 	}
+
+	// 6. Reglas constantes explícitas AlwaysTrue() y AlwaysFalse()
+	if !AlwaysTrue().Eval(nil) || !AlwaysTrue().Eval([]int{-1, -1}) {
+		t.Fatal("AlwaysTrue() debe evaluar siempre true")
+	}
+	if AlwaysFalse().Eval(nil) || AlwaysFalse().Eval([]int{2, 1}) {
+		t.Fatal("AlwaysFalse() debe evaluar siempre false")
+	}
 }
