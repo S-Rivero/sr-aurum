@@ -2,8 +2,10 @@ package ledger
 
 import "sr-aurum/pkg/domain"
 
+// EventType identifica el tipo de evento contable registrado en el Ledger.
 type EventType uint8
 
+// Eventos contables soportados en el libro mayor aislado.
 const (
 	EventDeposit EventType = iota
 	EventOrderPlaced

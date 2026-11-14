@@ -4,10 +4,13 @@ import (
 	"math"
 )
 
+// ADX calcula el Average Directional Index (+DI, -DI y ADX de Wilder) para una serie (high, low, close).
 func ADX(high, low, close []float64, period int) ADXResult {
 	return ADXInto(nil, nil, nil, high, low, close, period)
 }
 
+// ADXInto calcula +DI, -DI y ADX reutilizando los buffers dstPlusDI, dstMinusDI y dstADX sin alocaciones internas
+// (diOffset = period, adxOffset = 2*period-1).
 func ADXInto(dstPlusDI, dstMinusDI, dstADX, high, low, close []float64, period int) ADXResult {
 	if period <= 0 || len(close) == 0 || len(high) != len(close) || len(low) != len(close) {
 		return ADXResult{}

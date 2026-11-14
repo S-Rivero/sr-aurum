@@ -4,10 +4,12 @@ import (
 	"math"
 )
 
+// RSI calcula el Relative Strength Index (suavizado de Wilder) sobre src con período period.
 func RSI(src []float64, period int) IndicatorResult {
 	return RSIInto(nil, src, period)
 }
 
+// RSIInto calcula el RSI de Wilder reutilizando el buffer dst sin alocaciones internas (Offset = period).
 func RSIInto(dst []float64, src []float64, period int) IndicatorResult {
 	if period <= 0 || len(src) == 0 {
 		return IndicatorResult{Values: dst[:0], Offset: 0}
@@ -26,13 +28,13 @@ func RSIInto(dst []float64, src []float64, period int) IndicatorResult {
 		if change > 0 {
 			avgGain += change
 		} else {
-			avgLoss -= change
+			avgLoss -= change // loss es positivo
 		}
 	}
 	avgGain /= float64(period)
 	avgLoss /= float64(period)
 
-	// CRÍTICO (Anti-Bug): Asignar inmediatamente out[period] ANTES de entrar al bucle
+	// Asignar RSI en i = period (CRÍTICO: inmediatamente antes de entrar al bucle de Wilder)
 	if avgGain == 0 && avgLoss == 0 {
 		out[period] = 0.0
 	} else if avgLoss == 0 {

@@ -4,10 +4,12 @@ import (
 	"math"
 )
 
+// Stochastic calcula el oscilador Estocástico (%K suavizado por kSlow y %D como SMA de %K).
 func Stochastic(high, low, close []float64, kPeriod, kSlow, dPeriod int) StochResult {
 	return StochasticInto(nil, nil, high, low, close, kPeriod, kSlow, dPeriod)
 }
 
+// StochasticInto calcula %K y %D reutilizando dstK y dstD con ring buffer en stack (0 allocs para kSlow <= 128).
 func StochasticInto(dstK, dstD, high, low, close []float64, kPeriod, kSlow, dPeriod int) StochResult {
 	if kPeriod <= 0 || kSlow <= 0 || dPeriod <= 0 || len(close) == 0 || len(high) != len(close) || len(low) != len(close) {
 		return StochResult{

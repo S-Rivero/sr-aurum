@@ -5,6 +5,13 @@ import (
 	"testing"
 )
 
+func almostEqual(a, b, tol float64) bool {
+	if math.IsNaN(a) && math.IsNaN(b) {
+		return true
+	}
+	return math.Abs(a-b) <= tol
+}
+
 func TestIndicatorTypesAndBuffer(t *testing.T) {
 	// 1. Serie vacía (n == 0) con nil y con buffer prealocado
 	emptyNil := PrepareBuffer(nil, 0, 5)

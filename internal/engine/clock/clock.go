@@ -6,6 +6,8 @@ import (
 	"sr-aurum/pkg/domain"
 )
 
+// HistoricalClock sincroniza el avance minuto a minuto con múltiples timeframes manteniendo causalidad
+// estricta (Invariante 1: solo expone índices de barras 100% cerradas).
 type HistoricalClock struct {
 	activeTFs    []domain.Timeframe
 	tfDurMs      []int64
@@ -14,6 +16,7 @@ type HistoricalClock struct {
 	nextCloseTs  []domain.Timestamp
 }
 
+// NewHistoricalClock inicializa el reloj histórico precalculando duraciones y próximos cierres por timeframe.
 func NewHistoricalClock(activeTFs []domain.Timeframe, tfCandles [][]domain.Candle) *HistoricalClock {
 	hc := &HistoricalClock{
 		activeTFs:    activeTFs,
@@ -37,6 +40,8 @@ func NewHistoricalClock(activeTFs []domain.Timeframe, tfCandles [][]domain.Candl
 	return hc
 }
 
+// Advance1m avanza el reloj hasta el cierre de la vela de 1m (c1mOpenTs + 1m) y retorna true
+// si al menos un timeframe cerró una nueva barra en ese instante.
 func (hc *HistoricalClock) Advance1m(c1mOpenTs domain.Timestamp) bool {
 	currentMinuteEndTs := c1mOpenTs.Add(domain.MinuteInMs)
 	anyClosed := false
@@ -57,10 +62,12 @@ func (hc *HistoricalClock) Advance1m(c1mOpenTs domain.Timestamp) bool {
 	return anyClosed
 }
 
+// ClosedBarIndices retorna el slice interno con el último índice cerrado por slot de timeframe (0 allocs).
 func (hc *HistoricalClock) ClosedBarIndices() []int {
 	return hc.closedBarIdx
 }
 
+// ClosedIndexFor retorna el último índice cerrado para tfSlot, o -1 si el slot está fuera de rango o sin cierres.
 func (hc *HistoricalClock) ClosedIndexFor(tfSlot int) int {
 	if tfSlot < 0 || tfSlot >= len(hc.closedBarIdx) {
 		return -1

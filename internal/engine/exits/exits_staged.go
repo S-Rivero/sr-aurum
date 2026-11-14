@@ -8,6 +8,7 @@ import (
 // StageReaction define las 4 reacciones posibles al alcanzar un escalón de Take Profit parcial.
 type StageReaction uint8
 
+// Reacciones soportadas al alcanzar TargetCapitalROI en un escalón de Take Profit.
 const (
 	ReactionClose100Pct StageReaction = iota + 1
 	ReactionClosePartialPct

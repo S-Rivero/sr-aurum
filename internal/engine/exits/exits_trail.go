@@ -5,13 +5,16 @@ import (
 	"sr-aurum/pkg/domain"
 )
 
+// MaxFixedStopCapitalRate limita el Stop Loss inicial al 30% del capital en riesgo (escala 1e-8).
 const MaxFixedStopCapitalRate domain.Rate = 30_000_000
 
+// RatchetStep define un escalón de trinquete que bloquea ganancia mínima al alcanzar un ROI sobre margen.
 type RatchetStep struct {
 	TriggerCapitalROI domain.Rate
 	LockCapitalROI    domain.Rate
 }
 
+// TrailAndRatchetConfig configura el Stop Loss fijo inicial, el trailing stop porcentual y los escalones de trinquete.
 type TrailAndRatchetConfig struct {
 	FixedStopCapitalPct   domain.Rate
 	TrailingActivationROI domain.Rate
@@ -19,6 +22,8 @@ type TrailAndRatchetConfig struct {
 	RatchetSteps          []RatchetStep
 }
 
+// ComputeInitialStopPrice calcula el Stop Loss fijo inicial a partir de fixedStopCapitalPct sobre el margen (topado en 30%),
+// cuantizado conservadoramente al tickSize correspondiente.
 func ComputeInitialStopPrice(side domain.Side, entryPrice domain.Price, leverage int64, fixedStopCapitalPct domain.Rate, tickSize domain.Price) domain.Price {
 	if fixedStopCapitalPct <= 0 || entryPrice <= 0 {
 		return 0
@@ -41,6 +46,8 @@ func ComputeInitialStopPrice(side domain.Side, entryPrice domain.Price, leverage
 	}
 }
 
+// UpdateMonotonicStop actualiza peakPrice y ajusta pos.StopPrice aplicando escalones Ratchet y Trailing Stop,
+// garantizando la ley del trinquete (el stop solo avanza a favor de la posición, jamás retrocede).
 func UpdateMonotonicStop(c1m domain.Candle, pos *venue.Position, peakPrice *domain.Price, cfg TrailAndRatchetConfig, tickSize domain.Price) {
 	if pos == nil || !pos.IsOpen {
 		return

@@ -1,9 +1,12 @@
 package indicators
 
+// WMA calcula la Media Móvil Ponderada Lineal (Weighted Moving Average) sobre src con período period.
 func WMA(src []float64, period int) IndicatorResult {
 	return WMAInto(nil, src, period)
 }
 
+// WMAInto calcula la WMA en O(N) amortizado reutilizando dst (Offset = period-1, 0 allocs),
+// usando desplazamiento por ancla local y re-anclaje periódico para preservar precisión numérica.
 func WMAInto(dst []float64, src []float64, period int) IndicatorResult {
 	if period <= 0 || len(src) == 0 {
 		return IndicatorResult{Values: dst[:0], Offset: 0}

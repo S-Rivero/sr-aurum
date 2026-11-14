@@ -4,10 +4,12 @@ import (
 	"math"
 )
 
+// ParabolicSAR calcula el Parabolic Stop and Reverse de Wilder sobre (high, low) con paso step y tope maxStep.
 func ParabolicSAR(high, low []float64, step, maxStep float64) IndicatorResult {
 	return ParabolicSARInto(nil, high, low, step, maxStep)
 }
 
+// ParabolicSARInto calcula Parabolic SAR reutilizando dst con clamping de 2 velas previas (Offset = 1, 0 allocs).
 func ParabolicSARInto(dst, high, low []float64, step, maxStep float64) IndicatorResult {
 	if len(high) == 0 || len(high) != len(low) || step <= 0 || maxStep <= 0 {
 		return IndicatorResult{}

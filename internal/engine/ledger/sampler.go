@@ -4,17 +4,20 @@ import (
 	"sr-aurum/pkg/domain"
 )
 
+// DrawdownTracker rastrea el pico histórico de equity y el máximo drawdown absoluto y porcentual.
 type DrawdownTracker struct {
 	peakEquity     domain.Amount
 	maxDrawdown    domain.Amount
 	maxDrawdownPct domain.Rate
 }
 
+// EquitySample representa una muestra temporal de equity MTM tomada por EquitySampler.
 type EquitySample struct {
 	Timestamp domain.Timestamp
 	Equity    domain.Amount
 }
 
+// EquitySampler muestrea la curva de equity a intervalos regulares configurados por intervalTF.
 type EquitySampler struct {
 	intervalTF   domain.Timeframe
 	intervalMs   int64
@@ -22,6 +25,7 @@ type EquitySampler struct {
 	Samples      []EquitySample
 }
 
+// NewDrawdownTracker inicializa un DrawdownTracker con el equity inicial como primer pico.
 func NewDrawdownTracker(initialEquity domain.Amount) DrawdownTracker {
 	return DrawdownTracker{
 		peakEquity:     initialEquity,
@@ -30,6 +34,7 @@ func NewDrawdownTracker(initialEquity domain.Amount) DrawdownTracker {
 	}
 }
 
+// Update actualiza el pico histórico y el máximo drawdown dado el equity actual.
 func (d *DrawdownTracker) Update(currentEquity domain.Amount) {
 	if currentEquity.Raw() > d.peakEquity.Raw() {
 		d.peakEquity = currentEquity
@@ -51,6 +56,7 @@ func (d *DrawdownTracker) Update(currentEquity domain.Amount) {
 	}
 }
 
+// UpdateMinute registra la excursión intra-minuto (favorable y adversa) o el saldo tras cierre por SL/Liquidación.
 func (d *DrawdownTracker) UpdateMinute(exitedBySLOrLiq bool, postCloseCashBalance, favorableEquity, adverseWickEquity domain.Amount) {
 	if exitedBySLOrLiq {
 		d.Update(postCloseCashBalance)
@@ -61,18 +67,22 @@ func (d *DrawdownTracker) UpdateMinute(exitedBySLOrLiq bool, postCloseCashBalanc
 	d.Update(adverseWickEquity)
 }
 
+// PeakEquity retorna el máximo equity alcanzado hasta el momento.
 func (d DrawdownTracker) PeakEquity() domain.Amount {
 	return d.peakEquity
 }
 
+// MaxDrawdown retorna la máxima caída absoluta medida desde un pico.
 func (d DrawdownTracker) MaxDrawdown() domain.Amount {
 	return d.maxDrawdown
 }
 
+// MaxDrawdownPct retorna el máximo drawdown relativo al pico en escala 1e-8.
 func (d DrawdownTracker) MaxDrawdownPct() domain.Rate {
 	return d.maxDrawdownPct
 }
 
+// NewEquitySampler crea un muestreador de equity cada intervalTF prealocando prealloc muestras.
 func NewEquitySampler(intervalTF domain.Timeframe, prealloc int) *EquitySampler {
 	if intervalTF.DurationMs() <= 0 {
 		intervalTF = domain.TF1h
@@ -88,6 +98,7 @@ func NewEquitySampler(intervalTF domain.Timeframe, prealloc int) *EquitySampler 
 	return sampler
 }
 
+// Observe registra una muestra de equity si currentMinuteEndTs alcanzó el siguiente bucket de muestreo.
 func (s *EquitySampler) Observe(currentMinuteEndTs domain.Timestamp, equity domain.Amount) bool {
 	if s.nextSampleTs != 0 && currentMinuteEndTs < s.nextSampleTs {
 		return false

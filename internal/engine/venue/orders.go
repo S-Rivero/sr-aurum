@@ -2,9 +2,10 @@ package venue
 
 import "sr-aurum/pkg/domain"
 
-// OrderType representa el tipo de orden (Mercado, Límite, etc.)
+// OrderType representa el tipo de orden (Mercado, Límite, Stop Loss o Take Profit).
 type OrderType uint8
 
+// Tipos de orden soportados por SimVenue.
 const (
 	OrderMarket OrderType = iota + 1
 	OrderLimit
@@ -12,9 +13,10 @@ const (
 	OrderTakeProfitLimit
 )
 
-// ExitReason representa la razón por la cual se cierra una posición
+// ExitReason representa la razón por la cual se cierra una posición.
 type ExitReason uint8
 
+// Motivos de salida evaluados por SimVenue y registrados en JournalEntry.ReasonCode.
 const (
 	ExitReasonNone ExitReason = iota
 	ExitReasonStopLoss
@@ -54,6 +56,7 @@ type ExitResolution struct {
 	IsMaker   bool
 }
 
+// Factores de pago neto de comisiones en bps para descuento por tenencia de BNB en Binance.
 const (
 	// SpotBNBPayFactorBps representa el factor de pago neto en Spot con descuento BNB del 25% (paga 75%).
 	SpotBNBPayFactorBps int64 = 7500

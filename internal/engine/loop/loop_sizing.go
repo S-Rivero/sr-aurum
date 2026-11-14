@@ -7,13 +7,16 @@ import (
 	"sr-aurum/pkg/domain"
 )
 
+// SizingMode define la estrategia de asignación de margen por orden en el bucle de trading.
 type SizingMode uint8
 
+// Modos de position sizing soportados por LoopConfig.
 const (
 	SizingPctAvailable SizingMode = iota + 1
 	SizingFixedUSDT
 )
 
+// LoopConfig agrupa los parámetros de capital, apalancamiento, instrumento, reglas y salidas del TradingLoop.
 type LoopConfig struct {
 	Symbol          domain.Symbol
 	InitialCapital  domain.Amount
@@ -33,6 +36,7 @@ type LoopConfig struct {
 	DCALevels       []exits.DCALevel
 }
 
+// ComputeOrderMarginBudget calcula el presupuesto de margen USDT a bloquear según SizingMode y availableCash.
 func ComputeOrderMarginBudget(cfg LoopConfig, availableCash domain.Amount) domain.Amount {
 	if availableCash <= 0 {
 		return 0
@@ -58,6 +62,8 @@ func ComputeOrderMarginBudget(cfg LoopConfig, availableCash domain.Amount) domai
 	return b
 }
 
+// BuildMarketEntryPosition construye una Position de entrada a mercado con slippage, cuantización de lote,
+// Stop Loss inicial, primer Take Profit, precio de liquidación aislado y comisiones de apertura.
 func BuildMarketEntryPosition(cfg LoopConfig, marginBudget domain.Amount, nextOpenPrice domain.Price) (venue.Position, domain.Amount, domain.Amount) {
 	if marginBudget <= 0 || nextOpenPrice <= 0 {
 		return venue.Position{}, 0, 0

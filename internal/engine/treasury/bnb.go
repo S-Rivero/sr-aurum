@@ -4,12 +4,14 @@ import (
 	"sr-aurum/pkg/domain"
 )
 
+// FeeRecord representa un cobro de comisión devengado en una ejecución para su conciliación post-sweep en BNB.
 type FeeRecord struct {
 	Timestamp    domain.Timestamp
 	NetFeeUSDT   domain.Amount
 	GrossFeeUSDT domain.Amount
 }
 
+// BNBConciliationResult resume la auditoría de la billetera Spot BNB (saldo, recargas consolidadas y fallback pre-BNBUSDT).
 type BNBConciliationResult struct {
 	InitialBNB        domain.Qty
 	TotalRefillsBNB   domain.Qty
@@ -20,6 +22,9 @@ type BNBConciliationResult struct {
 	RefillCount       int
 }
 
+// ConciliateBNB concilia secuencialmente los fees usando cursor monotónico ASOF sobre bnbCandles,
+// consolida recargas en múltiplos de refillUnitUSDT, aplica fallback a GrossFeeUSDT si no hay vela BNB previa,
+// y verifica el invariante contable de la billetera BNB.
 func ConciliateBNB(records []FeeRecord, bnbCandles []domain.Candle, bnbStepMs int64, initialBNB domain.Qty, refillUnitUSDT domain.Amount) BNBConciliationResult {
 	if bnbStepMs <= 0 {
 		bnbStepMs = domain.MinuteInMs

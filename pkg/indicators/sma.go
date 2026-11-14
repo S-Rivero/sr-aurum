@@ -1,9 +1,11 @@
 package indicators
 
+// SMA calcula la Media Móvil Simple (Simple Moving Average) sobre src con ventana period.
 func SMA(src []float64, period int) IndicatorResult {
 	return SMAInto(nil, src, period)
 }
 
+// SMAInto calcula la SMA en O(N) con ventana deslizante reutilizando el buffer dst (Offset = period-1, 0 allocs).
 func SMAInto(dst []float64, src []float64, period int) IndicatorResult {
 	if period <= 0 || len(src) == 0 {
 		return IndicatorResult{Values: dst[:0], Offset: 0}

@@ -2,6 +2,7 @@ package venue
 
 import "sr-aurum/pkg/domain"
 
+// FundingSettlement resume el flujo aplicado de Funding y su impacto en caja, margen aislado y liquidación.
 type FundingSettlement struct {
 	Cashflow           domain.Amount
 	DeductedFromCash   domain.Amount
@@ -9,6 +10,7 @@ type FundingSettlement struct {
 	TriggeredLiq       bool
 }
 
+// ComputeFundingCashflow calcula el flujo de caja por Funding (+ ingreso / - pago) usando MarkPrice o fallbackOpenPrice.
 func ComputeFundingCashflow(pos Position, event domain.FundingEvent, fallbackOpenPrice domain.Price) domain.Amount {
 	if !pos.IsOpen || pos.Qty <= 0 || event.Rate == 0 {
 		return 0
@@ -25,6 +27,8 @@ func ComputeFundingCashflow(pos Position, event domain.FundingEvent, fallbackOpe
 	return rawFlow
 }
 
+// ApplyFundingCascade aplica el cashflow de Funding en cascada AvailableCash -> LockedMargin,
+// recalculando pos.LiqPrice y marcando TriggeredLiq si el margen cae al nivel de mantenimiento.
 func ApplyFundingCascade(availableCash *domain.Amount, pos *Position, cashflow domain.Amount, mmr domain.Rate) FundingSettlement {
 	settlement := FundingSettlement{Cashflow: cashflow}
 	if cashflow >= 0 {

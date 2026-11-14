@@ -4,8 +4,10 @@ import (
 	"sr-aurum/pkg/domain"
 )
 
+// IndicatorKind identifica el tipo de indicador o serie de precio calculable por FeatureStore.
 type IndicatorKind string
 
+// Catálogo de indicadores y series base soportados por FeatureStore.
 const (
 	KindClose      IndicatorKind = "CLOSE"
 	KindHigh       IndicatorKind = "HIGH"
@@ -30,6 +32,7 @@ const (
 	KindPSAR       IndicatorKind = "PSAR"
 )
 
+// FeatureSpec define la configuración de una feature nombrada sobre un timeframe específico.
 type FeatureSpec struct {
 	Name         string
 	Timeframe    domain.Timeframe
@@ -53,6 +56,8 @@ type tfBuffers struct {
 	scratch2 []float64
 }
 
+// FeatureStore mantiene series de velas multi-timeframe, buffers OHLC reutilizables y resultados precomputados
+// garantizando 0 alocaciones en Append cuando se prealoca capacidad con Reserve.
 type FeatureStore struct {
 	series  map[domain.Timeframe][]domain.Candle
 	buffers map[domain.Timeframe]*tfBuffers
@@ -60,6 +65,7 @@ type FeatureStore struct {
 	results map[string]IndicatorResult
 }
 
+// NewFeatureStore inicializa un FeatureStore vacío listo para registrar series e indicadores.
 func NewFeatureStore() *FeatureStore {
 	return &FeatureStore{
 		series:  make(map[domain.Timeframe][]domain.Candle),
@@ -142,6 +148,7 @@ func (fs *FeatureStore) Reserve(tf domain.Timeframe, capacity int) {
 	}
 }
 
+// SetCandles carga una serie histórica de velas para un timeframe y sincroniza sus buffers H/L/C.
 func (fs *FeatureStore) SetCandles(tf domain.Timeframe, candles []domain.Candle) {
 	cur := fs.series[tf]
 	if cap(cur) >= len(candles) {
@@ -171,6 +178,7 @@ func (fs *FeatureStore) syncTimeframeOHLC(tf domain.Timeframe) *tfBuffers {
 	return buf
 }
 
+// ComputeBatch calcula todas las features especificadas reutilizando buffers OHLC y scratch por timeframe.
 func (fs *FeatureStore) ComputeBatch(specs []FeatureSpec) {
 	fs.specs = specs
 
@@ -203,11 +211,13 @@ func (fs *FeatureStore) ComputeBatch(specs []FeatureSpec) {
 	}
 }
 
+// Get retorna el IndicatorResult calculado para la feature name y si existe en el store.
 func (fs *FeatureStore) Get(name string) (IndicatorResult, bool) {
 	res, ok := fs.results[name]
 	return res, ok
 }
 
+// Append agrega una vela cerrada al timeframe indicado y recalcula únicamente sus specs asociadas (0 allocs con Reserve).
 func (fs *FeatureStore) Append(tf domain.Timeframe, candle domain.Candle) {
 	candles := append(fs.series[tf], candle)
 	fs.series[tf] = candles
