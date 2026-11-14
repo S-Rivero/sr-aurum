@@ -470,7 +470,7 @@ sr-aurum/
 ### A. Principio Rector de Atomicidad para LLMs Locales (Lección de Fase 1 - T7/T8)
 En la Fase 1 aprendimos que asignar un bloque macro completo a un modelo local (`Qwen3-Coder-30B-A3B`) en un solo paso genera sobrecarga de contexto, riesgo de atajos ingenuos o timeouts de compilación (como ocurrió originalmente con la tarea T7, que debió partirse en T7 y T8).
 
-Por lo tanto, la Fase 2 divide la arquitectura en **5 Macro-Bloques Cohesivos** y se descompone operativamente en **22 Micro-Tareas Atómicas** en `local_tasks.json` utilizando archivos hermanos dentro del mismo paquete Go (`margin.go` vs `funding.go`, y `loop_sizing.go` vs `loop.go`) para que `extract_sibling_signatures` inyecte el contexto hermano automáticamente sin que una tarea pise el archivo de la anterior. Cada micro-tarea cumple estrictamente:
+Por lo tanto, la Fase 2 divide la arquitectura en **5 Macro-Bloques Cohesivos** y se descompone operativamente en **26 Micro-Tareas Atómicas** en `local_tasks.json` utilizando 1 archivo `.go` y 1 archivo `*_test.go` por cada indicador individual en `pkg/indicators`, y archivos hermanos dentro del mismo paquete Go (`margin.go` vs `funding.go`, y `loop_sizing.go` vs `loop.go`) para que `extract_sibling_signatures` inyecte el contexto hermano automáticamente sin que una tarea pise el archivo de la anterior. Cada micro-tarea cumple estrictamente:
 1. **Un único archivo de implementación (`target_file`) de ~80-120 líneas de Go.**
 2. **Un arnés de test de aceptación inmutable (`*_test.go`)** preescrito por Antigravity con casos de frontera obligatorios (`cap > len`, series vacías, límites de tiempo, `NaNs`).
 3. **Cero números mágicos y cero ambigüedad en el contrato:** Tipos de entrada, constantes nombradas (`domain.MinuteInMs`, `domain.BpsScale`) y código de referencia crítico congelados en skeletons/specs.
@@ -478,12 +478,16 @@ Por lo tanto, la Fase 2 divide la arquitectura en **5 Macro-Bloques Cohesivos** 
 ```mermaid
 flowchart TD
     subgraph MB1 ["Macro-Bloque 1: pkg/indicators"]
-        T1["T1: Types & Multi-Output"] --> T2["T2: SMA & WMA"]
-        T2 --> T3["T3: EMA"]
-        T3 --> T4["T4: RSI & MACD"]
-        T4 --> T5["T5: Stoch & WillR"]
-        T5 --> T6["T6: ATR & Bollinger"]
-        T6 --> T7["T7: ADX / DMI"]
+        T1["T1: Types & Multi-Output"] --> T2a["T2a: SMA"]
+        T2a --> T2b["T2b: WMA"]
+        T2b --> T3["T3: EMA"]
+        T3 --> T4a["T4a: RSI (Wilder)"]
+        T4a --> T4b["T4b: MACD"]
+        T4b --> T5a["T5a: Stochastic"]
+        T5a --> T5b["T5b: Williams %R"]
+        T5b --> T6a["T6a: ATR (Wilder)"]
+        T6a --> T6b["T6b: BollingerBands"]
+        T6b --> T7["T7: ADX / DMI"]
         T7 --> T8["T8: ParabolicSAR"]
         T8 --> T9["T9: FeatureStore Batch+Append"]
     end
@@ -527,29 +531,33 @@ flowchart TD
   * `pkg/domain` + `internal/engine/venue` $\leftarrow$ `internal/engine/exits` (`T19..T20`)
   * Todos los anteriores $\leftarrow$ `internal/engine/loop` (`T21..T22`)
 
-### C. Desglose Exhaustivo de las 22 Micro-Tareas Atómicas
+### C. Desglose Exhaustivo de las 26 Micro-Tareas Atómicas
 
-| Tarea ID | Macro-Bloque | Archivo Objetivo (`target_file`) | Alcance y Contrato Atómico | Tier Runner | Dual Sample |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| **T1** | MB1: Indicators | `pkg/indicators/types.go` | `IndicatorResult { Values []float64, Offset int }` (longitud 1:1 con velas) y structs multi-línea (`MACDResult`, `BBandsResult`, `StochResult`, `ADXResult`). | `fast` | No |
-| **T2** | MB1: Indicators | `pkg/indicators/sma.go` | `SMA` y `WMA` Zero-Alloc (`*Into`) con validación de paridad bit a bit contra TA-Lib (`Offset = N-1`). | `cascade` | Sí |
-| **T3** | MB1: Indicators | `pkg/indicators/ema.go` | `EMA` exponencial con multiplicador $\alpha = 2/(N+1)$ y semilla `SMA(N)` en `Offset = N-1`. | `cascade` | Sí |
-| **T4** | MB1: Indicators | `pkg/indicators/oscillators.go` | `RSI` (Wilder, `Offset = N`) y `MACD` (`Line` en `slow-1`, `Signal` e `Hist` en `slow+sig-2`) sobre slices contiguos. | `heavy` | Sí |
-| **T5** | MB1: Indicators | `pkg/indicators/momentum.go` | `Stochastic` (`%K`, `%D`) y `Williams %R` con manejo seguro de rangos cero ($H == L$). | `cascade` | Sí |
-| **T6** | MB1: Indicators | `pkg/indicators/volatility.go` | `ATR` (Wilder, `Offset = N`) y `BollingerBands` (Media ± $K \times \sigma$ poblacional $\div N$, `Offset = N-1`). | `cascade` | Sí |
-| **T7** | MB1: Indicators | `pkg/indicators/adx.go` | `ADX` / `DMI` (`+DI`, `-DI` en `Offset = N`, `ADX` en `Offset = 2*N-1`) con doble suavizado Wilder. | `heavy` | Sí |
-| **T8** | MB1: Indicators | `pkg/indicators/psar.go` | `ParabolicSAR` (`Offset = 1`) con máquina de estados `AF/EP` ($AF \in [0.02, 0.20]$) y sujeción a las 2 velas previas. | `heavy` | Sí |
-| **T9** | MB1: Indicators | `pkg/indicators/feature_store.go` | `FeatureStore` con precalculado masivo en RAM al inicio, acceso por línea individual y `Append` Zero-Alloc por recompute `*Into` (`< 5 us`). | `heavy` | Sí |
-| **T10** | MB2: Venue | `internal/engine/clock/clock.go` | `HistoricalClock`: avance multi-TF anclado a `tfCandles[closedBarIdx[i]+1].CloseTime(durMs)` (0 desfasaje en huecos, sin `%`). | `fast` | No |
-| **T11** | MB2: Venue | `internal/engine/venue/orders.go` | Structs `Order`, `Position`, `ExitResolution`, tipos OCO y cuantización direccional post-slippage (`QuantizeCeil`/`QuantizeFloor`). | `cascade` | Sí |
-| **T12** | MB2: Venue | `internal/engine/venue/margin.go` | Apalancamiento, `MaintMarginRate` parametrizable (default `0.4%`) y cálculo de precio de liquidación aislada (`LiqPrice`). | `cascade` | Sí |
-| **T13** | MB2: Venue | `internal/engine/venue/funding.go` | Cursor monotónico de Funding cada 8h (`MarkPrice` o `c1m.Open` post-hueco) y cascada `AvailableBalance -> LockedMargin`. | `heavy` | Sí |
-| **T14** | MB2: Venue | `internal/engine/venue/venue.go` | `SimVenue`: `EvaluatePositionExits(c1m, pos)` (prioridad `LiqPrice`, banderas Long/Short, Gaps `Open`, 4-Point Path vs Pesimista) y Slippage 2 bps. | `heavy` | Sí |
-| **T15** | MB3: Ledger | `internal/engine/ledger/journal.go` | `JournalEntry` de **64B exactos** `noscan`, Invariante 3, cierres parciales sin satoshis huérfanos y `AccruedFees`. | `heavy` | Sí |
-| **T16** | MB3: Ledger | `internal/engine/ledger/sampler.go` | `DrawdownTracker` $O(1)$ (24B: topado al `CashBalance` post-SL si hubo salida por SL) y Sampler MTM (`1h`, `6h`, `12h`, `1d`). | `cascade` | No |
-| **T17** | MB3: Ledger | `internal/engine/treasury/bnb.go` | `BNBConciliator` post-sweep: cursor monotónico `ASOF` en `BNBUSDT`, recarga consolidada en 1 división y fallback a `GrossFee` pre-BNBUSDT (2017). | `cascade` | Sí |
-| **T18** | MB4: Rules | `internal/engine/rules/rules.go` | DSL booleano Zero-Alloc (`CrossAbove`, `CrossBelow`, `GreaterThan`, `LessThan`, `And`, `Or`, `Not`) sobre `Operand` con slice pre-resuelto y `TFSlot`. | `fast` | No |
-| **T19** | MB4: Exits | `internal/engine/exits/exits_trail.go` | Salidas de seguimiento (ROI sobre margen $\div L$, Fase 2 monotónica): Stop Loss fijo (tope 30%), Trailing Stop dinámico y Trinquete (*Ratchet*). | `heavy` | Sí |
-| **T20** | MB4: Exits | `internal/engine/exits/exits_staged.go` | Take Profit parcial (4 niveles sobre margen $\div L$, 4 reacciones, regla Anti-Dust `< lotSize`) y Escalera DCA con validación previa de no-liquidación. | `heavy` | Sí |
-| **T21** | MB5: Loop | `internal/engine/loop/loop_sizing.go` | `LoopConfig`, `SizingMode` (`% Caja Disponible` compuesto vs `Monto/Pct Fijo` sobre capital inicial + reparto DCA) y armado de órdenes. | `cascade` | Sí |
-| **T22** | MB5: Loop | `internal/engine/loop/loop.go` | Orquestador `TradingLoop` (`OnMinuteCandle` en 2 fases por minuto + sincronización Multi-TF contra `FrameCache` y `Run`). | `heavy` | Sí |
+| Tarea ID | Macro-Bloque | Archivo Objetivo (`target_file`) | Alcance y Contrato Atómico | Tier Runner | Dual Sample | Estado |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| **T1** | MB1: Indicators | `pkg/indicators/types.go` | `IndicatorResult { Values []float64, Offset int }` (longitud 1:1 con velas) y structs multi-línea (`MACDResult`, `BBandsResult`, `StochResult`, `ADXResult`). | `fast` | Sí | `PASSED` |
+| **T2a** | MB1: Indicators | `pkg/indicators/sma.go` | `SMA` y `SMAInto` Zero-Alloc con suma móvil $O(n)$ (`Offset = period-1`). | `cascade` | Sí | `PENDING` |
+| **T2b** | MB1: Indicators | `pkg/indicators/wma.go` | `WMA` y `WMAInto` Zero-Alloc con ponderación triangular $\frac{N(N+1)}{2}$ (`Offset = period-1`). | `cascade` | Sí | `PENDING` |
+| **T3** | MB1: Indicators | `pkg/indicators/ema.go` | `EMA` exponencial con multiplicador $\alpha = 2/(N+1)$ y semilla `SMA(N)` en `Offset = N-1`. | `cascade` | Sí | `PASSED` |
+| **T4a** | MB1: Indicators | `pkg/indicators/rsi.go` | `RSI` (Wilder, `Offset = N`) con asignación explícita de `out[period]` y suavizado recursivo posterior. | `cascade` | Sí | `PENDING` |
+| **T4b** | MB1: Indicators | `pkg/indicators/macd.go` | `MACD` (`Line` en `slow-1`, `Signal` e `Hist` en `slow+sig-2`) sobre buffers contiguos Zero-Alloc. | `cascade` | Sí | `PASSED` |
+| **T5a** | MB1: Indicators | `pkg/indicators/stoch.go` | `Stochastic` (`%K`, `%D`) con offsets escalonados y manejo seguro de rangos cero ($H == L \to 50.0$). | `cascade` | Sí | `PENDING` |
+| **T5b** | MB1: Indicators | `pkg/indicators/willr.go` | `Williams %R` (`Offset = period-1`) con manejo seguro de rangos cero ($H == L \to -50.0$). | `cascade` | Sí | `PENDING` |
+| **T6a** | MB1: Indicators | `pkg/indicators/atr.go` | `ATR` (Wilder, `Offset = period`) a partir de True Range en `1..period` y recursión ponderada. | `cascade` | Sí | `PASSED` |
+| **T6b** | MB1: Indicators | `pkg/indicators/bbands.go` | `BollingerBands` (Media ± $K \times \sigma$ poblacional $\div N$, `Offset = period-1`). | `cascade` | Sí | `PASSED` |
+| **T7** | MB1: Indicators | `pkg/indicators/adx.go` | `ADX` / `DMI` (`+DI`, `-DI` en `Offset = N`, `ADX` en `Offset = 2*N-1`) con doble suavizado Wilder. | `heavy` | Sí | `PASSED` |
+| **T8** | MB1: Indicators | `pkg/indicators/psar.go` | `ParabolicSAR` (`Offset = 1`) con máquina de estados `AF/EP` ($AF \in [0.02, 0.20]$) y sujeción a las 2 velas previas. | `heavy` | Sí | `PASSED` |
+| **T9** | MB1: Indicators | `pkg/indicators/feature_store.go` | `FeatureStore` con precalculado masivo en RAM al inicio, acceso por línea individual y `Append` Zero-Alloc por recompute `*Into` (`< 5 us`). | `heavy` | Sí | `PENDING` |
+| **T10** | MB2: Venue | `internal/engine/clock/clock.go` | `HistoricalClock`: avance multi-TF anclado a `tfCandles[closedBarIdx[i]+1].CloseTime(durMs)` (0 desfasaje en huecos, sin `%`). | `cascade` | Sí | `PENDING` |
+| **T11** | MB2: Venue | `internal/engine/venue/orders.go` | Structs `Order`, `Position`, `ExitResolution`, tipos OCO y cuantización direccional post-slippage (`QuantizeCeil`/`QuantizeFloor`). | `cascade` | Sí | `PASSED` |
+| **T12** | MB2: Venue | `internal/engine/venue/margin.go` | Apalancamiento, `MaintMarginRate` parametrizable (default `0.4%`) y cálculo de precio de liquidación aislada (`LiqPrice`). | `cascade` | Sí | `PASSED` |
+| **T13** | MB2: Venue | `internal/engine/venue/funding.go` | Cursor monotónico de Funding cada 8h (`MarkPrice` o `c1m.Open` post-hueco) y cascada `AvailableBalance -> LockedMargin`. | `heavy` | Sí | `PENDING` |
+| **T14** | MB2: Venue | `internal/engine/venue/venue.go` | `SimVenue`: `EvaluatePositionExits(c1m, pos)` (prioridad `LiqPrice`, banderas Long/Short, Gaps `Open`, 4-Point Path vs Pesimista) y Slippage 2 bps. | `heavy` | Sí | `PENDING` |
+| **T15** | MB3: Ledger | `internal/engine/ledger/journal.go` | `JournalEntry` de **64B exactos** `noscan`, Invariante 3, cierres parciales sin satoshis huérfanos y `AccruedFees`. | `heavy` | Sí | `PENDING` |
+| **T16** | MB3: Ledger | `internal/engine/ledger/sampler.go` | `DrawdownTracker` $O(1)$ (24B: topado al `CashBalance` post-SL si hubo salida por SL) y Sampler MTM (`1h`, `6h`, `12h`, `1d`). | `cascade` | Sí | `PASSED` |
+| **T17** | MB3: Ledger | `internal/engine/treasury/bnb.go` | `BNBConciliator` post-sweep: cursor monotónico `ASOF` en `BNBUSDT`, recarga consolidada en 1 división y fallback a `GrossFee` pre-BNBUSDT (2017). | `cascade` | Sí | `PASSED` |
+| **T18** | MB4: Rules | `internal/engine/rules/rules.go` | DSL booleano Zero-Alloc (`CrossAbove`, `CrossBelow`, `GreaterThan`, `LessThan`, `And`, `Or`, `Not`) sobre `Operand` con slice pre-resuelto y `TFSlot`. | `cascade` | Sí | `PENDING` |
+| **T19** | MB4: Exits | `internal/engine/exits/exits_trail.go` | Salidas de seguimiento (ROI sobre margen $\div L$, Fase 2 monotónica): Stop Loss fijo (tope 30%), Trailing Stop dinámico y Trinquete (*Ratchet*). | `heavy` | Sí | `PENDING` |
+| **T20** | MB4: Exits | `internal/engine/exits/exits_staged.go` | Take Profit parcial (4 niveles sobre margen $\div L$, 4 reacciones, regla Anti-Dust `< lotSize`) y Escalera DCA con validación previa de no-liquidación. | `heavy` | Sí | `PENDING` |
+| **T21** | MB5: Loop | `internal/engine/loop/loop_sizing.go` | `LoopConfig`, `SizingMode` (`% Caja Disponible` compuesto vs `Monto/Pct Fijo` sobre capital inicial + reparto DCA) y armado de órdenes. | `heavy` | Sí | `PENDING` |
+| **T22** | MB5: Loop | `internal/engine/loop/loop.go` | Orquestador `TradingLoop` (`OnMinuteCandle` en 2 fases por minuto + sincronización Multi-TF contra `FrameCache` y `Run`). | `heavy` | Sí | `PENDING` |

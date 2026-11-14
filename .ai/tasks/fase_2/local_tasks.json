@@ -1,8 +1,6 @@
 {
-  "project": "sr-aurum",
-  "phase": "fase_2_backtest_core",
-  "version": "1.0",
   "project_config": {
+    "phase": "fase_2",
     "root_dir": ".",
     "protected_files": [
       "data/market.db",
@@ -15,10 +13,14 @@
       "pkg/domain/gap.go",
       "pkg/indicators/types_test.go",
       "pkg/indicators/sma_test.go",
+      "pkg/indicators/wma_test.go",
       "pkg/indicators/ema_test.go",
-      "pkg/indicators/oscillators_test.go",
-      "pkg/indicators/momentum_test.go",
-      "pkg/indicators/volatility_test.go",
+      "pkg/indicators/rsi_test.go",
+      "pkg/indicators/macd_test.go",
+      "pkg/indicators/stoch_test.go",
+      "pkg/indicators/willr_test.go",
+      "pkg/indicators/atr_test.go",
+      "pkg/indicators/bbands_test.go",
       "pkg/indicators/adx_test.go",
       "pkg/indicators/psar_test.go",
       "pkg/indicators/feature_store_test.go",
@@ -58,10 +60,12 @@
       "spec": "Implementar en `pkg/indicators/types.go` las estructuras base de resultados y helpers de buffers:\n1. `PrepareBuffer(dst []float64, n int, offset int) []float64`: si `n <= 0` retorna `dst[:0]`. Si `cap(dst) >= n`, reutiliza `dst = dst[:n]`; sino aloca `make([]float64, n)`. Para `i := 0; i < offset && i < n; i++`, asigna `dst[i] = math.NaN()`.\n2. `Len()`: retorna `len(r.Values)`.\n3. `IsValidAt(idx int) bool`: retorna `true` si y solo si `idx >= r.Offset && idx >= 0 && idx < len(r.Values) && !math.IsNaN(r.Values[idx])`.\n4. `ValueAt(idx int) float64`: si `r.IsValidAt(idx)` es `true`, retorna `r.Values[idx]`; sino retorna `math.NaN()`.",
       "test_cmd": "go test -v ./pkg/indicators -run \"^TestIndicatorTypesAndBuffer$\"",
       "commit_msg": "feat(indicators): T1 implementar IndicatorResult, resultados multi-linea y PrepareBuffer",
-      "status": "PENDING"
+      "status": "PASSED",
+      "last_attempt": 1,
+      "model_used": "fast (8B dual) (dual: strict & free passed)"
     },
     {
-      "id": "T2_indicators_sma_wma",
+      "id": "T2a_indicators_sma",
       "tier": "cascade",
       "dual_sample": true,
       "target_file": "pkg/indicators/sma.go",
@@ -69,12 +73,34 @@
         "pkg/indicators/types.go",
         "pkg/indicators/sma_test.go"
       ],
-      "skeleton": "package indicators\n\nfunc SMA(src []float64, period int) IndicatorResult {\n\treturn SMAInto(nil, src, period)\n}\n\nfunc SMAInto(dst []float64, src []float64, period int) IndicatorResult {\n\treturn IndicatorResult{}\n}\n\nfunc WMA(src []float64, period int) IndicatorResult {\n\treturn WMAInto(nil, src, period)\n}\n\nfunc WMAInto(dst []float64, src []float64, period int) IndicatorResult {\n\treturn IndicatorResult{}\n}\n",
+      "skeleton": "package indicators\n\nfunc SMA(src []float64, period int) IndicatorResult {\n\treturn SMAInto(nil, src, period)\n}\n\nfunc SMAInto(dst []float64, src []float64, period int) IndicatorResult {\n\treturn IndicatorResult{}\n}\n",
       "prefill": "package indicators\n\n",
-      "spec": "Implementar `SMA`, `SMAInto`, `WMA` y `WMAInto` en `pkg/indicators/sma.go`:\n1. Si `period <= 0 || len(src) == 0`, retornar `IndicatorResult{Values: dst[:0], Offset: 0}`.\n2. `Offset = period - 1`. Usar `out := PrepareBuffer(dst, len(src), offset)`.\n3. Si `len(src) < period`, retornar `IndicatorResult{Values: out, Offset: offset}` (todos NaN).\n4. En `SMAInto`: calcular la suma móvil de ventana `period` en O(n) y escribir `sum / float64(period)` desde `i = period - 1`.\n5. En `WMAInto`: para cada `i >= period - 1`, calcular la suma ponderada `src[i-period+1]*1 + src[i-period+2]*2 + ... + src[i]*float64(period)` dividida por `float64(period*(period+1)) / 2.0`.",
-      "test_cmd": "go test -v ./pkg/indicators -run \"^TestSMAAndWMA$\"",
-      "commit_msg": "feat(indicators): T2 implementar SMA y WMA Zero-Alloc",
-      "status": "PENDING"
+      "spec": "Implementar `SMA` y `SMAInto` en `pkg/indicators/sma.go`:\n1. Si `period <= 0 || len(src) == 0`, retornar `IndicatorResult{Values: dst[:0], Offset: 0}`.\n2. `Offset = period - 1`. Usar `out := PrepareBuffer(dst, len(src), offset)`.\n3. Si `len(src) < period`, retornar `IndicatorResult{Values: out, Offset: offset}` (todos NaN).\n4. En `SMAInto`: calcular la suma móvil de ventana `period` en O(n) y escribir `sum / float64(period)` desde `i = period - 1`.\n5. Reutilizar la capacidad de `dst` si `cap(dst) >= len(src)` sin alocar memoria extra en el heap.",
+      "test_cmd": "go test -v ./pkg/indicators -run \"^TestSMA$\"",
+      "commit_msg": "feat(indicators): T2a implementar SMA Zero-Alloc",
+      "status": "PASSED",
+      "dual_fast_done": true,
+      "last_attempt": 1,
+      "model_used": "heavy/heavy (dual) (dual: strict & free passed)"
+    },
+    {
+      "id": "T2b_indicators_wma",
+      "tier": "cascade",
+      "dual_sample": true,
+      "target_file": "pkg/indicators/wma.go",
+      "context_files": [
+        "pkg/indicators/types.go",
+        "pkg/indicators/wma_test.go"
+      ],
+      "skeleton": "package indicators\n\nfunc WMA(src []float64, period int) IndicatorResult {\n\treturn WMAInto(nil, src, period)\n}\n\nfunc WMAInto(dst []float64, src []float64, period int) IndicatorResult {\n\treturn IndicatorResult{}\n}\n",
+      "prefill": "package indicators\n\n",
+      "spec": "Implementar `WMA` y `WMAInto` en `pkg/indicators/wma.go`:\n1. Si `period <= 0 || len(src) == 0`, retornar `IndicatorResult{Values: dst[:0], Offset: 0}`.\n2. `Offset = period - 1`. Usar `out := PrepareBuffer(dst, len(src), offset)`.\n3. Si `len(src) < period`, retornar `IndicatorResult{Values: out, Offset: offset}` (todos NaN).\n4. En `WMAInto`: para cada `i >= period - 1`, calcular la suma ponderada `src[i-period+1]*1 + src[i-period+2]*2 + ... + src[i]*float64(period)` dividida por `float64(period*(period+1)) / 2.0`.\n5. Reutilizar `dst` sin alocaciones cuando `cap(dst) >= len(src)`.",
+      "test_cmd": "go test -v ./pkg/indicators -run \"^TestWMA$\"",
+      "commit_msg": "feat(indicators): T2b implementar WMA Zero-Alloc",
+      "status": "PASSED",
+      "dual_fast_done": true,
+      "last_attempt": 1,
+      "model_used": "heavy/heavy (dual) (dual: strict & free passed)"
     },
     {
       "id": "T3_indicators_ema",
@@ -90,56 +116,121 @@
       "spec": "Implementar `EMA` y `EMAInto` en `pkg/indicators/ema.go` con paridad TA-Lib:\n1. Si `period <= 0 || len(src) == 0`, retornar `IndicatorResult{Values: dst[:0], Offset: 0}`.\n2. `offset := period - 1`. Llamar a `out := PrepareBuffer(dst, len(src), offset)`. Si `len(src) < period`, retornar `IndicatorResult{Values: out, Offset: offset}`.\n3. Semilla en `out[offset]`: promedio simple de `src[0 : period]`.\n4. Multiplicador `alpha := 2.0 / float64(period+1)`. Para `i := period; i < len(src); i++`, `out[i] = (src[i]-out[i-1])*alpha + out[i-1]`.",
       "test_cmd": "go test -v ./pkg/indicators -run \"^TestEMA$\"",
       "commit_msg": "feat(indicators): T3 implementar EMA con semilla SMA(N)",
-      "status": "PENDING"
+      "status": "PASSED",
+      "last_attempt": 1,
+      "model_used": "fast (8B dual) (dual: strict & free passed)"
     },
     {
-      "id": "T4_indicators_rsi_macd",
-      "tier": "heavy",
+      "id": "T4a_indicators_rsi",
+      "tier": "cascade",
       "dual_sample": true,
-      "target_file": "pkg/indicators/oscillators.go",
+      "target_file": "pkg/indicators/rsi.go",
+      "context_files": [
+        "pkg/indicators/types.go",
+        "pkg/indicators/rsi_test.go"
+      ],
+      "skeleton": "package indicators\n\nfunc RSI(src []float64, period int) IndicatorResult {\n\treturn RSIInto(nil, src, period)\n}\n\nfunc RSIInto(dst []float64, src []float64, period int) IndicatorResult {\n\treturn IndicatorResult{}\n}\n",
+      "prefill": "package indicators\n\n",
+      "spec": "Implementar `RSI` y `RSIInto` en `pkg/indicators/rsi.go`:\n1. Si `period <= 0 || len(src) == 0`, retornar `IndicatorResult{Values: dst[:0], Offset: 0}`.\n2. `offset := period`. Preparar `out := PrepareBuffer(dst, len(src), offset)`. Si `len(src) <= period`, retornar `IndicatorResult{Values: out, Offset: offset}` (todos NaN).\n3. Acumular `gains` y `losses` en `i = 1..period`, dividir por `float64(period)` para obtener `avgGain` y `avgLoss` en `i = period`.\n4. CRÍTICO (Anti-Bug): Asignar inmediatamente `out[period]` ANTES de entrar al bucle `for i := period + 1; i < len(src); i++`: si `avgGain == 0 && avgLoss == 0` -> `out[period] = 0.0`; sino si `avgLoss == 0` -> `out[period] = 100.0`; sino `out[period] = 100.0 - 100.0/(1.0 + avgGain/avgLoss)`.\n5. Para `i := period + 1; i < len(src); i++`: aplicar suavizado de Wilder recursivo: `change := src[i] - src[i-1]`. Si `change > 0`, `gain := change; loss := 0.0` sino `gain := 0.0; loss := -change`. `avgGain = (avgGain*float64(period-1) + gain) / float64(period)` y `avgLoss = (avgLoss*float64(period-1) + loss) / float64(period)`. Asignar `out[i]` con la misma fórmula de RSI.\n6. Retornar `IndicatorResult{Values: out, Offset: offset}`.",
+      "test_cmd": "go test -v ./pkg/indicators -run \"^TestRSI$\"",
+      "commit_msg": "feat(indicators): T4a implementar RSI Wilder Zero-Alloc",
+      "status": "PASSED",
+      "dual_fast_done": true,
+      "last_attempt": 1,
+      "model_used": "heavy/heavy (dual) (dual: strict & free passed)"
+    },
+    {
+      "id": "T4b_indicators_macd",
+      "tier": "cascade",
+      "dual_sample": true,
+      "target_file": "pkg/indicators/macd.go",
       "context_files": [
         "pkg/indicators/types.go",
         "pkg/indicators/ema.go",
-        "pkg/indicators/oscillators_test.go"
+        "pkg/indicators/macd_test.go"
       ],
-      "skeleton": "package indicators\n\nfunc RSI(src []float64, period int) IndicatorResult {\n\treturn RSIInto(nil, src, period)\n}\n\nfunc RSIInto(dst []float64, src []float64, period int) IndicatorResult {\n\treturn IndicatorResult{}\n}\n\nfunc MACD(src []float64, fastPeriod, slowPeriod, signalPeriod int) MACDResult {\n\treturn MACDInto(nil, nil, nil, src, fastPeriod, slowPeriod, signalPeriod)\n}\n\nfunc MACDInto(dstLine, dstSignal, dstHist, src []float64, fastPeriod, slowPeriod, signalPeriod int) MACDResult {\n\treturn MACDResult{}\n}\n",
+      "skeleton": "package indicators\n\nfunc MACD(src []float64, fastPeriod, slowPeriod, signalPeriod int) MACDResult {\n\treturn MACDInto(nil, nil, nil, src, fastPeriod, slowPeriod, signalPeriod)\n}\n\nfunc MACDInto(dstLine, dstSignal, dstHist, src []float64, fastPeriod, slowPeriod, signalPeriod int) MACDResult {\n\treturn MACDResult{}\n}\n",
       "prefill": "package indicators\n\n",
-      "spec": "Implementar `RSI`/`RSIInto` y `MACD`/`MACDInto` en `pkg/indicators/oscillators.go`:\n1. `RSIInto`: si `period <= 0 || len(src) == 0`, retornar vacío. `offset := period`. Preparar `out := PrepareBuffer(dst, len(src), offset)`. Si `len(src) <= period`, retornar `out` (todos NaN). Acumular `gains` y `losses` en `i = 1..period`, dividir por `float64(period)` para obtener `avgGain` y `avgLoss` en `i = period`. Para `i > period`, aplicar suavizado de Wilder: `avgGain = (avgGain*float64(period-1) + gain) / float64(period)` y análogo para `avgLoss`. Si `avgGain == 0 && avgLoss == 0` -> `out[i] = 0.0`; sino si `avgLoss == 0` -> `100.0`; sino `100.0 - 100.0/(1.0 + avgGain/avgLoss)`.\n2. `MACDInto`: si `fastPeriod <= 0 || slowPeriod <= 0 || signalPeriod <= 0 || len(src) == 0`, retornar vacío. `lineOffset := slowPeriod - 1`, `sigOffset := slowPeriod + signalPeriod - 2`. Preparar buffers `line`, `sig`, `hist` con `PrepareBuffer`. Calcular `fastEMA := EMA(src, fastPeriod)` y `slowEMA := EMA(src, slowPeriod)`. Para `i := lineOffset; i < len(src); i++`, `line[i] = fastEMA.Values[i] - slowEMA.Values[i]`. Si `len(src) > sigOffset`, inicializar `sig[sigOffset]` con el promedio simple de `line[lineOffset : lineOffset+signalPeriod]`, aplicar recursión EMA con `alpha = 2.0/float64(signalPeriod+1)` para `i > sigOffset`, y calcular `hist[i] = line[i] - sig[i]` para `i >= sigOffset`.",
-      "test_cmd": "go test -v ./pkg/indicators -run \"^TestRSIAndMACD$\"",
-      "commit_msg": "feat(indicators): T4 implementar RSI (Wilder) y MACD",
-      "status": "PENDING"
+      "spec": "Implementar `MACD` y `MACDInto` en `pkg/indicators/macd.go`:\n1. Si `fastPeriod <= 0 || slowPeriod <= 0 || signalPeriod <= 0 || len(src) == 0`, retornar structs vacíos con `Offset = 0`.\n2. `lineOffset := slowPeriod - 1`, `sigOffset := slowPeriod + signalPeriod - 2`.\n3. Preparar buffers `line`, `sig`, `hist` con `PrepareBuffer`.\n4. `fastEMA := EMA(src, fastPeriod)` y `slowEMA := EMA(src, slowPeriod)`. `line[i] = fastEMA.Values[i] - slowEMA.Values[i]` para `i >= lineOffset`.\n5. Si `len(src) > sigOffset`, `sig[sigOffset]` es el promedio simple de `line[lineOffset : lineOffset+signalPeriod]`, con recursión EMA para `i > sigOffset` (`alpha = 2/(signalPeriod+1)`).\n6. `hist[i] = line[i] - sig[i]` para `i >= sigOffset`.",
+      "test_cmd": "go test -v ./pkg/indicators -run \"^TestMACD$\"",
+      "commit_msg": "feat(indicators): T4b implementar MACD Zero-Alloc",
+      "status": "PASSED",
+      "last_attempt": 1,
+      "model_used": "heavy (rescued from candidate_strict)"
     },
     {
-      "id": "T5_indicators_stoch_willr",
+      "id": "T5a_indicators_stoch",
       "tier": "cascade",
       "dual_sample": true,
-      "target_file": "pkg/indicators/momentum.go",
+      "target_file": "pkg/indicators/stoch.go",
       "context_files": [
         "pkg/indicators/types.go",
-        "pkg/indicators/momentum_test.go"
+        "pkg/indicators/stoch_test.go"
       ],
-      "skeleton": "package indicators\n\nfunc Stochastic(high, low, close []float64, kPeriod, kSlow, dPeriod int) StochResult {\n\treturn StochasticInto(nil, nil, high, low, close, kPeriod, kSlow, dPeriod)\n}\n\nfunc StochasticInto(dstK, dstD, high, low, close []float64, kPeriod, kSlow, dPeriod int) StochResult {\n\treturn StochResult{}\n}\n\nfunc WilliamsR(high, low, close []float64, period int) IndicatorResult {\n\treturn WilliamsRInto(nil, high, low, close, period)\n}\n\nfunc WilliamsRInto(dst, high, low, close []float64, period int) IndicatorResult {\n\treturn IndicatorResult{}\n}\n",
+      "skeleton": "package indicators\n\nfunc Stochastic(high, low, close []float64, kPeriod, kSlow, dPeriod int) StochResult {\n\treturn StochasticInto(nil, nil, high, low, close, kPeriod, kSlow, dPeriod)\n}\n\nfunc StochasticInto(dstK, dstD, high, low, close []float64, kPeriod, kSlow, dPeriod int) StochResult {\n\treturn StochResult{}\n}\n",
       "prefill": "package indicators\n\n",
-      "spec": "Implementar `StochasticInto` y `WilliamsRInto` en `pkg/indicators/momentum.go`:\n1. En `WilliamsRInto`: si `period <= 0 || len(close) == 0 || len(high) != len(close) || len(low) != len(close)`, retornar vacío. `offset := period - 1`. Usar `out := PrepareBuffer(dst, len(close), offset)`. Para `i := offset; i < len(close); i++`, hallar `hh` (máximo de `high[i-period+1 : i+1]`) y `ll` (mínimo de `low[i-period+1 : i+1]`). Si `hh == ll`, `out[i] = -50.0`; sino `out[i] = -100.0 * (hh - close[i]) / (hh - ll)`.\n2. En `StochasticInto`: validar entradas y longitudes. `fastOffset := kPeriod - 1`, `kOffset := kPeriod + kSlow - 2`, `dOffset := kPeriod + kSlow + dPeriod - 3`. Preparar `outK := PrepareBuffer(dstK, n, kOffset)` y `outD := PrepareBuffer(dstD, n, dOffset)`. Calcular `fastK[i]` para `i >= fastOffset`: si `hh == ll` vale `50.0`, sino `100.0 * (close[i] - ll) / (hh - ll)`. Luego `outK[i]` para `i >= kOffset` es el promedio simple de las últimas `kSlow` barras de `fastK`, y `outD[i]` para `i >= dOffset` es el promedio simple de las últimas `dPeriod` barras de `outK`.",
-      "test_cmd": "go test -v ./pkg/indicators -run \"^TestStochasticAndWilliamsR$\"",
-      "commit_msg": "feat(indicators): T5 implementar Stochastic y WilliamsR",
-      "status": "PENDING"
+      "spec": "Implementar `Stochastic` y `StochasticInto` en `pkg/indicators/stoch.go`:\n1. Si `kPeriod <= 0 || kSlow <= 0 || dPeriod <= 0 || len(close) == 0 || len(high) != len(close) || len(low) != len(close)`, retornar slices vacíos.\n2. `fastOffset := kPeriod - 1`, `kOffset := kPeriod + kSlow - 2`, `dOffset := kPeriod + kSlow + dPeriod - 3`.\n3. Preparar `outK := PrepareBuffer(dstK, len(close), kOffset)` y `outD := PrepareBuffer(dstD, len(close), dOffset)`.\n4. Si `len(close) < kPeriod`, retornar `StochResult{K: IndicatorResult{Values: outK, Offset: kOffset}, D: IndicatorResult{Values: outD, Offset: dOffset}}`.\n5. Para `i := fastOffset; i < len(close); i++`: hallar `hh := max(high[i-kPeriod+1 : i+1])` y `ll := min(low[i-kPeriod+1 : i+1])`. Si `hh == ll`, `fastK[i] = 50.0`; sino `fastK[i] = 100.0 * (close[i] - ll) / (hh - ll)`.\n6. Para `i := kOffset; i < len(close); i++`: `outK[i]` es el promedio simple de `fastK[i-kSlow+1 : i+1]`.\n7. Para `i := dOffset; i < len(close); i++`: `outD[i]` es el promedio simple de `outK[i-dPeriod+1 : i+1]`.",
+      "test_cmd": "go test -v ./pkg/indicators -run \"^TestStochastic$\"",
+      "commit_msg": "feat(indicators): T5a implementar Stochastic Zero-Alloc",
+      "status": "PASSED",
+      "dual_fast_done": true,
+      "last_attempt": 1,
+      "model_used": "fast/heavy (dual) (dual: strict & free passed)"
     },
     {
-      "id": "T6_indicators_atr_bbands",
+      "id": "T5b_indicators_willr",
       "tier": "cascade",
       "dual_sample": true,
-      "target_file": "pkg/indicators/volatility.go",
+      "target_file": "pkg/indicators/willr.go",
       "context_files": [
         "pkg/indicators/types.go",
-        "pkg/indicators/volatility_test.go"
+        "pkg/indicators/willr_test.go"
       ],
-      "skeleton": "package indicators\n\nfunc ATR(high, low, close []float64, period int) IndicatorResult {\n\treturn ATRInto(nil, high, low, close, period)\n}\n\nfunc ATRInto(dst, high, low, close []float64, period int) IndicatorResult {\n\treturn IndicatorResult{}\n}\n\nfunc BollingerBands(src []float64, period int, stdDevMult float64) BBandsResult {\n\treturn BollingerBandsInto(nil, nil, nil, src, period, stdDevMult)\n}\n\nfunc BollingerBandsInto(dstUpper, dstMiddle, dstLower, src []float64, period int, stdDevMult float64) BBandsResult {\n\treturn BBandsResult{}\n}\n",
+      "skeleton": "package indicators\n\nfunc WilliamsR(high, low, close []float64, period int) IndicatorResult {\n\treturn WilliamsRInto(nil, high, low, close, period)\n}\n\nfunc WilliamsRInto(dst, high, low, close []float64, period int) IndicatorResult {\n\treturn IndicatorResult{}\n}\n",
       "prefill": "package indicators\n\n",
-      "spec": "Implementar `ATRInto` y `BollingerBandsInto` en `pkg/indicators/volatility.go`:\n1. `ATRInto`: si `period <= 0 || len(close) == 0 || len(high) != len(close) || len(low) != len(close)`, retornar vacío. `offset := period`. Preparar `out := PrepareBuffer(dst, len(close), offset)`. Si `len(close) <= period`, retornar `out`. Para `i >= 1`, `tr := math.Max(high[i]-low[i], math.Max(math.Abs(high[i]-close[i-1]), math.Abs(low[i]-close[i-1])))`. En `i = period`, `out[period]` es el promedio simple de `tr` en `1..period`. Para `i > period`, `out[i] = (out[i-1]*float64(period-1) + tr) / float64(period)`.\n2. `BollingerBandsInto`: si `period <= 0 || len(src) == 0`, retornar vacío. `offset := period - 1`. Preparar `u`, `m`, `l` con `PrepareBuffer(..., len(src), offset)`. Para `i := offset; i < len(src); i++`, calcular la media simple `mean` de `src[i-period+1 : i+1]` y la desviación estándar poblacional `sigma = math.Sqrt(sumSqDiff / float64(period))`. Asignar `m[i] = mean`, `u[i] = mean + stdDevMult*sigma`, `l[i] = mean - stdDevMult*sigma`.",
-      "test_cmd": "go test -v ./pkg/indicators -run \"^TestATRAndBollinger$\"",
-      "commit_msg": "feat(indicators): T6 implementar ATR (Wilder) y BollingerBands",
-      "status": "PENDING"
+      "spec": "Implementar `WilliamsR` y `WilliamsRInto` en `pkg/indicators/willr.go`:\n1. Si `period <= 0 || len(close) == 0 || len(high) != len(close) || len(low) != len(close)`, retornar `IndicatorResult{Values: dst[:0], Offset: 0}`.\n2. `offset := period - 1`. Usar `out := PrepareBuffer(dst, len(close), offset)`.\n3. Si `len(close) < period`, retornar `IndicatorResult{Values: out, Offset: offset}`.\n4. Para `i := offset; i < len(close); i++`: hallar `hh := max(high[i-period+1 : i+1])` y `ll := min(low[i-period+1 : i+1])`. Si `hh == ll`, `out[i] = -50.0`; sino `out[i] = -100.0 * (hh - close[i]) / (hh - ll)`.",
+      "test_cmd": "go test -v ./pkg/indicators -run \"^TestWilliamsR$\"",
+      "commit_msg": "feat(indicators): T5b implementar Williams %R Zero-Alloc",
+      "status": "PASSED",
+      "dual_fast_done": true,
+      "last_attempt": 1,
+      "model_used": "heavy/heavy (dual) (dual: strict & free passed)"
+    },
+    {
+      "id": "T6a_indicators_atr",
+      "tier": "cascade",
+      "dual_sample": true,
+      "target_file": "pkg/indicators/atr.go",
+      "context_files": [
+        "pkg/indicators/types.go",
+        "pkg/indicators/atr_test.go"
+      ],
+      "skeleton": "package indicators\n\nfunc ATR(high, low, close []float64, period int) IndicatorResult {\n\treturn ATRInto(nil, high, low, close, period)\n}\n\nfunc ATRInto(dst, high, low, close []float64, period int) IndicatorResult {\n\treturn IndicatorResult{}\n}\n",
+      "prefill": "package indicators\n\n",
+      "spec": "Implementar `ATR` y `ATRInto` en `pkg/indicators/atr.go`:\n1. Si `period <= 0 || len(close) == 0 || len(high) != len(close) || len(low) != len(close)`, retornar vacío.\n2. `offset := period`. Preparar `out := PrepareBuffer(dst, len(close), offset)`. Si `len(close) <= period`, retornar `out`.\n3. Para `i >= 1`, `tr := max(high[i]-low[i], abs(high[i]-close[i-1]), abs(low[i]-close[i-1]))`.\n4. En `i = period`, `out[period]` es el promedio simple de `tr` en `1..period`.\n5. Para `i > period`, `out[i] = (out[i-1]*float64(period-1) + tr) / float64(period)`.",
+      "test_cmd": "go test -v ./pkg/indicators -run \"^TestATR$\"",
+      "commit_msg": "feat(indicators): T6a implementar ATR Wilder Zero-Alloc",
+      "status": "PASSED",
+      "last_attempt": 1,
+      "model_used": "heavy (dual: strict & free passed)"
+    },
+    {
+      "id": "T6b_indicators_bbands",
+      "tier": "cascade",
+      "dual_sample": true,
+      "target_file": "pkg/indicators/bbands.go",
+      "context_files": [
+        "pkg/indicators/types.go",
+        "pkg/indicators/bbands_test.go"
+      ],
+      "skeleton": "package indicators\n\nfunc BollingerBands(src []float64, period int, stdDevMult float64) BBandsResult {\n\treturn BollingerBandsInto(nil, nil, nil, src, period, stdDevMult)\n}\n\nfunc BollingerBandsInto(dstUpper, dstMiddle, dstLower, src []float64, period int, stdDevMult float64) BBandsResult {\n\treturn BBandsResult{}\n}\n",
+      "prefill": "package indicators\n\n",
+      "spec": "Implementar `BollingerBands` y `BollingerBandsInto` en `pkg/indicators/bbands.go`:\n1. Si `period <= 0 || len(src) == 0`, retornar vacío.\n2. `offset := period - 1`. Preparar `u`, `m`, `l` con `PrepareBuffer(..., len(src), offset)`.\n3. Para `i := offset; i < len(src); i++`, calcular la media simple `mean` de `src[i-period+1 : i+1]` y la desviación estándar poblacional `sigma = math.Sqrt(sumSqDiff / float64(period))`.\n4. Asignar `m[i] = mean`, `u[i] = mean + stdDevMult*sigma`, `l[i] = mean - stdDevMult*sigma`.",
+      "test_cmd": "go test -v ./pkg/indicators -run \"^TestBollingerBands$\"",
+      "commit_msg": "feat(indicators): T6b implementar BollingerBands Zero-Alloc",
+      "status": "PASSED",
+      "last_attempt": 1,
+      "model_used": "heavy (dual: strict & free passed)"
     },
     {
       "id": "T7_indicators_adx",
@@ -155,7 +246,9 @@
       "spec": "Implementar `ADX` y `ADXInto` en `pkg/indicators/adx.go` con doble suavizado de Wilder (paridad TA-Lib):\n1. Si `period <= 0 || len(close) == 0 || len(high) != len(close) || len(low) != len(close)`, retornar vacío.\n2. `diOffset := period`, `adxOffset := 2*period - 1`. Preparar `pdi := PrepareBuffer(dstPlusDI, n, diOffset)`, `mdi := PrepareBuffer(dstMinusDI, n, diOffset)`, `adx := PrepareBuffer(dstADX, n, adxOffset)`.\n3. Para cada `i >= 1`: `upMove := high[i] - high[i-1]`, `downMove := low[i-1] - low[i]`. `plusDM := 0.0`; si `upMove > downMove && upMove > 0` entonces `plusDM = upMove`. `minusDM := 0.0`; si `downMove > upMove && downMove > 0` entonces `minusDM = downMove`. `tr := math.Max(high[i]-low[i], math.Max(math.Abs(high[i]-close[i-1]), math.Abs(low[i]-close[i-1])))`.\n4. Acumular la suma inicial `smoothTR`, `smoothPDM`, `smoothMDM` en `i = 1..period`. Para `i > period`, actualizar `smoothX = smoothX - smoothX/float64(period) + currX`.\n5. Para todo `i >= period`: si `smoothTR == 0`, `pdi[i] = 0`, `mdi[i] = 0`; sino `pdi[i] = 100.0 * smoothPDM / smoothTR` y `mdi[i] = 100.0 * smoothMDM / smoothTR`. Calcular `dx`: si `pdi[i]+mdi[i] == 0` vale `0`, sino `100.0 * math.Abs(pdi[i]-mdi[i]) / (pdi[i]+mdi[i])`.\n6. Si `n > adxOffset`, `adx[adxOffset]` es el promedio simple de los primeros `period` valores de `dx` (`i = period .. 2*period-1`), y para `i > adxOffset`, `adx[i] = (adx[i-1]*float64(period-1) + dx) / float64(period)`.",
       "test_cmd": "go test -v ./pkg/indicators -run \"^TestADX$\"",
       "commit_msg": "feat(indicators): T7 implementar ADX y DMI con doble suavizado Wilder",
-      "status": "PENDING"
+      "status": "PASSED",
+      "last_attempt": 2,
+      "model_used": "heavy/heavy (dual) (dual: strict & free passed)"
     },
     {
       "id": "T8_indicators_psar",
@@ -171,7 +264,9 @@
       "spec": "Implementar `ParabolicSAR` y `ParabolicSARInto` en `pkg/indicators/psar.go`:\n1. Si `len(high) == 0 || len(high) != len(low) || step <= 0 || maxStep <= 0`, retornar vacío. `offset := 1`. Preparar `out := PrepareBuffer(dst, len(high), offset)`. Si `len(high) < 2`, retornar `IndicatorResult{Values: out, Offset: offset}`.\n2. En `i = 1`: `isLong := (high[1] - high[0]) >= (low[0] - low[1])`. `af := step`. Si `isLong`: `sar := low[0]`, `ep := high[1]`. Sino: `sar := high[0]`, `ep := low[1]`. Asignar `out[1] = sar`.\n3. Para `i := 2; i < len(high); i++`:\n   - Proyectar `sar = sar + af*(ep - sar)`.\n   - Si `isLong`: aplicar clamping `if sar > low[i-1] { sar = low[i-1] }` y `if sar > low[i-2] { sar = low[i-2] }`. Luego verificar reversión: si `low[i] < sar`, invertir `isLong = false`, `sar = ep`, `ep = low[i]`, `af = step`; sino si `high[i] > ep`, actualizar `ep = high[i]` y `af = math.Min(maxStep, af+step)`.\n   - Si `!isLong`: aplicar clamping `if sar < high[i-1] { sar = high[i-1] }` y `if sar < high[i-2] { sar = high[i-2] }`. Luego verificar reversión: si `high[i] > sar`, invertir `isLong = true`, `sar = ep`, `ep = high[i]`, `af = step`; sino si `low[i] < ep`, actualizar `ep = low[i]` y `af = math.Min(maxStep, af+step)`.\n   - Asignar `out[i] = sar`.",
       "test_cmd": "go test -v ./pkg/indicators -run \"^TestParabolicSAR$\"",
       "commit_msg": "feat(indicators): T8 implementar ParabolicSAR con maquina de estados AF/EP",
-      "status": "PENDING"
+      "status": "PASSED",
+      "last_attempt": 1,
+      "model_used": "heavy/heavy (dual) (dual: strict & free passed)"
     },
     {
       "id": "T9_indicators_feature_store",
@@ -181,10 +276,14 @@
       "context_files": [
         "pkg/indicators/types.go",
         "pkg/indicators/sma.go",
+        "pkg/indicators/wma.go",
         "pkg/indicators/ema.go",
-        "pkg/indicators/oscillators.go",
-        "pkg/indicators/momentum.go",
-        "pkg/indicators/volatility.go",
+        "pkg/indicators/rsi.go",
+        "pkg/indicators/macd.go",
+        "pkg/indicators/stoch.go",
+        "pkg/indicators/willr.go",
+        "pkg/indicators/atr.go",
+        "pkg/indicators/bbands.go",
         "pkg/indicators/adx.go",
         "pkg/indicators/psar.go",
         "pkg/indicators/feature_store_test.go"
@@ -194,11 +293,13 @@
       "spec": "Implementar `FeatureStore` en `pkg/indicators/feature_store.go`:\n1. `NewFeatureStore()`: inicializa `series` y `results`.\n2. `SetCandles(tf, candles)`: guarda una copia del slice `candles` en `fs.series[tf]`.\n3. `ComputeBatch(specs)`: guarda `fs.specs = specs` y calcula cada `FeatureSpec` extrayendo `high`, `low`, `close` en `[]float64` de `fs.series[spec.Timeframe]` e invocando la función `*Into` correspondiente (reutilizando `fs.results[spec.Name].Values` si ya existía capacidad). Para `KindClose`, `KindHigh`, `KindLow`, copia los precios respectivos con `Offset = 0`.\n4. `Get(name)`: retorna `res, ok := fs.results[name]`.\n5. `Append(tf, candle)`: hace `fs.series[tf] = append(fs.series[tf], candle)` y recalcula únicamente los `spec` de `fs.specs` cuyo `spec.Timeframe == tf`, reutilizando el buffer `fs.results[spec.Name].Values`.",
       "test_cmd": "go test -v ./pkg/indicators -run \"^TestFeatureStoreBatchAndAppend$\"",
       "commit_msg": "feat(indicators): T9 implementar FeatureStore con ComputeBatch y Append",
-      "status": "PENDING"
+      "status": "PASSED",
+      "last_attempt": 2,
+      "model_used": "heavy/heavy (dual) (dual: strict & free passed)"
     },
     {
       "id": "T10_clock_historical",
-      "tier": "fast",
+      "tier": "cascade",
       "dual_sample": true,
       "target_file": "internal/engine/clock/clock.go",
       "context_files": [
@@ -211,7 +312,10 @@
       "spec": "Implementar `HistoricalClock` en `internal/engine/clock/clock.go`:\n1. `NewHistoricalClock(activeTFs, tfCandles)`: inicializa `closedBarIdx[i] = -1` para cada timeframe `i`. Calcula `tfDurMs[i] = activeTFs[i].DurationMs()`. Si `len(tfCandles[i]) > 0`, inicializa `nextCloseTs[i] = tfCandles[i][0].CloseTime(tfDurMs[i])`; sino `nextCloseTs[i] = domain.Timestamp(math.MaxInt64)`.\n2. `Advance1m(c1mOpenTs)`: calcula `currentMinuteEndTs := c1mOpenTs.Add(domain.MinuteInMs)`. Recorre cada timeframe `i`: ejecuta un bucle `for hc.closedBarIdx[i]+1 < len(hc.tfCandles[i]) && currentMinuteEndTs >= hc.nextCloseTs[i]` donde incrementa `hc.closedBarIdx[i]++`, actualiza `hc.nextCloseTs[i]` al `CloseTime(hc.tfDurMs[i])` de `hc.tfCandles[i][hc.closedBarIdx[i]+1]` (o `math.MaxInt64` si ya no quedan más velas), y marca `anyClosed = true`. Retorna `anyClosed`.\n3. `ClosedBarIndices()` retorna `hc.closedBarIdx`. `ClosedIndexFor(tfSlot)` retorna `-1` si `tfSlot < 0 || tfSlot >= len(hc.closedBarIdx)`, sino `hc.closedBarIdx[tfSlot]`.",
       "test_cmd": "go test -v ./internal/engine/clock -run \"^TestHistoricalClockMultiTFAndGaps$\"",
       "commit_msg": "feat(clock): T10 implementar HistoricalClock anclado a FrameCache sin desfasaje en huecos",
-      "status": "PENDING"
+      "status": "PASSED",
+      "dual_fast_done": true,
+      "last_attempt": 1,
+      "model_used": "heavy/heavy (dual) (dual: strict & free passed)"
     },
     {
       "id": "T11_venue_orders_quantize",
@@ -227,7 +331,9 @@
       "spec": "Implementar `ApplySlippageAndQuantize` y `CalculateFillFees` en `internal/engine/venue/orders.go`:\n1. En `ApplySlippageAndQuantize(rawPrice, isBuyOrder, slippageBps, tickSize)`: si `isBuyOrder` es `true`, calcular `slipped := domain.PriceFromRaw(domain.MulDivCeil(rawPrice.Raw(), domain.BpsScale+slippageBps, domain.BpsScale))` y retornar `slipped.QuantizeCeil(tickSize)`. Si `isBuyOrder` es `false`, calcular `slipped := domain.PriceFromRaw(domain.MulDiv(rawPrice.Raw(), domain.BpsScale-slippageBps, domain.BpsScale))`, cuantizar `q := slipped.QuantizeFloor(tickSize)`, y si `tickSize > 0 && q < tickSize` retornar `tickSize` (o si `q < 1`, retornar `1`), sino `q`.\n2. En `CalculateFillFees(spec, fillPrice, qty, isMaker)`: calcular `notional := fillPrice.Mul(qty)`. Seleccionar `rate := spec.TakerFeeRate` (o `spec.MakerFeeRate` si `isMaker`). Calcular `grossFee = domain.AmountFromRaw(domain.MulDiv(notional.Raw(), rate.Raw(), domain.Scale))`. Para `netFee`: si `spec.Venue == domain.VenueSpot` aplicar descuento del 25% (`domain.MulDiv(grossFee.Raw(), 7500, domain.BpsScale)`), y si `spec.Venue == domain.VenuePerp` aplicar descuento del 10% (`domain.MulDiv(grossFee.Raw(), 9000, domain.BpsScale)`).",
       "test_cmd": "go test -v ./internal/engine/venue -run \"^TestOrdersSlippageQuantizeAndFees$\"",
       "commit_msg": "feat(venue): T11 implementar ordenes OCO, slippage MulDivCeil y cuantizacion direccional",
-      "status": "PENDING"
+      "status": "PASSED",
+      "last_attempt": 2,
+      "model_used": "heavy/heavy (dual) (dual: strict & free passed)"
     },
     {
       "id": "T12_venue_margin_liq",
@@ -244,7 +350,9 @@
       "spec": "Implementar `CalculateMaintenanceMargin`, `CalculateIsolatedLiqPrice` y `MaxIsolatedLossExceedsMargin` en `internal/engine/venue/margin.go`:\n1. `CalculateMaintenanceMargin(entryPrice, qty, mmr)`: si `mmr <= 0`, usar `mmr = DefaultMaintMarginRate`. `notional := entryPrice.Mul(qty)`. Retornar `domain.AmountFromRaw(domain.MulDiv(notional.Raw(), mmr.Raw(), domain.Scale))`.\n2. `CalculateIsolatedLiqPrice(side, entryPrice, qty, lockedMargin, mmr)`: si `qty <= 0 || entryPrice <= 0`, retornar `0`. Calcular `maint := CalculateMaintenanceMargin(entryPrice, qty, mmr)`. El colchón de pérdida admisible es `buffer := lockedMargin.Sub(maint)`. La variación de precio correspondiente es `deltaPrice := domain.PriceFromRaw(domain.MulDiv(buffer.Raw(), domain.Scale, qty.Raw()))`. Si `side == domain.SideLong`: si `deltaPrice >= entryPrice` retornar `0`, sino `entryPrice - deltaPrice`. Si `side == domain.SideShort`: retornar `entryPrice + deltaPrice`.\n3. `MaxIsolatedLossExceedsMargin(pos, fillPrice)`: si `!pos.IsOpen || pos.Qty <= 0`, retornar `false`. En `SideLong`, si `fillPrice >= pos.EntryPrice` retornar `false`; la pérdida es `(pos.EntryPrice - fillPrice).Mul(pos.Qty)`. En `SideShort`, si `fillPrice <= pos.EntryPrice` retornar `false`; la pérdida es `(fillPrice - pos.EntryPrice).Mul(pos.Qty)`. Retornar `loss >= pos.LockedMargin`.",
       "test_cmd": "go test -v ./internal/engine/venue -run \"^TestMarginAndIsolatedLiqPrice$\"",
       "commit_msg": "feat(venue): T12 implementar margen de mantenimiento y precio de liquidacion aislada",
-      "status": "PENDING"
+      "status": "PASSED",
+      "last_attempt": 2,
+      "model_used": "heavy/heavy (dual) (dual: strict & free passed)"
     },
     {
       "id": "T13_venue_funding_cascade",
@@ -263,7 +371,9 @@
       "spec": "Implementar `ComputeFundingCashflow` y `ApplyFundingCascade` en `internal/engine/venue/funding.go`:\n1. `ComputeFundingCashflow(pos, event, fallbackOpenPrice)`: si `!pos.IsOpen || pos.Qty <= 0 || event.Rate == 0`, retornar `0`. Determinar `refPrice := fallbackOpenPrice`; si `event.HasMarkPrice && event.MarkPrice > 0`, usar `refPrice = event.MarkPrice`. `notional := refPrice.Mul(pos.Qty)`. `rawFlow := domain.AmountFromRaw(domain.MulDiv(notional.Raw(), event.Rate.Raw(), domain.Scale))`. En `SideLong` retornar `-rawFlow` (si Rate > 0, Long paga); en `SideShort` retornar `+rawFlow`.\n2. `ApplyFundingCascade(availableCash, pos, cashflow, mmr)`: si `cashflow >= 0`, sumar `*availableCash = availableCash.Add(cashflow)` y retornar `FundingSettlement{Cashflow: cashflow}`. Si `cashflow < 0`: `cost := -cashflow`. Si `*availableCash >= cost`, descontar `*availableCash = availableCash.Sub(cost)` y retornar `FundingSettlement{Cashflow: cashflow, DeductedFromCash: cost}`. Si `*availableCash < cost`: `paidCash := *availableCash`, `shortfall := cost.Sub(paidCash)`, `*availableCash = 0`. Si `pos != nil && pos.IsOpen`: restar `if shortfall >= pos.LockedMargin { pos.LockedMargin = 0 } else { pos.LockedMargin = pos.LockedMargin.Sub(shortfall) }`, recalcular `pos.LiqPrice = CalculateIsolatedLiqPrice(pos.Side, pos.EntryPrice, pos.Qty, pos.LockedMargin, mmr)`, verificar `maint := CalculateMaintenanceMargin(pos.EntryPrice, pos.Qty, mmr)` y marcar `triggered := pos.LockedMargin <= maint`. Retornar el `FundingSettlement` completo.",
       "test_cmd": "go test -v ./internal/engine/venue -run \"^TestFundingCursorAndCascade$\"",
       "commit_msg": "feat(venue): T13 implementar calculo de Funding y cascada AvailableBalance a LockedMargin",
-      "status": "PENDING"
+      "status": "PASSED",
+      "last_attempt": 1,
+      "model_used": "heavy/heavy (dual) (dual: strict & free passed)"
     },
     {
       "id": "T14_venue_evaluate_exits",
@@ -281,7 +391,9 @@
       "spec": "Implementar `NewSimVenue` y `EvaluatePositionExits` en `internal/engine/venue/venue.go` siguiendo exactamente el código de referencia de la Sección 3.2 de `FASE_2_BACKTEST_DISENO.md`:\n1. `NewSimVenue(spec, pessimistic)` retorna `&SimVenue{Spec: spec, PessimisticMode: pessimistic}`.\n2. En `EvaluatePositionExits(c, pos)`: si `!pos.IsOpen` retornar `ExitResolution{Reason: ExitReasonNone}`.\n3. Unificar barrera `stopBarrier := pos.StopPrice` e `isLiqBarrier := false`: si `pos.LiqPrice > 0`, en `SideLong` si `stopBarrier == 0 || pos.LiqPrice >= stopBarrier` usar `stopBarrier = pos.LiqPrice; isLiqBarrier = true`; en `SideShort` si `stopBarrier == 0 || pos.LiqPrice <= stopBarrier` usar `stopBarrier = pos.LiqPrice; isLiqBarrier = true`.\n4. Evaluar `hitSL` y `hitTP`. Fast-path si `!hitSL && !hitTP`.\n5. Helper `resolveStopOrLiq(triggerPrice, pos, isLiqBarrier)`: para cerrar un `SideLong` la orden es una venta (`isBuyOrder = false`), y para cerrar un `SideShort` la orden es una compra (`isBuyOrder = true`). Calcula `fillPrice := ApplySlippageAndQuantize(triggerPrice, pos.Side == domain.SideShort, v.Spec.SlippageBps, v.Spec.TickSize)`. Si `isLiqBarrier || MaxIsolatedLossExceedsMargin(pos, fillPrice)`, retorna `ExitResolution{Reason: ExitReasonLiquidation, FillPrice: fillPrice, IsMaker: false}`; sino retorna `ExitResolution{Reason: ExitReasonStopLoss, FillPrice: fillPrice, IsMaker: false}`.\n6. Helper `fillTakeProfitLimit(price)`: retorna `ExitResolution{Reason: ExitReasonTakeProfit, FillPrice: price, IsMaker: true}`.\n7. Evaluar Gap en `c.Open`, toque simple y desempate 4-Point Path (`firstVisitedLow := c.IsBullish()`) vs `v.PessimisticMode`.",
       "test_cmd": "go test -v ./internal/engine/venue -run \"^TestSimVenueEvaluatePositionExits$\"",
       "commit_msg": "feat(venue): T14 implementar SimVenue.EvaluatePositionExits con 4-Point Path y Gaps",
-      "status": "PENDING"
+      "status": "CIRCUIT_BREAKER",
+      "last_attempt": 3,
+      "model_used": "heavy/heavy (dual) (dual: both failed)"
     },
     {
       "id": "T15_ledger_journal_invariante3",
@@ -297,7 +409,9 @@
       "spec": "Implementar `Ledger` en `internal/engine/ledger/journal.go`:\n1. `NewLedger(symbol, initialCapital, preallocEntries)`: inicializa `InitialCapital = initialCapital`, `AvailableCash = initialCapital`, prealoca `Entries` con capacidad `max(1, preallocEntries)`, registra el primer `JournalEntry` (`EventDeposit`) y llama a `AssertInvariant3()`.\n2. `AssertInvariant3()`: verifica que `l.AvailableCash >= 0`, `l.LockedMargin >= 0` y `l.InitialCapital + l.RealizedPnL + l.NetFundingCashflow == l.AvailableCash + l.LockedMargin`. Si falla, hace `panic(\"violacion de Invariante 3 contable\")`.\n3. `LockMargin(orderSeq, ts, marginToLock, netFee, grossFee)`: si `marginToLock <= 0 || l.AvailableCash < marginToLock` retorna `false`. Resta `marginToLock` de `AvailableCash`, lo suma a `LockedMargin`, acumula `netFee` en `AccruedFeesNetUSDT` y `grossFee` en `AccruedFeesGrossUSDT`, agrega `JournalEntry` (`EventOrderFilled`), verifica `AssertInvariant3()` y retorna `true`.\n4. `SettleClose(orderSeq, ts, fillQty, totalPosQty, rawPnL, netFee, grossFee, isLiquidation, reason)`: si `fillQty >= totalPosQty`, `marginReleased = l.LockedMargin` (cero satoshis huérfanos); sino `marginReleased = domain.AmountFromRaw(domain.MulDiv(l.LockedMargin.Raw(), fillQty.Raw(), totalPosQty.Raw()))`. Si `isLiquidation || rawPnL < -marginReleased`, `effPnL = -marginReleased`; sino `effPnL = rawPnL`. Actualiza `l.LockedMargin -= marginReleased`, `l.AvailableCash += marginReleased + effPnL`, `l.RealizedPnL += effPnL`, acumula `netFee` y `grossFee`, anexa `JournalEntry` (`EventLiquidation` si `isLiquidation` sino `EventOrderFilled`), llama `AssertInvariant3()` y retorna `effPnL`.\n5. `SettleFunding(ts, cashflow)`: suma `l.NetFundingCashflow += cashflow`. Si `cashflow >= 0`, `l.AvailableCash += cashflow`. Si `cashflow < 0`: `cost := -cashflow`; si `l.AvailableCash >= cost`, `l.AvailableCash -= cost`; sino `shortfall := cost - l.AvailableCash`, `l.AvailableCash = 0`, `l.LockedMargin -= shortfall`. Anexa `JournalEntry` (`EventFundingSettled`) y llama `AssertInvariant3()`.\n6. `NetPnL()`: retorna `l.RealizedPnL - l.AccruedFeesNetUSDT + l.NetFundingCashflow`.",
       "test_cmd": "go test -v ./internal/engine/ledger -run \"^TestLedgerJournal64BytesAndInvariant3$\"",
       "commit_msg": "feat(ledger): T15 implementar JournalEntry 64B noscan e Invariante 3",
-      "status": "PENDING"
+      "status": "CIRCUIT_BREAKER",
+      "last_attempt": 3,
+      "model_used": "heavy/heavy (dual) (dual: both failed)"
     },
     {
       "id": "T16_ledger_drawdown_sampler",
@@ -314,7 +428,9 @@
       "spec": "Implementar `DrawdownTracker` y `EquitySampler` en `internal/engine/ledger/sampler.go`:\n1. `NewDrawdownTracker(initialEquity)` retorna `DrawdownTracker{peakEquity: initialEquity}`.\n2. `Update(currentEquity)`: si `currentEquity > d.peakEquity`, actualiza `d.peakEquity = currentEquity` y retorna. Si `d.peakEquity <= 0`, retorna. Calcula `dd := d.peakEquity.Sub(currentEquity)`; si `dd > d.maxDrawdown`, actualiza `d.maxDrawdown = dd`. Calcula `ddPct := domain.RateFromRaw(domain.MulDiv(dd.Raw(), domain.Scale, d.peakEquity.Raw()))`; si `ddPct > d.maxDrawdownPct`, actualiza `d.maxDrawdownPct = ddPct`.\n3. `UpdateMinute(exitedBySLOrLiq, postCloseCashBalance, favorableEquity, adverseWickEquity)`: si `exitedBySLOrLiq` es `true`, llama únicamente a `d.Update(postCloseCashBalance)` (no evalúa `adverseWickEquity`). Si `exitedBySLOrLiq` es `false`, llama a `d.Update(favorableEquity)` y luego a `d.Update(adverseWickEquity)`.\n4. `NewEquitySampler(intervalTF, prealloc)`: si `intervalTF.DurationMs() <= 0`, usar `domain.TF1h`. Inicializa `intervalMs = intervalTF.DurationMs()`, `nextSampleTs = 0` y `Samples = make([]EquitySample, 0, max(0, prealloc))`.\n5. `Observe(currentMinuteEndTs, equity)`: si `s.nextSampleTs != 0 && currentMinuteEndTs < s.nextSampleTs`, retorna `false`. Anexa `EquitySample{Timestamp: currentMinuteEndTs, Equity: equity}` a `s.Samples`, actualiza `s.nextSampleTs = s.intervalTF.BucketStart(currentMinuteEndTs).Add(s.intervalMs)` y retorna `true`.",
       "test_cmd": "go test -v ./internal/engine/ledger -run \"^TestDrawdownTracker24BytesAndSampler$\"",
       "commit_msg": "feat(ledger): T16 implementar DrawdownTracker O(1) con tope Post-SL y EquitySampler",
-      "status": "PENDING"
+      "status": "PASSED",
+      "last_attempt": 1,
+      "model_used": "fast (8B dual) (dual: strict & free passed)"
     },
     {
       "id": "T17_treasury_bnb_conciliator",
@@ -331,11 +447,13 @@
       "spec": "Implementar `ConciliateBNB` en `internal/engine/treasury/bnb.go`:\n1. Si `bnbStepMs <= 0`, usar `domain.MinuteInMs`. Inicializar `res := BNBConciliationResult{InitialBNB: initialBNB, FinalBalanceBNB: initialBNB}` y cursor `bnbIdx := 0`.\n2. Para cada `rec` en `records`:\n   - Si `len(bnbCandles) == 0 || rec.Timestamp < bnbCandles[0].CloseTime(bnbStepMs)`: sumar `res.FallbackGrossUSDT += rec.GrossFeeUSDT` y continuar.\n   - Avanzar `for bnbIdx+1 < len(bnbCandles) && bnbCandles[bnbIdx+1].CloseTime(bnbStepMs) <= rec.Timestamp { bnbIdx++ }`.\n   - `bnbPrice := bnbCandles[bnbIdx].ClosePrice()`. Calcular `feeBNB := domain.QtyFromRaw(domain.MulDiv(rec.NetFeeUSDT.Raw(), domain.Scale, bnbPrice.Raw()))`.\n   - Si `res.FinalBalanceBNB < feeBNB`: calcular `deficitBNB := feeBNB.Sub(res.FinalBalanceBNB)`, `unitBNB := domain.QtyFromRaw(domain.MulDiv(refillUnitUSDT.Raw(), domain.Scale, bnbPrice.Raw()))`, y el número de lotes `k := domain.MulDivCeil(deficitBNB.Raw(), 1, unitBNB.Raw())` (si `k < 1`, `k = 1`). Sumar `addedBNB := domain.QtyFromRaw(unitBNB.Raw() * k)` a `res.FinalBalanceBNB` y `res.TotalRefillsBNB`, sumar `domain.AmountFromRaw(refillUnitUSDT.Raw() * k)` a `res.TotalRefillsUSDT`, e incrementar `res.RefillCount++`.\n   - Descontar `res.FinalBalanceBNB = res.FinalBalanceBNB.Sub(feeBNB)` y sumar `res.TotalFeesPaidBNB = res.TotalFeesPaidBNB.Add(feeBNB)`.\n3. Verificar Invariante 3 de Gas: si `res.InitialBNB + res.TotalRefillsBNB - res.TotalFeesPaidBNB != res.FinalBalanceBNB || res.FinalBalanceBNB < 0`, hacer `panic(\"violacion de Invariante 3 en billetera BNB\")`. Retornar `res`.",
       "test_cmd": "go test -v ./internal/engine/treasury -run \"^TestBNBConciliatorASOFAnd2017Fallback$\"",
       "commit_msg": "feat(treasury): T17 implementar BNBConciliator con cursor ASOF y fallback 2017",
-      "status": "PENDING"
+      "status": "PASSED",
+      "last_attempt": 1,
+      "model_used": "fast/heavy (dual) (dual: strict & free passed)"
     },
     {
       "id": "T18_rules_boolean_dsl",
-      "tier": "fast",
+      "tier": "cascade",
       "dual_sample": true,
       "target_file": "internal/engine/rules/rules.go",
       "context_files": [
@@ -347,7 +465,9 @@
       "spec": "Implementar el árbol de reglas booleano Zero-Alloc en `internal/engine/rules/rules.go`:\n1. `Operand.ValueAt(closedBarIdx []int, lag int) float64`: si `op.Result.Values == nil`, retorna `op.Constant`. Si `op.TFSlot < 0 || op.TFSlot >= len(closedBarIdx)`, retorna `math.NaN()`. Calcula `idx := closedBarIdx[op.TFSlot] + lag` y retorna `op.Result.ValueAt(idx)`.\n2. `GreaterThan(a, b)`: evalúa `a.ValueAt(closedBarIdx, 0) > b.ValueAt(closedBarIdx, 0)`.\n3. `LessThan(a, b)`: evalúa `a.ValueAt(closedBarIdx, 0) < b.ValueAt(closedBarIdx, 0)`.\n4. `CrossAbove(a, b)`: evalúa `a.ValueAt(closedBarIdx, -1) <= b.ValueAt(closedBarIdx, -1) && a.ValueAt(closedBarIdx, 0) > b.ValueAt(closedBarIdx, 0)`.\n5. `CrossBelow(a, b)`: evalúa `a.ValueAt(closedBarIdx, -1) >= b.ValueAt(closedBarIdx, -1) && a.ValueAt(closedBarIdx, 0) < b.ValueAt(closedBarIdx, 0)`.\n6. `And(rules...)`: retorna `false` si `len(rules) == 0`; retorna `true` si todas las reglas no nulas retornan `true`.\n7. `Or(rules...)`: retorna `true` si al menos una regla no nula retorna `true`.\n8. `Not(r)`: si `r == nil` retorna `false`, sino `!r.Eval(closedBarIdx)`.",
       "test_cmd": "go test -v ./internal/engine/rules -run \"^TestBooleanRulesMultiTFAndCross$\"",
       "commit_msg": "feat(rules): T18 implementar arbol de reglas booleano Multi-TF Zero-Alloc",
-      "status": "PENDING"
+      "status": "PASSED",
+      "last_attempt": 1,
+      "model_used": "fast (8B dual) (dual: strict & free passed)"
     },
     {
       "id": "T19_exits_trail_ratchet",
@@ -365,7 +485,9 @@
       "spec": "Implementar `ComputeInitialStopPrice` y `UpdateMonotonicStop` en `internal/engine/exits/exits_trail.go` (todos los porcentajes están expresados sobre el capital puesto en la posición y se dividen por `leverage`):\n1. `ComputeInitialStopPrice(side, entryPrice, leverage, fixedStopCapitalPct, tickSize)`: si `fixedStopCapitalPct <= 0 || entryPrice <= 0`, retornar `0`. Si `leverage < 1`, usar `leverage = 1`. Aplicar tope duro `effRate := fixedStopCapitalPct`; si `effRate > MaxFixedStopCapitalRate`, `effRate = MaxFixedStopCapitalRate`. Calcular `delta := domain.PriceFromRaw(domain.MulDiv(entryPrice.Raw(), effRate.Raw(), domain.Scale*leverage))`. En `SideLong` retornar `(entryPrice - delta).QuantizeFloor(tickSize)`; en `SideShort` retornar `(entryPrice + delta).QuantizeCeil(tickSize)`.\n2. `UpdateMonotonicStop(c1m, pos, peakPrice, cfg, tickSize)`: si `pos == nil || !pos.IsOpen`, retornar. Si `pos.Leverage < 1`, usar `lev := int64(1)` sino `lev := pos.Leverage`.\n   - En `SideLong`: si `c1m.High > *peakPrice`, actualizar `*peakPrice = c1m.High`. Ganancia máxima alcanzada en ROI sobre capital: `maxROI := domain.RateFromRaw(domain.MulDiv(((*peakPrice)-pos.EntryPrice).Raw()*lev, domain.Scale, pos.EntryPrice.Raw()))`. Para cada `step` en `cfg.RatchetSteps`: si `maxROI >= step.TriggerCapitalROI`, calcular `lockDelta := domain.PriceFromRaw(domain.MulDiv(pos.EntryPrice.Raw(), step.LockCapitalROI.Raw(), domain.Scale*lev))`, `cand := (pos.EntryPrice + lockDelta).QuantizeFloor(tickSize)`, y si `cand > pos.StopPrice`, `pos.StopPrice = cand`. Si `cfg.TrailingDistanceROI > 0 && maxROI >= cfg.TrailingActivationROI`, calcular `trailDelta := domain.PriceFromRaw(domain.MulDiv((*peakPrice).Raw(), cfg.TrailingDistanceROI.Raw(), domain.Scale*lev))`, `cand := ((*peakPrice) - trailDelta).QuantizeFloor(tickSize)`, y si `cand > pos.StopPrice`, `pos.StopPrice = cand`.\n   - En `SideShort`: simétrico usando `c1m.Low < *peakPrice` y `min` para bajar monotónicamente `pos.StopPrice`.",
       "test_cmd": "go test -v ./internal/engine/exits -run \"^TestExitsTrailRatchetAndCapitalROI$\"",
       "commit_msg": "feat(exits): T19 implementar StopLoss sobre capital (tope 30%), Ratchet y TrailingStop",
-      "status": "PENDING"
+      "status": "PASSED",
+      "last_attempt": 1,
+      "model_used": "heavy/heavy (dual) (dual: strict & free passed)"
     },
     {
       "id": "T20_exits_staged_dca",
@@ -383,11 +505,13 @@
       "spec": "Implementar `TargetPriceForStage`, `ResolvePartialCloseQty` y `ValidateDCALadder` en `internal/engine/exits/exits_staged.go`:\n1. `TargetPriceForStage(side, entryPrice, leverage, targetCapitalROI, tickSize)`: si `leverage < 1`, `leverage = 1`. `delta := domain.PriceFromRaw(domain.MulDiv(entryPrice.Raw(), targetCapitalROI.Raw(), domain.Scale*leverage))`. En `SideLong` retorna `(entryPrice + delta).QuantizeCeil(tickSize)`; en `SideShort` retorna `(entryPrice - delta).QuantizeFloor(tickSize)`.\n2. `ResolvePartialCloseQty(pos, reaction, closePct, lotSize)`: si `!pos.IsOpen || pos.Qty <= 0` retorna `0`. Si `reaction == ReactionClose100Pct`, retorna `pos.Qty`. Si `reaction != ReactionClosePartialPct`, retorna `0`. Calcula `baseQty := pos.InitialQty`; si `baseQty <= 0`, `baseQty = pos.Qty`. `cand := domain.QtyFromRaw(domain.MulDiv(baseQty.Raw(), closePct.Raw(), domain.Scale)).QuantizeFloor(lotSize)`. Si `cand <= 0`, `cand = lotSize`. Regla Anti-Dust: si `cand >= pos.Qty || (lotSize > 0 && pos.Qty.Sub(cand) < lotSize)`, retorna `pos.Qty`; sino retorna `cand`.\n3. `ValidateDCALadder(side, initialEntryPrice, leverage, totalBudgetUSDT, levels, mmr, lotSize)`: si `len(levels) == 0 || initialEntryPrice <= 0 || totalBudgetUSDT <= 0`, retorna `false`. Si `leverage < 1`, `leverage = 1`. Recorre cada escalón `k`: calcula el precio del escalón `lvlPrice` desplazado por `levels[k].DropCapitalROI / leverage` (en Long hacia abajo: `initialEntryPrice - delta`; si `lvlPrice <= 0` retorna `false`). Si `k > 0`: verifica que en Long `lvlPrice > prevLiqPrice` (y en Short `lvlPrice < prevLiqPrice`), sino retorna `false`. Acumula el margen del escalón `lvlMargin := domain.AmountFromRaw(domain.MulDiv(totalBudgetUSDT.Raw(), levels[k].WeightPct.Raw(), domain.Scale))`, la cantidad comprada `lvlQty := domain.QtyFromRaw(domain.MulDiv(lvlMargin.Raw()*leverage, domain.Scale, lvlPrice.Raw())).QuantizeFloor(lotSize)` (si `lvlQty <= 0` retorna `false`), actualiza el precio medio ponderado `wap` y recalcula `prevLiqPrice = venue.CalculateIsolatedLiqPrice(side, wap, accQty, accMargin, mmr)`. Retorna `true` si todos los escalones son seguros.",
       "test_cmd": "go test -v ./internal/engine/exits -run \"^TestExitsStagedAntiDustAndDCALadder$\"",
       "commit_msg": "feat(exits): T20 implementar TP escalonado Anti-Dust y validacion de Escalera DCA",
-      "status": "PENDING"
+      "status": "CIRCUIT_BREAKER",
+      "last_attempt": 3,
+      "model_used": "heavy/heavy (dual) (dual: both failed)"
     },
     {
       "id": "T21_loop_config_sizing",
-      "tier": "cascade",
+      "tier": "heavy",
       "dual_sample": true,
       "target_file": "internal/engine/loop/loop_sizing.go",
       "context_files": [
@@ -403,7 +527,9 @@
       "spec": "Implementar `ComputeOrderMarginBudget` y `BuildMarketEntryPosition` en `internal/engine/loop/loop_sizing.go`:\n1. `ComputeOrderMarginBudget(cfg, availableCash)`: si `availableCash <= 0`, retorna `0`. En `SizingPctAvailable`: calcula `b := domain.AmountFromRaw(domain.MulDiv(availableCash.Raw(), cfg.SizingRate.Raw(), domain.Scale))`; si `b > availableCash`, `b = availableCash`. En `SizingFixedUSDT`: `b := cfg.FixedOrderUSDT`; si `b > availableCash`, `b = availableCash`. Si `b <= 0`, retorna `0`, sino `b`.\n2. `BuildMarketEntryPosition(cfg, marginBudget, nextOpenPrice)`: si `marginBudget <= 0 || nextOpenPrice <= 0`, retorna `venue.Position{}, 0, 0`. Si `cfg.Leverage < 1`, usar `lev := int64(1)` sino `lev := cfg.Leverage`. Determinar `side := cfg.EntrySide`; si `!side.IsValid()`, `side = domain.SideLong`. Calcular `fillPrice := venue.ApplySlippageAndQuantize(nextOpenPrice, side == domain.SideLong, cfg.Instrument.SlippageBps, cfg.Instrument.TickSize)`. Calcular nocional `notional := domain.AmountFromRaw(marginBudget.Raw() * lev)` y cantidad `qty := domain.QtyFromRaw(domain.MulDiv(notional.Raw(), domain.Scale, fillPrice.Raw())).QuantizeFloor(cfg.Instrument.LotSize)`. Si `qty <= 0`, retornar `venue.Position{}, 0, 0`. Calcular `stopPrice := exits.ComputeInitialStopPrice(side, fillPrice, lev, cfg.TrailCfg.FixedStopCapitalPct, cfg.Instrument.TickSize)`, `tpPrice := domain.Price(0)` (si `len(cfg.TPStages) > 0`, usar `exits.TargetPriceForStage(side, fillPrice, lev, cfg.TPStages[0].TargetCapitalROI, cfg.Instrument.TickSize)`), y `liqPrice := venue.CalculateIsolatedLiqPrice(side, fillPrice, qty, marginBudget, venue.DefaultMaintMarginRate)`. Calcular fees con `netFee, grossFee := venue.CalculateFillFees(cfg.Instrument, fillPrice, qty, false)` y retornar la `venue.Position` abierta junto con `netFee, grossFee`.",
       "test_cmd": "go test -v ./internal/engine/loop -run \"^TestPositionSizingModesAndEntryBuild$\"",
       "commit_msg": "feat(loop): T21 implementar Position Sizing (% Caja Disponible y Fijo USDT) y BuildMarketEntryPosition",
-      "status": "PENDING"
+      "status": "PASSED",
+      "last_attempt": 1,
+      "model_used": "heavy/heavy (dual) (dual: strict & free passed)"
     },
     {
       "id": "T22_loop_orchestrator",
@@ -429,7 +555,9 @@
       "spec": "Implementar `NewTradingLoop`, `OnMinuteCandle` y `Run` en `internal/engine/loop/loop.go`:\n1. `NewTradingLoop(cfg, tfCandles, fundingEvents)`: inicializa `Clock: clock.NewHistoricalClock(cfg.ActiveTFs, tfCandles)`, `Venue: venue.NewSimVenue(cfg.Instrument, cfg.PessimisticMode)`, `Ledger: ledger.NewLedger(cfg.Symbol, cfg.InitialCapital, 64)`, `DDTracker: ledger.NewDrawdownTracker(cfg.InitialCapital)`, `Sampler: ledger.NewEquitySampler(cfg.SampleInterval, 64)` y `FundingEvents: fundingEvents`.\n2. `OnMinuteCandle(c1m)`:\n   - `currentMinuteEndTs := c1m.Timestamp.Add(domain.MinuteInMs)`.\n   - Paso 0 (Órdenes pendientes del cierre de t-1 ejecutadas en `c1m.Open`): si `tl.pendingExit && tl.CurrentPos.IsOpen`, cerrar la posición al precio Taker `venue.ApplySlippageAndQuantize(c1m.Open, tl.CurrentPos.Side == domain.SideShort, tl.Cfg.Instrument.SlippageBps, tl.Cfg.Instrument.TickSize)`, liquidar en `tl.Ledger.SettleClose(...)` y marcar `tl.CurrentPos.IsOpen = false`, `tl.pendingExit = false`. Si `tl.pendingEntry && !tl.CurrentPos.IsOpen`, calcular `budget := ComputeOrderMarginBudget(tl.Cfg, tl.Ledger.AvailableCash)`, construir `pos, netFee, grossFee := BuildMarketEntryPosition(tl.Cfg, budget, c1m.Open)`, y si `pos.IsOpen && tl.Ledger.LockMargin(tl.orderSeq+1, c1m.Timestamp, budget, netFee, grossFee)` activar `tl.CurrentPos = pos`, `tl.peakPosPrice = pos.EntryPrice`, `tl.nextTPStageIdx = 0`; limpiar `tl.pendingEntry = false`.\n   - Paso 1 (Funding): avanzar `tl.fundingCursor` mientras `tl.FundingEvents[tl.fundingCursor].FundingTimeMs <= currentMinuteEndTs`; si `tl.CurrentPos.IsOpen`, calcular `cf := venue.ComputeFundingCashflow(tl.CurrentPos, ev, c1m.Open)` y aplicar `tl.Ledger.SettleFunding(currentMinuteEndTs, cf)` actualizando `tl.CurrentPos.LockedMargin = tl.Ledger.LockedMargin`.\n   - Paso 2 (Fase 1 de Salidas e Invariante Drawdown Post-SL): si `tl.CurrentPos.IsOpen`, evaluar `res := tl.Venue.EvaluatePositionExits(c1m, tl.CurrentPos)`. Si `res.Reason == venue.ExitReasonStopLoss || res.Reason == venue.ExitReasonLiquidation`: calcular `rawPnL` (`(res.FillPrice - Entry)*Qty` en Long, `(Entry - res.FillPrice)*Qty` en Short), `netFee, grossFee := venue.CalculateFillFees(tl.Cfg.Instrument, res.FillPrice, tl.CurrentPos.Qty, res.IsMaker)`, llamar a `tl.Ledger.SettleClose(...)`, marcar `tl.CurrentPos.IsOpen = false` y actualizar `tl.DDTracker.UpdateMinute(true, tl.Ledger.AvailableCash, tl.Ledger.AvailableCash, tl.Ledger.AvailableCash)` (topado al CashBalance post-SL). Si `res.Reason == venue.ExitReasonTakeProfit`, liquidar cierre total o parcial y actualizar `tl.DDTracker`. Si `res.Reason == venue.ExitReasonNone`, calcular el patrimonio en el extremo favorable y en el extremo adverso de `c1m` (`AvailableCash + LockedMargin + unrealizedPnL`) y llamar a `tl.DDTracker.UpdateMinute(false, ...)`.\n   - Paso 3 (Fase 2 Monotónica): si `tl.CurrentPos.IsOpen`, llamar a `exits.UpdateMonotonicStop(c1m, &tl.CurrentPos, &tl.peakPosPrice, tl.Cfg.TrailCfg, tl.Cfg.Instrument.TickSize)`.\n   - Paso 4 (Reloj Multi-TF y Reglas): si `tl.Clock.Advance1m(c1m.Timestamp)`: obtener `idxs := tl.Clock.ClosedBarIndices()`. Si `!tl.CurrentPos.IsOpen && tl.Cfg.EntryRule != nil && tl.Cfg.EntryRule.Eval(idxs)`, marcar `tl.pendingEntry = true`. Si `tl.CurrentPos.IsOpen && tl.Cfg.ExitRule != nil && tl.Cfg.ExitRule.Eval(idxs)`, marcar `tl.pendingExit = true`.\n   - Paso 5 (Sampler): llamar a `tl.Sampler.Observe(currentMinuteEndTs, tl.Ledger.AvailableCash.Add(tl.Ledger.LockedMargin))`.\n3. `Run(baseCandles1m)`: recorre `baseCandles1m` invocando `tl.OnMinuteCandle(c)`.",
       "test_cmd": "go test -v ./internal/engine/loop -run \"^TestTradingLoopEndToEndCausalityAndInvariants$\"",
       "commit_msg": "feat(loop): T22 implementar TradingLoop OnMinuteCandle en 2 fases y Run",
-      "status": "PENDING"
+      "status": "CIRCUIT_BREAKER",
+      "last_attempt": 3,
+      "model_used": "heavy/heavy (dual) (dual: both failed)"
     }
   ]
 }
