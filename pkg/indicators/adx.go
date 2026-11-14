@@ -24,7 +24,7 @@ func ADXInto(dstPlusDI, dstMinusDI, dstADX, high, low, close []float64, period i
 	mdi := PrepareBuffer(dstMinusDI, n, diOffset)
 	adx := PrepareBuffer(dstADX, n, adxOffset)
 
-	if n <= adxOffset {
+	if n <= diOffset {
 		return ADXResult{
 			PlusDI:  IndicatorResult{Values: pdi, Offset: diOffset},
 			MinusDI: IndicatorResult{Values: mdi, Offset: diOffset},
@@ -35,18 +35,9 @@ func ADXInto(dstPlusDI, dstMinusDI, dstADX, high, low, close []float64, period i
 	pf := float64(period)
 	var smoothTR, smoothPDM, smoothMDM float64
 
-	// Semilla inicial de Wilder: suma de TR, +DM y -DM sobre barras [1..period]
-	for i := 1; i <= period; i++ {
-		upMove := high[i] - high[i-1]
-		downMove := low[i-1] - low[i]
-		var plusDM, minusDM float64
-		if upMove > downMove && upMove > 0 {
-			plusDM = upMove
-		}
-		if downMove > upMove && downMove > 0 {
-			minusDM = downMove
-		}
-		tr := math.Max(high[i]-low[i], math.Max(math.Abs(high[i]-close[i-1]), math.Abs(low[i]-close[i-1])))
+	// Semilla inicial de Wilder (convención TA-Lib): suma de TR, +DM y -DM sobre barras [1..period-1].
+	for i := 1; i < period; i++ {
+		tr, plusDM, minusDM := directionalBar(high[i], low[i], high[i-1], low[i-1], close[i-1])
 		smoothTR += tr
 		smoothPDM += plusDM
 		smoothMDM += minusDM
@@ -55,22 +46,10 @@ func ADXInto(dstPlusDI, dstMinusDI, dstADX, high, low, close []float64, period i
 	var sumDX float64
 
 	for i := period; i < n; i++ {
-		if i > period {
-			upMove := high[i] - high[i-1]
-			downMove := low[i-1] - low[i]
-			var plusDM, minusDM float64
-			if upMove > downMove && upMove > 0 {
-				plusDM = upMove
-			}
-			if downMove > upMove && downMove > 0 {
-				minusDM = downMove
-			}
-			tr := math.Max(high[i]-low[i], math.Max(math.Abs(high[i]-close[i-1]), math.Abs(low[i]-close[i-1])))
-
-			smoothTR = smoothTR - smoothTR/pf + tr
-			smoothPDM = smoothPDM - smoothPDM/pf + plusDM
-			smoothMDM = smoothMDM - smoothMDM/pf + minusDM
-		}
+		tr, plusDM, minusDM := directionalBar(high[i], low[i], high[i-1], low[i-1], close[i-1])
+		smoothTR = smoothTR - smoothTR/pf + tr
+		smoothPDM = smoothPDM - smoothPDM/pf + plusDM
+		smoothMDM = smoothMDM - smoothMDM/pf + minusDM
 
 		if smoothTR == 0 {
 			pdi[i] = 0
@@ -101,4 +80,17 @@ func ADXInto(dstPlusDI, dstMinusDI, dstADX, high, low, close []float64, period i
 		MinusDI: IndicatorResult{Values: mdi, Offset: diOffset},
 		ADX:     IndicatorResult{Values: adx, Offset: adxOffset},
 	}
+}
+
+func directionalBar(high, low, prevHigh, prevLow, prevClose float64) (tr, plusDM, minusDM float64) {
+	upMove := high - prevHigh
+	downMove := prevLow - low
+	if upMove > downMove && upMove > 0 {
+		plusDM = upMove
+	}
+	if downMove > upMove && downMove > 0 {
+		minusDM = downMove
+	}
+	tr = math.Max(high-low, math.Max(math.Abs(high-prevClose), math.Abs(low-prevClose)))
+	return tr, plusDM, minusDM
 }

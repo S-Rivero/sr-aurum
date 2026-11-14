@@ -70,18 +70,16 @@ func TestADX(t *testing.T) {
 		refTR[i] = math.Max(oscH[i]-oscL[i], math.Max(math.Abs(oscH[i]-oscC[i-1]), math.Abs(oscL[i]-oscC[i-1])))
 	}
 	sTR, sPDM, sMDM := 0.0, 0.0, 0.0
-	for i := 1; i <= p; i++ {
+	for i := 1; i < p; i++ {
 		sTR += refTR[i]
 		sPDM += refPDM[i]
 		sMDM += refMDM[i]
 	}
 	refDX := make([]float64, len(oscC))
 	for i := p; i < len(oscC); i++ {
-		if i > p {
-			sTR = sTR - sTR/float64(p) + refTR[i]
-			sPDM = sPDM - sPDM/float64(p) + refPDM[i]
-			sMDM = sMDM - sMDM/float64(p) + refMDM[i]
-		}
+		sTR = sTR - sTR/float64(p) + refTR[i]
+		sPDM = sPDM - sPDM/float64(p) + refPDM[i]
+		sMDM = sMDM - sMDM/float64(p) + refMDM[i]
 		pdiRef := 100.0 * sPDM / sTR
 		mdiRef := 100.0 * sMDM / sTR
 		refDX[i] = 100.0 * math.Abs(pdiRef-mdiRef) / (pdiRef + mdiRef)

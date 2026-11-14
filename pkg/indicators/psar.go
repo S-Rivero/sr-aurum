@@ -20,11 +20,12 @@ func ParabolicSARInto(dst, high, low []float64, step, maxStep float64) Indicator
 		return IndicatorResult{Values: out, Offset: offset}
 	}
 
-	// Inicialización
-	isLong := (high[1] - high[0]) >= (low[0] - low[1])
+	// Inicialización siguiendo TA-Lib (ta_SAR.c): orienta tendencia inicial con -DM de barra 1.
+	diffP := high[1] - high[0]
+	diffM := low[0] - low[1]
+	isLong := !(diffM > 0 && diffM > diffP)
 	af := step
-	var sar float64
-	var ep float64
+	var sar, ep float64
 
 	if isLong {
 		sar = low[0]
@@ -33,49 +34,81 @@ func ParabolicSARInto(dst, high, low []float64, step, maxStep float64) Indicator
 		sar = high[0]
 		ep = low[1]
 	}
-	out[1] = sar
 
-	for i := 2; i < len(high); i++ {
-		sar = sar + af*(ep-sar)
-
+	for i := 1; i < len(high); i++ {
 		if isLong {
-			// Clamping
-			if sar > low[i-1] {
-				sar = low[i-1]
-			}
-			if sar > low[i-2] {
-				sar = low[i-2]
-			}
-			// Reversión
-			if low[i] < sar {
+			if low[i] <= sar {
+				// Reversión alcista -> bajista: ajusta SAR a max(ep, high[i], high[i-1]).
 				isLong = false
 				sar = ep
-				ep = low[i]
+				if sar < high[i] {
+					sar = high[i]
+				}
+				if i > 1 && sar < high[i-1] {
+					sar = high[i-1]
+				}
+				out[i] = sar
+
 				af = step
-			} else if high[i] > ep {
-				ep = high[i]
-				af = math.Min(maxStep, af+step)
+				ep = low[i]
+				sar = sar + af*(ep-sar)
+				if sar < high[i] {
+					sar = high[i]
+				}
+				if i > 1 && sar < high[i-1] {
+					sar = high[i-1]
+				}
+			} else {
+				out[i] = sar
+				if high[i] > ep {
+					ep = high[i]
+					af = math.Min(maxStep, af+step)
+				}
+				sar = sar + af*(ep-sar)
+				if sar > low[i] {
+					sar = low[i]
+				}
+				if i > 1 && sar > low[i-1] {
+					sar = low[i-1]
+				}
 			}
 		} else {
-			// Clamping
-			if sar < high[i-1] {
-				sar = high[i-1]
-			}
-			if sar < high[i-2] {
-				sar = high[i-2]
-			}
-			// Reversión
-			if high[i] > sar {
+			if high[i] >= sar {
+				// Reversión bajista -> alcista: ajusta SAR a min(ep, low[i], low[i-1]).
 				isLong = true
 				sar = ep
-				ep = high[i]
+				if sar > low[i] {
+					sar = low[i]
+				}
+				if i > 1 && sar > low[i-1] {
+					sar = low[i-1]
+				}
+				out[i] = sar
+
 				af = step
-			} else if low[i] < ep {
-				ep = low[i]
-				af = math.Min(maxStep, af+step)
+				ep = high[i]
+				sar = sar + af*(ep-sar)
+				if sar > low[i] {
+					sar = low[i]
+				}
+				if i > 1 && sar > low[i-1] {
+					sar = low[i-1]
+				}
+			} else {
+				out[i] = sar
+				if low[i] < ep {
+					ep = low[i]
+					af = math.Min(maxStep, af+step)
+				}
+				sar = sar + af*(ep-sar)
+				if sar < high[i] {
+					sar = high[i]
+				}
+				if i > 1 && sar < high[i-1] {
+					sar = high[i-1]
+				}
 			}
 		}
-		out[i] = sar
 	}
 
 	return IndicatorResult{Values: out, Offset: offset}

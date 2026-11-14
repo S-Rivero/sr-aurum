@@ -21,9 +21,9 @@ func TestParabolicSAR(t *testing.T) {
 	if !almostEqual(res.Values[1], 95.0, 1e-9) {
 		t.Fatalf("SAR[1] esperado 95.0, obtenido %v", res.Values[1])
 	}
-	// i=2: sar = 95 + 0.02*(105-95) = 95.2 (<= min(low[1]=100, low[0]=95) -> clamped a 95.0! Porque low[0]=95 < 95.2)
-	if res.Values[2] > low[0] || res.Values[2] > low[1] {
-		t.Fatalf("SAR[2]=%v violó el clamping contra low[0]=%v, low[1]=%v", res.Values[2], low[0], low[1])
+	// i=2: sar[2] = 95 + 0.02*(105-95) = 95.2 (convención TA-Lib no clampea i=2 contra low[0]).
+	if !almostEqual(res.Values[2], 95.2, 1e-9) {
+		t.Fatalf("SAR[2] esperado 95.2, obtenido=%v", res.Values[2])
 	}
 	// En i=4, low[4]=90 perfora el SAR alcista -> invierte a Short poniendo SAR[4] = EP previo (115.0)
 	if !almostEqual(res.Values[4], 115.0, 1e-9) {
