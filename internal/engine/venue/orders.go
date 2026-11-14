@@ -54,14 +54,24 @@ type ExitResolution struct {
 	IsMaker   bool
 }
 
-// InstrumentSpec define las especificaciones del instrumento para trading
+const (
+	// SpotBNBPayFactorBps representa el factor de pago neto en Spot con descuento BNB del 25% (paga 75%).
+	SpotBNBPayFactorBps int64 = 7500
+	// PerpBNBPayFactorBps representa el factor de pago neto en USD-M Perp con descuento BNB del 10% (paga 90%).
+	PerpBNBPayFactorBps int64 = 9000
+)
+
+// InstrumentSpec define las especificaciones del instrumento para trading.
+// Si FeePayFactorBps > 0, sobreescribe el factor de pago neto de comisiones en bps
+// (ej. 10000 = sin descuento, 7500 = 25% off); en 0 usa el default del Venue.
 type InstrumentSpec struct {
-	Venue        domain.VenueType
-	TickSize     domain.Price
-	LotSize      domain.Qty
-	MakerFeeRate domain.Rate
-	TakerFeeRate domain.Rate
-	SlippageBps  int64
+	Venue           domain.VenueType
+	TickSize        domain.Price
+	LotSize         domain.Qty
+	MakerFeeRate    domain.Rate
+	TakerFeeRate    domain.Rate
+	SlippageBps     int64
+	FeePayFactorBps int64
 }
 
 // ApplySlippageAndQuantize aplica slippage y cuantiza el precio según la dirección de la orden.
@@ -94,15 +104,18 @@ func CalculateFillFees(spec InstrumentSpec, fillPrice domain.Price, qty domain.Q
 	}
 	grossFee = domain.AmountFromRaw(domain.MulDiv(notional.Raw(), rate.Raw(), domain.Scale))
 
-	var discount int64
-	switch spec.Venue {
-	case domain.VenueSpot:
-		discount = 7500 // 25% off (75%)
-	case domain.VenuePerp:
-		discount = 9000 // 10% off (90%)
-	default:
-		discount = domain.BpsScale
+	// Aplicar factor de pago/descuento parametrizado o default según el tipo de venue
+	payFactor := spec.FeePayFactorBps
+	if payFactor <= 0 {
+		switch spec.Venue {
+		case domain.VenueSpot:
+			payFactor = SpotBNBPayFactorBps
+		case domain.VenuePerp:
+			payFactor = PerpBNBPayFactorBps
+		default:
+			payFactor = domain.BpsScale
+		}
 	}
-	netFee = domain.AmountFromRaw(domain.MulDiv(grossFee.Raw(), discount, domain.BpsScale))
+	netFee = domain.AmountFromRaw(domain.MulDiv(grossFee.Raw(), payFactor, domain.BpsScale))
 	return netFee, grossFee
 }

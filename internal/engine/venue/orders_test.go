@@ -69,4 +69,32 @@ func TestOrdersSlippageQuantizeAndFees(t *testing.T) {
 	if grossPerp != domain.NewAmount(5.0) || netPerp != domain.NewAmount(4.5) {
 		t.Fatalf("Fees Perp Taker incorrectos: net=%s gross=%s", netPerp, grossPerp)
 	}
+
+	// 5. Factor de pago parametrizado (FeePayFactorBps) y fallback a 100% en otros venues
+	spotNoDiscount := spotSpec
+	spotNoDiscount.FeePayFactorBps = domain.BpsScale // 10000 bps = 0% descuento
+	netNoDisc, grossNoDisc := CalculateFillFees(spotNoDiscount, domain.NewPrice(1000.0), domain.NewQty(1.0), false)
+	if grossNoDisc != domain.NewAmount(1.0) || netNoDisc != domain.NewAmount(1.0) {
+		t.Fatalf("FeePayFactorBps=10000 debía anular descuento: net=%s gross=%s", netNoDisc, grossNoDisc)
+	}
+
+	equitySpec := InstrumentSpec{
+		Venue:           domain.VenueType("equities"),
+		TickSize:        tickCent,
+		LotSize:         domain.NewQty(1.0),
+		MakerFeeRate:    domain.NewRate(0.0010),
+		TakerFeeRate:    domain.NewRate(0.0010),
+		FeePayFactorBps: 8000, // 20% descuento custom
+	}
+	netEq, grossEq := CalculateFillFees(equitySpec, domain.NewPrice(100.0), domain.NewQty(10.0), true)
+	if grossEq != domain.NewAmount(1.0) || netEq != domain.NewAmount(0.80) {
+		t.Fatalf("Fees venue custom con FeePayFactorBps=8000 incorrectos: net=%s gross=%s", netEq, grossEq)
+	}
+
+	equityDefault := equitySpec
+	equityDefault.FeePayFactorBps = 0
+	netEqDef, grossEqDef := CalculateFillFees(equityDefault, domain.NewPrice(100.0), domain.NewQty(10.0), true)
+	if grossEqDef != domain.NewAmount(1.0) || netEqDef != domain.NewAmount(1.0) {
+		t.Fatalf("Venue desconocido con FeePayFactorBps=0 debía cobrar 100%%: net=%s gross=%s", netEqDef, grossEqDef)
+	}
 }
