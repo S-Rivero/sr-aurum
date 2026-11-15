@@ -4,3 +4,4 @@
 | :--- | :--- | :---: | :--- | :--- | :--- |
 | **FASE-01** | Capa de Datos y Persistencia SQLite | `COMPLETADO` | `main` | Antigravity (8/8 PASS) | 2026-11-07 |
 | **FASE-02** | Motor de Backtest Core (Go 1.23) | `DISEÑO` | `go/fase-2-motor` | Santi / Antigravity | 2026-11-07 |
+| **FASE-02B** | Bloque 2.B: Config Centralizada, `active_config` y Plantillas | `EN_PROGRESO` | `go/fase-2-motor` | Santi / Antigravity | 2026-11-14 |
