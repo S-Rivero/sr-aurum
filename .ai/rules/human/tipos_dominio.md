@@ -23,10 +23,10 @@ Este documento formaliza la correspondencia de tipos fuertes del proyecto `sr-au
 
 | Concepto | Tipo Go | En `package domain` | Fuera (`storage`, `sqlite`, etc.) | Base | Constructor / Métodos | Regla Crítica de Uso |
 |:---|:---|:---|:---|:---|:---|:---|
-| **Precio** | `Price` | `Price` (sin prefijo) | `domain.Price` (prefijado) | `type Price int64` (1e-8) | `NewPrice(f)`, `PriceFromRaw(r)`, `p.ToFloat()`, `p.Raw()`, `p.Mul(q)`, `p.QuantizeFloor(tick)`, `p.QuantizeCeil(tick)` | Entero int64 fijo 1e-8. SIN `.Add()`, `.Sub()` ni `.Neg()`: usar `+`, `-`, `-p` nativos. Prohibido float64 directo. |
-| **Cantidad / Vol** | `Qty` | `Qty` (sin prefijo) | `domain.Qty` (prefijado) | `type Qty int64` (1e-8) | `NewQty(f)`, `QtyFromRaw(r)`, `q.ToFloat()`, `q.Raw()`, `q.Add(b)`, `q.Sub(b)`, `q.QuantizeFloor(lot)` | Entero int64 fijo 1e-8. SIN `.Neg()`: usar `-q` nativo. `c.VolumeQty()` devuelve `Qty`. |
-| **Funding / Ratio** | `Rate` | `Rate` (sin prefijo) | `domain.Rate` (prefijado) | `type Rate int64` (1e-8) | `NewRate(f)`, `RateFromRaw(r)`, `r.ToFloat()`, `r.Raw()` | Entero int64 con signo escala 1e-8. SIN `.Neg()`/`.Add()`: usar `+`, `-`, `-r` nativos. |
-| **Dinero / Balance** | `Amount` | `Amount` (sin prefijo) | `domain.Amount` (prefijado) | `type Amount int64` (1e-8) | `NewAmount(f)`, `AmountFromRaw(r)`, `a.ToFloat()`, `a.Raw()`, `a.Add(b)`, `a.Sub(b)`, `a.MulRate(f)` | Entero int64 fijo 1e-8. SIN `.Neg()`: para negar usar `-a` unario (`0 - a`). |
+| **Precio** | `Price` | `Price` (sin prefijo) | `domain.Price` (prefijado) | `type Price int64` (1e-8) | `NewPrice(f)`, `ParsePrice(s)`, `PriceFromRaw(r)`, `p.ToFloat()`, `p.Raw()`, `p.Mul(q)`, `p.QuantizeFloor(tick)`, `p.QuantizeCeil(tick)` | Entero int64 fijo 1e-8. SIN `.Add()`, `.Sub()` ni `.Neg()`: usar `+`, `-`, `-p` nativos. Prohibido float64 directo. |
+| **Cantidad / Vol** | `Qty` | `Qty` (sin prefijo) | `domain.Qty` (prefijado) | `type Qty int64` (1e-8) | `NewQty(f)`, `ParseQty(s)`, `QtyFromRaw(r)`, `q.ToFloat()`, `q.Raw()`, `q.Add(b)`, `q.Sub(b)`, `q.QuantizeFloor(lot)` | Entero int64 fijo 1e-8. SIN `.Neg()`: usar `-q` nativo. `c.VolumeQty()` devuelve `Qty`. |
+| **Funding / Ratio** | `Rate` | `Rate` (sin prefijo) | `domain.Rate` (prefijado) | `type Rate int64` (1e-8) | `NewRate(f)`, `ParseRate(s)`, `RateFromRaw(r)`, `r.ToFloat()`, `r.Raw()` | Entero int64 con signo escala 1e-8. SIN `.Neg()`/`.Add()`: usar `+`, `-`, `-r` nativos. |
+| **Dinero / Balance** | `Amount` | `Amount` (sin prefijo) | `domain.Amount` (prefijado) | `type Amount int64` (1e-8) | `NewAmount(f)`, `ParseAmount(s)`, `AmountFromRaw(r)`, `a.ToFloat()`, `a.Raw()`, `a.Add(b)`, `a.Sub(b)`, `a.MulRate(f)` | Entero int64 fijo 1e-8. SIN `.Neg()`: para negar usar `-a` unario (`0 - a`). |
 | **Dirección** | `Side` | `Side` (sin prefijo) | `domain.Side` (prefijado) | uint8 enum | Constantes: `SideLong`, `SideShort`. Métodos: `s.IsValid()`, `s.String()` | Constantes enum: `domain.SideLong` (1), `domain.SideShort` (2). |
 | **Mercado** | `VenueType` | `VenueType` (sin prefijo) | `domain.VenueType` (prefijado) | string enum | Constantes: `VenueSpot` ("spot"), `VenuePerp` ("usdm_perp"). Constructor: `NewVenueType(s)` | `VenueSpot` y `VenuePerp` son CONSTANTES (NO funciones, NO llevan paréntesis). Solo existen 2 venues: "spot" y "usdm_perp". |
 | **Instrumento** | `Symbol` | `Symbol` (sin prefijo) | `domain.Symbol` (prefijado) | string | `NewSymbol(s)`, `s.String()` (5..20 chars) | `NewSymbol` devuelve 2 valores obligatorios: `sym, err := domain.NewSymbol(s)`. Conversión directa: `domain.Symbol("BTCUSDT")`. |
@@ -51,6 +51,7 @@ Este documento formaliza la correspondencia de tipos fuertes del proyecto `sr-au
 * `domain.NewSymbol(string) (domain.Symbol, error)`
 * `domain.NewVenueType(string) (domain.VenueType, error)`
 * `domain.ParseTimeframe(string) (domain.Timeframe, error)`
+* `domain.ParseFixedDecimal(string, bool) (int64, error)` y `ParsePrice` / `ParseQty` / `ParseAmount` / `ParseRate` (aritmética entera pura $10^{-8}$ sin `float64`)
 * ❌ **PROHIBIDO:** `sym := domain.NewSymbol("BTCUSDT")` o `venue := domain.NewVenueType("spot")` dentro de struct literals -> Causa error fatal: `multiple-value in single-value context` o `assignment mismatch`.
 * ✅ **CORRECTO:** `sym, err := domain.NewSymbol("BTCUSDT"); if err != nil { ... }`
 * ✅ **CORRECTO DIRECTO (si el string proviene de SQLite/DB o es canónico):** `sym := domain.Symbol(sStr)` y `venue := domain.VenueType(vStr)`.

@@ -29,8 +29,10 @@ Este documento es la fuente canónica de paquetes permitidos en el proyecto `sr-
 | **Base de Datos** | `"database/sql"` | Conexiones, queries, transacciones | ORMs (`gorm`, `sqlx`, `ent`) |
 | **Driver SQLite** | `_ "github.com/mattn/go-sqlite3"` | Registro CGO del driver (SÓLO en `conn.go`) | Importar drivers directos en repositorios |
 | **Streams (Go 1.23)** | `"iter"` | Iteradores secuenciales de bajo consumo de RAM (`iter.Seq2`) | Canales Go para streaming de base de datos |
-| **Serialización YAML** | `"gopkg.in/yaml.v3"` | Lectura de archivos `.yaml` de configuración | `"gopkg.in/yaml.v2"`, paquetes no oficiales |
-| **Serialización JSON** | `"encoding/json"` | Payloads JSON de exchanges | `"github.com/json-iterator/go"` |
+| **Serialización YAML** | `"gopkg.in/yaml.v3"` | Lectura de archivos `.yaml` de configuración (`KnownFields(true)`) | `"gopkg.in/yaml.v2"`, paquetes no oficiales |
+| **Serialización JSON** | `"encoding/json"` | Payloads JSON de exchanges y hashes canónicos | `"github.com/json-iterator/go"` |
+| **Hashing y Trazabilidad** | `"crypto/sha256"`, `"encoding/hex"` | `TemplateSHA256`, `EffectiveParamsSHA256` y `clientOrderId` | MD5, SHA1, paquetes de hash externos |
+| **Validación IDs (Load-Time)** | `"regexp"`, `"bytes"` | Validación anti-path-traversal en load-time y normalización CRLF->LF | Usar `regexp` dentro del hot-path |
 | **Testing y Rutas** | `"testing"`, `"os"`, `"path/filepath"` | Suites unitarias y resolución portable de paths | Suites externas pesadas (`testify`, `gocheck`) |
 
 ---
@@ -41,4 +43,4 @@ Si una tarea de una fase futura requiere un paquete nuevo (ej. compresión zstd,
 2. **Revisión de Invariante 12:** Debe verificarse que la biblioteca no añada dependencias transitivas en C ni cree alocaciones en el hot path.
 
 ### Paquetes Nuevos Autorizados (Append Mode):
-*(Vacío por ahora - Todas las tareas de Fase 1 se resuelven con la tabla estándar de arriba)*
+- **`gopkg.in/yaml.v3` (`v3.0.1`)** *(Fase 2.B, 2026-11-15)*: Pure Go sin CGO ni dependencias transitivas en C. Uso restringido exclusivamente al arranque/load-time en `internal/config` con `KnownFields(true)` y validación estricta de `yaml.Node` (`!!str`), cero alocaciones en el hot-path.

@@ -22,7 +22,8 @@ type TrailAndRatchetConfig struct {
 	RatchetSteps          []RatchetStep
 }
 
-// ComputeInitialStopPrice calcula el Stop Loss fijo inicial a partir de fixedStopCapitalPct sobre el margen (topado en 30%),
+// ComputeInitialStopPrice calcula el Stop Loss fijo inicial a partir de fixedStopCapitalPct sobre el margen,
+// topado en 30% (MaxFixedStopCapitalRate) cuando leverage > 1 y permitiendo hasta < 100% (domain.Scale) cuando leverage == 1,
 // cuantizado conservadoramente al tickSize correspondiente.
 func ComputeInitialStopPrice(side domain.Side, entryPrice domain.Price, leverage int64, fixedStopCapitalPct domain.Rate, tickSize domain.Price) domain.Price {
 	if fixedStopCapitalPct <= 0 || entryPrice <= 0 {
@@ -32,8 +33,12 @@ func ComputeInitialStopPrice(side domain.Side, entryPrice domain.Price, leverage
 		leverage = 1
 	}
 	effRate := fixedStopCapitalPct
-	if effRate > MaxFixedStopCapitalRate {
-		effRate = MaxFixedStopCapitalRate
+	if leverage > 1 {
+		if effRate > MaxFixedStopCapitalRate {
+			effRate = MaxFixedStopCapitalRate
+		}
+	} else if effRate >= domain.Rate(domain.Scale) {
+		return 0
 	}
 	delta := domain.PriceFromRaw(domain.MulDiv(entryPrice.Raw(), effRate.Raw(), domain.Scale*leverage))
 	switch side {

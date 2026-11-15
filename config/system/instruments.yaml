@@ -1,0 +1,180 @@
+name: "instruments.yaml"
+declares:
+  - "especificaciones por instrumento y tramo de vigencia"
+instruments:
+  # ---------------------------------------------------------------- spot
+  - venue: spot
+    symbol: BTCUSDT
+    base: BTC
+    quote: USDT
+    group: crypto
+    tick_size: "0.01"
+    lot_size: "0.00001"
+    min_qty: "0.00001"
+    min_notional: "5"
+    trailing: {step: "0.0001", minimum: "0.0010", maximum: "0.2000"}
+    valid_from: "2017-08-17T00:00:00Z"
+    source: "manual:FASE_2_DISENO.md"
+
+  - venue: spot
+    symbol: ETHUSDT
+    base: ETH
+    quote: USDT
+    group: crypto
+    tick_size: "0.01"
+    lot_size: "0.0001"
+    min_qty: "0.0001"
+    min_notional: "5"
+    trailing: {step: "0.0001", minimum: "0.0010", maximum: "0.2000"}
+    valid_from: "2017-08-17T00:00:00Z"
+    source: "manual:z_legacy_python/config/venue/instruments.yaml"
+
+  - venue: spot
+    symbol: SOLUSDT
+    base: SOL
+    quote: USDT
+    group: crypto
+    tick_size: "0.01"
+    lot_size: "0.001"
+    min_qty: "0.001"
+    min_notional: "5"
+    trailing: {step: "0.0001", minimum: "0.0010", maximum: "0.2000"}
+    valid_from: "2017-08-17T00:00:00Z"
+    source: "manual:z_legacy_python/config/venue/instruments.yaml"
+
+  - venue: spot
+    symbol: XRPUSDT
+    base: XRP
+    quote: USDT
+    group: crypto
+    tick_size: "0.0001"
+    lot_size: "0.1"
+    min_qty: "0.1"
+    min_notional: "5"
+    trailing: {step: "0.0001", minimum: "0.0010", maximum: "0.2000"}
+    valid_from: "2017-08-17T00:00:00Z"
+    source: "manual:z_legacy_python/config/venue/instruments.yaml"
+
+  - venue: spot
+    symbol: PAXGUSDT
+    base: PAXG
+    quote: USDT
+    group: gold
+    tick_size: "0.01"
+    lot_size: "0.0001"
+    min_qty: "0.0001"
+    min_notional: "5"
+    trailing: {step: "0.0001", minimum: "0.0010", maximum: "0.2000"}
+    valid_from: "2017-08-17T00:00:00Z"
+    source: "manual:FASE_2_DISENO.md"
+
+  - venue: spot
+    symbol: PAXGUSDC
+    base: PAXG
+    quote: USDC
+    group: gold
+    tick_size: "0.01"
+    lot_size: "0.0001"
+    min_qty: "0.0001"
+    min_notional: "5"
+    trailing: {step: "0.0001", minimum: "0.0010", maximum: "0.2000"}
+    valid_from: "2017-08-17T00:00:00Z"
+    source: "manual:z_legacy_python/config/venue/instruments.yaml"
+
+  # ----------------------------------------------------------- usdm_perp
+  - venue: usdm_perp
+    symbol: BTCUSDT
+    base: BTC
+    quote: USDT
+    group: crypto
+    tick_size: "0.10"
+    lot_size: "0.001"
+    min_qty: "0.001"
+    min_notional: "5"
+    trailing: {step: "0.001", minimum: "0.001", maximum: "0.100"}
+    valid_from: "2019-09-08T00:00:00Z"
+    valid_to: "2023-11-01T00:00:00Z"
+    source: "manual:ROADMAP.md"
+    brackets_source: "manual:binance_leverage_tiers"
+    brackets:
+      - {notional_cap: "300000", mmr: "0.004", maint_amount: "0", max_leverage: 150}
+
+  - venue: usdm_perp
+    symbol: BTCUSDT
+    base: BTC
+    quote: USDT
+    group: crypto
+    tick_size: "0.10"
+    lot_size: "0.001"
+    min_qty: "0.001"
+    min_notional: "100"
+    trailing: {step: "0.001", minimum: "0.001", maximum: "0.100"}
+    valid_from: "2023-11-01T00:00:00Z"
+    source: "manual:FASE_2_DISENO.md"
+    brackets_source: "manual:binance_leverage_tiers"
+    brackets:
+      - {notional_cap: "300000", mmr: "0.004", maint_amount: "0", max_leverage: 150}
+
+  - venue: usdm_perp
+    symbol: ETHUSDT
+    base: ETH
+    quote: USDT
+    group: crypto
+    tick_size: "0.01"
+    lot_size: "0.001"
+    min_qty: "0.001"
+    min_notional: "20"
+    trailing: {step: "0.001", minimum: "0.001", maximum: "0.100"}
+    valid_from: "2019-09-08T00:00:00Z"
+    source: "manual:z_legacy_python/config/venue/instruments.yaml"
+    brackets_source: "manual:binance_leverage_tiers"
+    brackets:
+      - {notional_cap: "300000", mmr: "0.004", maint_amount: "0", max_leverage: 150}
+
+  - venue: usdm_perp
+    symbol: SOLUSDT
+    base: SOL
+    quote: USDT
+    group: crypto
+    tick_size: "0.01"
+    lot_size: "1"
+    min_qty: "1"
+    min_notional: "5"
+    trailing: {step: "0.001", minimum: "0.001", maximum: "0.100"}
+    valid_from: "2019-09-08T00:00:00Z"
+    source: "manual:z_legacy_python/config/venue/instruments.yaml"
+    brackets_source: "manual:binance_leverage_tiers"
+    brackets:
+      - {notional_cap: "50000", mmr: "0.005", maint_amount: "0", max_leverage: 100}
+
+  - venue: usdm_perp
+    symbol: XRPUSDT
+    base: XRP
+    quote: USDT
+    group: crypto
+    tick_size: "0.0001"
+    lot_size: "0.1"
+    min_qty: "0.1"
+    min_notional: "5"
+    trailing: {step: "0.001", minimum: "0.001", maximum: "0.100"}
+    valid_from: "2019-09-08T00:00:00Z"
+    source: "manual:z_legacy_python/config/venue/instruments.yaml"
+    brackets_source: "manual:binance_leverage_tiers"
+    brackets:
+      - {notional_cap: "40000", mmr: "0.005", maint_amount: "0", max_leverage: 100}
+
+  - venue: usdm_perp
+    symbol: DOGEUSDT
+    base: DOGE
+    quote: USDT
+    group: crypto
+    tick_size: "0.00001"
+    lot_size: "1"
+    min_qty: "1"
+    min_notional: "5"
+    trailing: {step: "0.001", minimum: "0.001", maximum: "0.100"}
+    valid_from: "2019-09-08T00:00:00Z"
+    source: "manual:z_legacy_python/config/venue/instruments.yaml"
+    brackets_source: "manual:binance_leverage_tiers"
+    brackets:
+      - {notional_cap: "80000", mmr: "0.0065", maint_amount: "0", max_leverage: 75}

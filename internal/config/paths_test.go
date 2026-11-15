@@ -33,8 +33,29 @@ func TestResolvePathsDefaults(t *testing.T) {
 	if paths.BinanceFixturesDir() != filepath.Join("z_legacy_python", "tests", "fixtures", "binance") {
 		t.Fatalf("BinanceFixturesDir incorrecto: %s", paths.BinanceFixturesDir())
 	}
-	if paths.KnownGapsPath() != filepath.Join("config", "known_gaps.yaml") {
+	if paths.KnownGapsPath() != filepath.Join("config", "system", "known_gaps.yaml") {
 		t.Fatalf("KnownGapsPath incorrecto: %s", paths.KnownGapsPath())
+	}
+	if paths.ActiveConfigPath() != filepath.Join("config", "active_config.yaml") {
+		t.Fatalf("ActiveConfigPath incorrecto: %s", paths.ActiveConfigPath())
+	}
+	if paths.SystemDir() != filepath.Join("config", "system") {
+		t.Fatalf("SystemDir incorrecto: %s", paths.SystemDir())
+	}
+	if paths.InstrumentsPath() != filepath.Join("config", "system", "instruments.yaml") {
+		t.Fatalf("InstrumentsPath incorrecto: %s", paths.InstrumentsPath())
+	}
+	if paths.FeeTiersPath() != filepath.Join("config", "system", "fee_tiers.yaml") {
+		t.Fatalf("FeeTiersPath incorrecto: %s", paths.FeeTiersPath())
+	}
+	if paths.UniversePath() != filepath.Join("config", "system", "universe.yaml") {
+		t.Fatalf("UniversePath incorrecto: %s", paths.UniversePath())
+	}
+	if paths.StrategiesDir() != filepath.Join("config", "strategies") {
+		t.Fatalf("StrategiesDir incorrecto: %s", paths.StrategiesDir())
+	}
+	if paths.ProfilesDir() != filepath.Join("config", "profiles") {
+		t.Fatalf("ProfilesDir incorrecto: %s", paths.ProfilesDir())
 	}
 }
 

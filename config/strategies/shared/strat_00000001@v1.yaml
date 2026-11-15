@@ -1,0 +1,59 @@
+template_id: "strat_00000001"
+version: 1
+label: "smoke_ema_rsi"
+description: "Plantilla de smoke test multi-timeframe con los indicadores certificados en pkg/indicators"
+direction: "LONG" # "LONG" | "SHORT"
+
+params:
+  tf_fast:     {type: "timeframe", default: "1h"}
+  tf_slow:     {type: "timeframe", default: "4h"}
+  rsi_period:  {type: "int",       default: 14,     min: 2,      max: 100}
+  rsi_os:      {type: "decimal",   default: "35.0", min: "5.0",  max: "50.0"}
+  macd_fast:   {type: "int",       default: 12,     min: 2,      max: 100}
+  macd_slow:   {type: "int",       default: 26,     min: 5,      max: 200}
+  macd_signal: {type: "int",       default: 9,      min: 2,      max: 100}
+  ema_fast:    {type: "int",       default: 9,      min: 2,      max: 100}
+  ema_slow:    {type: "int",       default: 21,     min: 5,      max: 300}
+  psar_step:   {type: "decimal",   default: "0.02", min: "0.001", max: "0.10"}
+  psar_max:    {type: "decimal",   default: "0.20", min: "0.05",  max: "0.50"}
+  sl_pct:      {type: "rate",      default: "0.05", min: "0.005", max: "0.30"}
+  tp_pct:      {type: "rate",      default: "0.10", min: "0.005", max: "5.00"}
+
+constraints:
+  - {left: "$ema_fast",  op: "lt", right: "$ema_slow"}
+  - {left: "$macd_fast", op: "lt", right: "$macd_slow"}
+  - {left: "$psar_step", op: "lt", right: "$psar_max"}
+
+features:
+  - {id: "rsi_1h",         kind: "RSI",         timeframe: "$tf_fast", period: "$rsi_period"}
+  - {id: "macd_line_1h",   kind: "MACD_LINE",   timeframe: "$tf_fast", fast_period: "$macd_fast", slow_period: "$macd_slow", sig_period: "$macd_signal"}
+  - {id: "macd_sig_1h",    kind: "MACD_SIGNAL", timeframe: "$tf_fast", fast_period: "$macd_fast", slow_period: "$macd_slow", sig_period: "$macd_signal"}
+  - {id: "ema_fast_4h",    kind: "EMA",         timeframe: "$tf_slow", period: "$ema_fast"}
+  - {id: "ema_slow_4h",    kind: "EMA",         timeframe: "$tf_slow", period: "$ema_slow"}
+  - {id: "close_4h",       kind: "CLOSE",       timeframe: "$tf_slow"}
+  - {id: "psar_4h",        kind: "PSAR",        timeframe: "$tf_slow", step: "$psar_step", max_step: "$psar_max"}
+
+entry_rule:
+  op: "or"
+  children:
+    - op: "and"
+      children:
+        - {op: "lt",          left: "rsi_1h",       right: "$rsi_os"}
+        - {op: "cross_above", left: "macd_line_1h", right: "macd_sig_1h"}
+        - {op: "cross_above", left: "ema_fast_4h",  right: "ema_slow_4h"}
+    - {op: "cross_above", left: "close_4h", right: "psar_4h"}
+
+exit_rule:
+  op: "or"
+  children:
+    - {op: "cross_below", left: "close_4h",    right: "psar_4h"}
+    - {op: "cross_below", left: "ema_fast_4h", right: "ema_slow_4h"}
+
+risk:
+  fixed_stop_capital_pct: "$sl_pct"
+  trailing_activation_roi: "0"
+  trailing_distance_roi: "0"
+  ratchet_steps: []
+  tp_stages:
+    - {target_capital_roi: "$tp_pct", reaction: "CLOSE_100_PCT", close_pct: "1.0", move_to_breakeven: false}
+  dca_levels: []

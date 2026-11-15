@@ -19,10 +19,26 @@ func TestExitsTrailRatchetAndCapitalROI(t *testing.T) {
 		t.Fatalf("En 10x con SL de 10%% del capital, el StopPrice debe ser $99000 (-1%% del activo), obtenido %s", sl10PctAt10x)
 	}
 
-	// 2. Tope duro del 30% sobre el capital arriesgado: si configuran 50% en 10x, se topa a 30% -> 30%/10x = 3% -> $97.000
+	// 2. Tope duro del 30% sobre el capital arriesgado cuando leverage > 1:
+	// si configuran 50% en 10x, se topa a 30% -> 30%/10x = 3% -> $97.000
 	slCapped := ComputeInitialStopPrice(domain.SideLong, entry, 10, domain.NewRate(0.50), tick)
 	if slCapped != domain.NewPrice(97000.0) {
 		t.Fatalf("Tope de 30%% en 10x debía limitar StopPrice a $97000, obtenido %s", slCapped)
+	}
+
+	// 2b. Acuerdo D6: en 1x (Spot o Perp 1x), permite SL > 30% y < 100% (ej. 50% -> $50.000),
+	// mientras que >= 100% retorna 0 (inválido).
+	sl50PctAt1x := ComputeInitialStopPrice(domain.SideLong, entry, 1, domain.NewRate(0.50), tick)
+	if sl50PctAt1x != domain.NewPrice(50000.0) {
+		t.Fatalf("En 1x con SL de 50%% debía ser $50000 sin tope de 30%%, obtenido %s", sl50PctAt1x)
+	}
+	sl99PctAt1x := ComputeInitialStopPrice(domain.SideLong, entry, 1, domain.NewRate(0.99), tick)
+	if sl99PctAt1x != domain.NewPrice(1000.0) {
+		t.Fatalf("En 1x con SL de 99%% debía ser $1000, obtenido %s", sl99PctAt1x)
+	}
+	sl100PctAt1x := ComputeInitialStopPrice(domain.SideLong, entry, 1, domain.NewRate(1.00), tick)
+	if sl100PctAt1x != 0 {
+		t.Fatalf("En 1x con SL >= 100%% debía retornar 0, obtenido %s", sl100PctAt1x)
 	}
 
 	// 3. Actualización Monotónica (Fase 2: Ratchet + Trailing Stop en 10x):
