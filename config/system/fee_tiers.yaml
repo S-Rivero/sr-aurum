@@ -1,0 +1,35 @@
+tiers:
+  exploratorio:
+    as_of: "2026-10-08"
+    source: "config/research/exploratorio.yaml"
+    venues:
+      spot:      {maker_fee_rate: "0.0010", taker_fee_rate: "0.0010", slippage_bps: 5, fee_pay_factor_bps: 10000}
+      usdm_perp: {maker_fee_rate: "0.0010", taker_fee_rate: "0.0010", slippage_bps: 5, fee_pay_factor_bps: 10000}
+  sensibilidad:
+    as_of: "2026-10-08"
+    source: "config/research/exploratorio.yaml"
+    venues:
+      spot:      {maker_fee_rate: "0.0020", taker_fee_rate: "0.0020", slippage_bps: 10, fee_pay_factor_bps: 10000}
+      usdm_perp: {maker_fee_rate: "0.0020", taker_fee_rate: "0.0020", slippage_bps: 10, fee_pay_factor_bps: 10000}
+  reproduccion:
+    as_of: "2026-10-14"
+    source: "FASE_2_DISENO.md seccion 6.3"
+    venues:
+      spot:      {maker_fee_rate: "0.0015", taker_fee_rate: "0.0015", slippage_bps: 0, fee_pay_factor_bps: 10000}
+      usdm_perp: {maker_fee_rate: "0.0015", taker_fee_rate: "0.0015", slippage_bps: 0, fee_pay_factor_bps: 10000}
+  vip0_bnb:
+    as_of: "2026-10-09"
+    source: "VIP 0 con descuento BNB (25% Spot / 10% Perp)"
+    venues:
+      spot:      {maker_fee_rate: "0.0010", taker_fee_rate: "0.0010", slippage_bps: 5, fee_pay_factor_bps: 7500}
+      usdm_perp: {maker_fee_rate: "0.0002", taker_fee_rate: "0.0005", slippage_bps: 5, fee_pay_factor_bps: 9000}
+    overrides:
+      - {venue: spot, symbol: PAXGUSDC, taker_fee_rate: "0.00095"}
+  vip0_no_bnb:
+    as_of: "2026-10-09"
+    source: "VIP 0 sin descuento BNB"
+    venues:
+      spot:      {maker_fee_rate: "0.0010", taker_fee_rate: "0.0010", slippage_bps: 5, fee_pay_factor_bps: 10000}
+      usdm_perp: {maker_fee_rate: "0.0002", taker_fee_rate: "0.0005", slippage_bps: 5, fee_pay_factor_bps: 10000}
+    overrides:
+      - {venue: spot, symbol: PAXGUSDC, taker_fee_rate: "0.00095"}

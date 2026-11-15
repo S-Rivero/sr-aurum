@@ -24,6 +24,7 @@
   - Librería estándar (`math`, `sort`, `sync`, `iter`) y driver SQLite Pure Go (`modernc.org/sqlite`, `CGO_ENABLED=0`).
   - Value Objects tipados obligatorios en `pkg/domain/` con constructores simétricos (`NewPrice`, `NewQty`, `NewAmount`).
   - Pre-alocación obligatoria de slices de salida: `make([]T, 0, cap)` para evitar reasignaciones en bucles calientes.
+  - Formato y análisis estático: `gofmt -w pkg internal cmd` y `go vet ./pkg/... ./internal/...` obligatorios antes de cada commit (el hook `pre-commit` también ejecuta `gofmt -w` y re-stagea automáticamente).
   - Testing: `go test -v ./pkg/... ./internal/...` y benchmarks con `go test -bench=. -benchmem ./pkg/... ./internal/...`.
 - **Python (Legacy):** Confinado exclusivamente en `z_legacy_python/` como oráculo matemático y dataset de referencia histórica.
 - **Idiomas:** Comentarios de código en inglés; mensajes de log/error, documentación y reportes en castellano rioplatense.

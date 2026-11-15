@@ -15,9 +15,9 @@ Contiene únicamente las 2 plantillas del flujo Lean v6 (`/atomic` y `/atomic_lo
 
 | Bloque | Nombre y Alcance | Archivos a Modificar / Crear | Comando de Validación |
 | :--- | :--- | :--- | :--- |
-| **B1** | Core / Modelos / Arnés | `src/...`, `tests/...` | `pytest tests/test_...py -q` (o `go test -v ./...`) |
-| **B2** | Integración / Pipeline | `src/...` | `pytest tests/test_pipeline.py -q` |
-| **B3** | Cierre y Suite Completa | `tests/...`, docs | `pytest -n auto --dist loadfile ; ruff check .` |
+| **B1** | Core / Tipos / Esquemas | `internal/<pkg>/...` | `gofmt -w pkg internal cmd ; go vet ./pkg/... ./internal/... ; go test -count=1 ./internal/<pkg>/...` |
+| **B2** | Integración / Pipeline | `internal/<pkg>/...` | `gofmt -w pkg internal cmd ; go vet ./pkg/... ./internal/... ; go test -count=1 ./pkg/... ./internal/...` |
+| **B3** | Cierre, Benchmarks y Docstrings | `...` | `gofmt -w pkg internal cmd ; go vet ./pkg/... ./internal/... ; go test -count=1 ./pkg/... ./internal/... ; z_legacy_python\.venv\Scripts\python.exe .agents\skills\skill-go-docstrings\scripts\check_docstrings.py --all` |
 
 ---
 
@@ -26,9 +26,10 @@ Contiene únicamente las 2 plantillas del flujo Lean v6 (`/atomic` y `/atomic_lo
 ```text
 /atomic continue <ruta_documento_plan>
 Seguí el plan de bloques B1..Bn definido en el documento.
-1. Leé .MEMORY/architecture.md y respetá las invariantes duras de sr-aurum (sin look-ahead, cero float en dinero, paridad numérica).
-2. Ejecutá cada bloque en secuencia, validá por consola con su comando específico, y hacé 1 commit explícito por bloque (`feat(<scope>): Bi <descripción>`).
-3. Al finalizar Bn, corré la suite completa y emití el Reporte Final (Template U2).
+1. Leé .MEMORY/architecture.md y docs/INVARIANTES.md (y docs/arquitectura/SEGURIDAD_Y_AUDITORIA.md si aplica) y respetá todas las invariantes duras de sr-aurum (sin look-ahead, punto fijo 1e-8 en dinero, DAG sin ciclos, Zero-Alloc, docstrings V3).
+2. Regla PowerShell 5.1: nunca uses `&&`; encadená con `;`.
+3. Ejecutá cada bloque en secuencia, validá por consola con su comando específico (go test / -benchmem / check_docstrings.py), y hacé 1 commit explícito por bloque (`feat(<scope>): Bi <descripción>`).
+4. Al finalizar Bn, corré la suite Go completa y emití el Reporte Final (Template U2).
 ```
 ```
 
@@ -39,7 +40,7 @@ Seguí el plan de bloques B1..Bn definido en el documento.
 *Se emite al final de la sesión de Ejecución (Chat 2) una vez que todos los bloques pasaron con suite en verde.*
 
 ```markdown
-# Reporte Final de Cierre — <Nombre de la Fase / Módulo>
+# Reporte Final de Cierre — <Nombre de la Fase / Bloque>
 
 - **Rama:** `<nombre_rama>`
 - **Fecha:** `<YYYY-MM-DD>`
@@ -51,15 +52,15 @@ Seguí el plan de bloques B1..Bn definido en el documento.
 - [x] **Bn (<Nombre>):** `<commit_hash>` — `<resumen_breve>`
 
 ### 2. Validación Determinista
-- **Tests unitarios/integración:** `<X> PASSED (0 failed)`
-- **Guard de truncamiento (Look-ahead):** ✅ VERDE (`test_truncation_invariance.py`)
-- **Suite completa:** `pytest -n auto --dist loadfile` (o `go test -v ./...`) ✅ VERDE
-- **Linter / Formato:** `ruff check .` y `ruff format --check .` ✅ LIMPIO
+- **Suite Go completa (`go test -count=1 ./pkg/... ./internal/...`):** `<N> paquetes PASS (0 failed)`
+- **Hot-path Zero-Alloc (`-benchmem`, si aplica):** `0 allocs/op` ✅
+- **Docstrings GoDoc V3 (`check_docstrings.py --changed`):** `0 símbolos exportados sin docstring V3` ✅
+- **Seguridad / Integridad (`go mod verify` / cero secretos `.db`/`.env`):** ✅ LIMPIO
 
 ### 3. Archivos Afectados
-- `src/...`: `<descripción>`
-- `tests/...`: `<descripción>`
+- `internal/...`: `<descripción>`
+- `pkg/...`: `<descripción>`
 
 ### 4. Próximos Pasos Recomendados
-- `<Siguiente fase o integración>`
+- `<Siguiente bloque o fase>`
 ```

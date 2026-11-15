@@ -46,13 +46,23 @@
   },
   "gopkg.in/yaml.v3": {
     "proposito": "Serialización YAML",
-    "cuando_usar": "Lectura de archivos `.yaml` de configuración",
+    "cuando_usar": "Lectura de archivos `.yaml` de configuración (`KnownFields(true)`)",
     "prohibido": "`\"gopkg.in/yaml.v2\"`, paquetes no oficiales"
   },
   "encoding/json": {
     "proposito": "Serialización JSON",
-    "cuando_usar": "Payloads JSON de exchanges",
+    "cuando_usar": "Payloads JSON de exchanges y hashes canónicos",
     "prohibido": "github.com/json-iterator/go"
+  },
+  "crypto/sha256\"`, `\"encoding/hex": {
+    "proposito": "Hashing y Trazabilidad",
+    "cuando_usar": "TemplateSHA256`, `EffectiveParamsSHA256` y `clientOrderId",
+    "prohibido": "MD5, SHA1, paquetes de hash externos"
+  },
+  "regexp\"`, `\"bytes": {
+    "proposito": "Validación IDs (Load-Time)",
+    "cuando_usar": "Validación anti-path-traversal en load-time y normalización CRLF->LF",
+    "prohibido": "Usar `regexp` dentro del hot-path"
   },
   "testing\"`, `\"os\"`, `\"path/filepath": {
     "proposito": "Testing y Rutas",

@@ -1,0 +1,23 @@
+user_id: "usr_00000001"
+profile_id: "prof_00000001"
+account_id: "acct_00000001"
+label: "default_research_profile"
+credential_ref: "cred_00000001"
+fee_tier: "vip0_bnb"
+sample_interval: "1h"
+pessimistic_mode: false
+
+sleeves:
+  - sleeve_id: "slv_00000001"
+    label: "smoke_btcusdt_spot"
+    venue: "spot"
+    symbol: "BTCUSDT"
+    template_ref: "shared/strat_00000001@v1"
+    initial_capital: "1000.00"
+    leverage: 1
+    sizing_mode: "PCT_AVAILABLE" # "PCT_AVAILABLE" | "FIXED_USDT"
+    sizing_rate: "1.00"
+    fixed_order_usdt: "0"
+    param_overrides:
+      ema_fast: 9
+      ema_slow: 21

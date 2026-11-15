@@ -16,6 +16,7 @@ Este documento compendia todas las skills operativas del repositorio `sr-aurum`.
 | [`atomic`](file:///.agents/skills/atomic/SKILL.md) | Flujo / Workflow | Asistente | Flujo general Lean de 2 sesiones (Co-diseño + Ejecución Continua). | Máxima reutilización de prompt cache en nubes (Claude/Gemini). |
 | [`atomic_local`](file:///.agents/skills/atomic_local/SKILL.md) | Flujo / Híbrido | Runner Local | Ejecución autónoma con LLMs locales (Qwen3-8B y Qwen3-30B MoE). | Costo de inferencia cero en hardware local con Régimen C (Reset & Inject). |
 | [`skill-manage-rules`](file:///.agents/skills/skill-manage-rules/SKILL.md) | Reglas / LLM | Dev / Runner | Sincronización automática de reglas humanas (`.ai/rules/human`) a formato LLM (`.ai/rules/compiled`). | Mantiene reglas sincronizadas sin duplicación manual y permite registrar dependencias en modo Append-Only. |
+| [`skill-go-docstrings`](file:///.agents/skills/skill-go-docstrings/SKILL.md) | Documentación / GoDoc | Dev / Pre-Commit | Al consolidar o editar archivos Go (`pkg/`, `internal/`) antes de commitear (`check_docstrings.py`). | Asegura docstrings GoDoc estilo V3 en español técnico en el 100% de símbolos exportados. |
 
 ---
 

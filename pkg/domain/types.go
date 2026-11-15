@@ -17,6 +17,38 @@ import (
 const Scale int64 = 100_000_000
 const scaleFloat float64 = 100_000_000.0
 
+// MinuteInMs representa la duración exacta de 1 minuto en milisegundos (60.000 ms).
+const MinuteInMs int64 = 60_000
+
+// BpsScale representa el denominador de puntos básicos (10.000 bps = 100%).
+const BpsScale int64 = 10_000
+
+// Side representa la dirección de una orden o posición (Long o Short).
+type Side uint8
+
+// Direcciones de operación soportadas para órdenes y posiciones.
+const (
+	SideLong Side = iota + 1
+	SideShort
+)
+
+// String devuelve la representación textual de Side ("LONG", "SHORT" o "UNKNOWN").
+func (s Side) String() string {
+	switch s {
+	case SideLong:
+		return "LONG"
+	case SideShort:
+		return "SHORT"
+	default:
+		return "UNKNOWN"
+	}
+}
+
+// IsValid verifica si Side es SideLong o SideShort.
+func (s Side) IsValid() bool {
+	return s == SideLong || s == SideShort
+}
+
 // ============================================================================
 // 1. TIPOS MONETARIOS Y NUMÉRICOS CENTRALIZADOS (Requisitos 2a, 2b y 2c)
 // ============================================================================
@@ -41,6 +73,7 @@ type Rate int64
 // VenueType representa el tipo de venue o mercado (ej. spot o usdm_perp).
 type VenueType string
 
+// Venues oficiales soportados por el motor (Spot y USD-M Perpetuos).
 const (
 	VenueSpot VenueType = "spot"
 	VenuePerp VenueType = "usdm_perp"
@@ -173,14 +206,17 @@ func NewSymbol(s string) (Symbol, error) {
 
 // --- Métodos para Price ---
 
+// Raw retorna el valor entero subyacente del precio en escala fija 1e-8.
 func (p Price) Raw() int64 {
 	return int64(p)
 }
 
+// ToFloat convierte el precio a float64 exclusivamente para indicadores o formateo (nunca en dinero).
 func (p Price) ToFloat() float64 {
 	return float64(p) / scaleFloat
 }
 
+// String formatea el precio con 8 decimales fijos para visualización y logs.
 func (p Price) String() string {
 	return fmt.Sprintf("%.8f", p.ToFloat())
 }
@@ -191,46 +227,98 @@ func (p Price) Mul(q Qty) Amount {
 	return Amount(MulDiv(int64(p), int64(q), Scale))
 }
 
+// QuantizeFloor redondea el precio hacia abajo al múltiplo exacto de tickSize.
+// Si tickSize <= 0, retorna el precio sin cambios.
+func (p Price) QuantizeFloor(tickSize Price) Price {
+	if tickSize <= 0 {
+		return p
+	}
+	rem := p % tickSize
+	if rem < 0 {
+		rem += tickSize
+	}
+	return p - rem
+}
+
+// QuantizeCeil redondea el precio hacia arriba al múltiplo exacto de tickSize.
+// Si tickSize <= 0, retorna el precio sin cambios.
+func (p Price) QuantizeCeil(tickSize Price) Price {
+	if tickSize <= 0 {
+		return p
+	}
+	rem := p % tickSize
+	if rem < 0 {
+		rem += tickSize
+	}
+	if rem == 0 {
+		return p
+	}
+	return p + (tickSize - rem)
+}
+
 // --- Métodos para Qty ---
 
+// Raw retorna el valor entero subyacente de la cantidad en escala fija 1e-8.
 func (q Qty) Raw() int64 {
 	return int64(q)
 }
 
+// ToFloat convierte la cantidad a float64 exclusivamente para lectura de indicadores o formateo.
 func (q Qty) ToFloat() float64 {
 	return float64(q) / scaleFloat
 }
 
+// String formatea la cantidad con 8 decimales fijos para visualización y logs.
 func (q Qty) String() string {
 	return fmt.Sprintf("%.8f", q.ToFloat())
 }
 
+// Add suma dos cantidades en escala fija 1e-8.
 func (q Qty) Add(other Qty) Qty {
 	return q + other
 }
 
+// Sub resta other a la cantidad actual en escala fija 1e-8.
 func (q Qty) Sub(other Qty) Qty {
 	return q - other
 }
 
+// QuantizeFloor redondea la cantidad hacia abajo al múltiplo exacto de lotSize.
+// Si lotSize <= 0, retorna la cantidad sin cambios.
+func (q Qty) QuantizeFloor(lotSize Qty) Qty {
+	if lotSize <= 0 {
+		return q
+	}
+	rem := q % lotSize
+	if rem < 0 {
+		rem += lotSize
+	}
+	return q - rem
+}
+
 // --- Métodos para Amount ---
 
+// Raw retorna el valor entero subyacente del monto en escala fija 1e-8.
 func (a Amount) Raw() int64 {
 	return int64(a)
 }
 
+// ToFloat convierte el monto a float64 exclusivamente para métricas finales o formateo (nunca en contabilidad).
 func (a Amount) ToFloat() float64 {
 	return float64(a) / scaleFloat
 }
 
+// String formatea el monto monetario con 8 decimales fijos.
 func (a Amount) String() string {
 	return fmt.Sprintf("%.8f", a.ToFloat())
 }
 
+// Add suma dos montos monetarios en escala fija 1e-8.
 func (a Amount) Add(other Amount) Amount {
 	return a + other
 }
 
+// Sub resta other al monto monetario actual en escala fija 1e-8.
 func (a Amount) Sub(other Amount) Amount {
 	return a - other
 }
@@ -243,6 +331,7 @@ func (a Amount) MulRate(rate float64) Amount {
 
 // --- Métodos para Timestamp ---
 
+// Raw retorna el valor entero Unix UTC en milisegundos.
 func (t Timestamp) Raw() int64 {
 	return int64(t)
 }
@@ -259,30 +348,36 @@ func (t Timestamp) Sub(other Timestamp) int64 {
 
 // --- Métodos para Rate ---
 
+// Raw retorna el valor entero subyacente de la tasa en escala fija 1e-8.
 func (r Rate) Raw() int64 {
 	return int64(r)
 }
 
+// ToFloat convierte la tasa a float64 exclusivamente para cálculo de indicadores o formateo.
 func (r Rate) ToFloat() float64 {
 	return float64(r) / scaleFloat
 }
 
+// String formatea la tasa con 8 decimales fijos.
 func (r Rate) String() string {
 	return fmt.Sprintf("%.8f", r.ToFloat())
 }
 
 // --- Métodos para VenueType ---
 
+// String devuelve la representación textual canónica del venue ("spot" o "usdm_perp").
 func (v VenueType) String() string {
 	return string(v)
 }
 
+// IsValid verifica si VenueType corresponde a VenueSpot o VenuePerp.
 func (v VenueType) IsValid() bool {
 	return v == VenueSpot || v == VenuePerp
 }
 
 // --- Métodos para Symbol ---
 
+// String devuelve el ticker normalizado del símbolo como cadena.
 func (s Symbol) String() string {
 	return string(s)
 }
@@ -321,6 +416,43 @@ func MulDiv(a, b, div int64) int64 {
 
 	// División de 128 bits por 64 bits
 	q, _ := bits.Div64(hi, lo, uint64(div))
+
+	res := int64(q)
+	if negative {
+		return -res
+	}
+	return res
+}
+
+// MulDivCeil calcula ceil((a * b) / div) hacia +infinito sin desborde intermedio de 64 bits.
+// Si existe resto positivo y el resultado no es negativo, incrementa el cociente en 1 unidad.
+func MulDivCeil(a, b, div int64) int64 {
+	if a == 0 || b == 0 {
+		return 0
+	}
+	if div == 0 {
+		panic("domain.MulDivCeil: división por cero")
+	}
+
+	negative := false
+	if a < 0 {
+		negative = !negative
+		a = -a
+	}
+	if b < 0 {
+		negative = !negative
+		b = -b
+	}
+	if div < 0 {
+		negative = !negative
+		div = -div
+	}
+
+	hi, lo := bits.Mul64(uint64(a), uint64(b))
+	q, rem := bits.Div64(hi, lo, uint64(div))
+	if rem > 0 && !negative {
+		q++
+	}
 
 	res := int64(q)
 	if negative {

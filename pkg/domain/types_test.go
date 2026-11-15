@@ -107,3 +107,58 @@ func TestExtendedTypes(t *testing.T) {
 		t.Fatal("Esperado error para símbolo menor a 5 caracteres")
 	}
 }
+
+func TestPhase2PrimitivesAndQuantization(t *testing.T) {
+	if MinuteInMs != 60_000 {
+		t.Fatalf("MinuteInMs esperado 60000, obtenido %d", MinuteInMs)
+	}
+	if BpsScale != 10_000 {
+		t.Fatalf("BpsScale esperado 10000, obtenido %d", BpsScale)
+	}
+
+	if !SideLong.IsValid() || !SideShort.IsValid() || Side(0).IsValid() {
+		t.Fatal("Validación de Side incorrecta")
+	}
+	if SideLong.String() != "LONG" || SideShort.String() != "SHORT" || Side(99).String() != "UNKNOWN" {
+		t.Fatal("Representación String de Side incorrecta")
+	}
+
+	// MulDivCeil en activo barato (PEPE: 100 satoshis, slippage 2 bps = 100 * 10002 / 10000 = 100.02 -> ceil 101)
+	pepeRaw := int64(100)
+	buySlip := MulDivCeil(pepeRaw, BpsScale+2, BpsScale)
+	if buySlip != 101 {
+		t.Fatalf("MulDivCeil esperado 101, obtenido %d", buySlip)
+	}
+	// División exacta no debe incrementar
+	exact := MulDivCeil(10_000, BpsScale+2, BpsScale)
+	if exact != 10_002 {
+		t.Fatalf("MulDivCeil exacto esperado 10002, obtenido %d", exact)
+	}
+	// Negativos hacia +infinito (-100 * 10002 / 10000 = -100.02 -> ceil hacia +inf es -100)
+	negCeil := MulDivCeil(-100, BpsScale+2, BpsScale)
+	if negCeil != -100 {
+		t.Fatalf("MulDivCeil negativo esperado -100, obtenido %d", negCeil)
+	}
+
+	// QuantizeFloor y QuantizeCeil en Price (tickSize = 0.01 = 1_000_000 raw)
+	tick := NewPrice(0.01)
+	p := PriceFromRaw(10_002_000) // 0.10002000
+	if p.QuantizeFloor(tick) != NewPrice(0.10) {
+		t.Fatalf("QuantizeFloor esperado 0.10, obtenido %s", p.QuantizeFloor(tick))
+	}
+	if p.QuantizeCeil(tick) != NewPrice(0.11) {
+		t.Fatalf("QuantizeCeil esperado 0.11, obtenido %s", p.QuantizeCeil(tick))
+	}
+	// Ya alineado al tick
+	aligned := NewPrice(0.15)
+	if aligned.QuantizeCeil(tick) != aligned || aligned.QuantizeFloor(tick) != aligned {
+		t.Fatal("Precio ya alineado al tick no debe cambiar")
+	}
+
+	// QuantizeFloor en Qty (lotSize = 0.001 = 100_000 raw)
+	lot := NewQty(0.001)
+	q := NewQty(0.0037)
+	if q.QuantizeFloor(lot) != NewQty(0.003) {
+		t.Fatalf("Qty.QuantizeFloor esperado 0.003, obtenido %s", q.QuantizeFloor(lot))
+	}
+}

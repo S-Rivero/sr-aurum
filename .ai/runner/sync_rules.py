@@ -101,7 +101,7 @@ def sync_table_to_output(body: str, export_cfg: dict, dst_path: Path):
                 result[k_val] = v_val
 
     if dst_path.suffix == ".json":
-        dst_path.write_text(json.dumps(result, indent=2, ensure_ascii=False), encoding="utf-8")
+        dst_path.write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
     else:
         out_lines = []
         for k, v in result.items():
@@ -110,7 +110,7 @@ def sync_table_to_output(body: str, export_cfg: dict, dst_path: Path):
                 out_lines.append(f"- **{k}**: {sub_desc}")
             else:
                 out_lines.append(f"- **{k}**: {v}")
-        dst_path.write_text("\n".join(out_lines) + "\n", encoding="utf-8")
+        dst_path.write_text("\n".join(out_lines) + "\n", encoding="utf-8", newline="\n")
 
     mode_str = "objeto enriquecido" if is_multi_column else "clave-valor"
     print(f"  [SYNC TABLA ({mode_str})] {len(result)} entradas -> {dst_path.name}")
@@ -134,7 +134,7 @@ def sync_section_to_output(body: str, export_cfg: dict, dst_path: Path):
             captured_lines.append(line)
 
     text_out = "\n".join(captured_lines).strip() + "\n"
-    dst_path.write_text(text_out, encoding="utf-8")
+    dst_path.write_text(text_out, encoding="utf-8", newline="\n")
     print(f"  [SYNC SECCION] {len(captured_lines)} líneas -> {dst_path.name}")
 
 
@@ -179,7 +179,7 @@ def sync_all_rules():
         elif tipo == "bloque":
             match = re.search(r'<!--\s*LLM_START\s*-->(.*?)<!--\s*LLM_END\s*-->', body, flags=re.DOTALL)
             if match:
-                dst_path.write_text(match.group(1).strip() + "\n", encoding="utf-8")
+                dst_path.write_text(match.group(1).strip() + "\n", encoding="utf-8", newline="\n")
                 print(f"  [SYNC BLOQUE] -> {dst_path.name}")
 
     print("=" * 70)

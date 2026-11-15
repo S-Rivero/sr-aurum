@@ -54,5 +54,21 @@
   "invalid argument: .* for built-in len": {
     "nombre": "STRUCT_NOT_LEN",
     "procedimiento": "La función built-in `len()` solo acepta slices, maps, strings, channels o arrays. La variable es un struct. Usá el método `.Len()` provisto por el tipo (si existe) o medí el slice interno (ej. `len(s.Candles)`)."
+  },
+  "has no field or method Neg": {
+    "nombre": "DOMAIN_NUMERIC_NO_NEG_METHOD",
+    "procedimiento": "Los tipos `domain.Amount`, `domain.Price`, `domain.Qty` y `domain.Rate` son `int64` tipados y NO tienen método `.Neg()`. Reemplazá `x.Neg()` por negación unaria nativa `(-x)` o `0 - x`."
+  },
+  "type domain\\.Price has no field or method Add": {
+    "nombre": "PRICE_NO_ADD_METHOD",
+    "procedimiento": "`domain.Price` es `type Price int64` y NO implementa `.Add()`. Reemplazá `p.Add(d)` por `(p + d)`."
+  },
+  "type domain\\.Price has no field or method Sub": {
+    "nombre": "PRICE_NO_SUB_METHOD",
+    "procedimiento": "`domain.Price` es `type Price int64` y NO implementa `.Sub()`. Reemplazá `p.Sub(d)` por `(p - d)`."
+  },
+  "undefined: .*UpdateMonotonicStop": {
+    "nombre": "EXITS_PACKAGE_QUALIFIER",
+    "procedimiento": "`UpdateMonotonicStop` pertenece al paquete `sr-aurum/internal/engine/exits` (`exits.UpdateMonotonicStop`), NO a `venue`. Agregá `\"sr-aurum/internal/engine/exits\"` en los imports y llamá `exits.UpdateMonotonicStop(...)`."
   }
 }

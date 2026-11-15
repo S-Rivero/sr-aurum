@@ -8,6 +8,7 @@ import (
 	"sr-aurum/pkg/domain"
 )
 
+// ErrVolumeOverflow indica un desborde de entero al acumular el volumen de un bucket de velas.
 var ErrVolumeOverflow = errors.New("desborde de entero en acumulación de volumen (VolumeOverflow)")
 
 // Resample sintetiza una serie de velas a un timeframe superior descartando head incompleto y tail en formación.

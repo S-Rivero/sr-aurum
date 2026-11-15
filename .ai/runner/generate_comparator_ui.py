@@ -7,37 +7,40 @@ import sys
 from pathlib import Path
 
 
-def parse_blocks_structured(filepath: Path) -> list[tuple[str, str, list[str]]]:
+def parse_blocks_from_text(content: str) -> list[tuple[str, str, list[str]]]:
     """
-    Descompone un archivo Go en bloques de primer nivel (header, types, consts, vars, funcs).
+    Descompone código Go en bloques de primer nivel (header, types, consts, vars, funcs).
     Retorna una lista de tuplas: (key, title, lines)
     """
-    if not filepath or not filepath.exists():
-        return [("header", "Package & Imports", ["// Archivo no disponible"])]
-
-    content = filepath.read_text(encoding="utf-8")
     lines = content.splitlines()
     blocks = []
     current_key = "header"
     current_title = "Package & Imports"
     current_lines = []
 
+    const_idx = 0
     for line in lines:
         if re.match(r"^(func\s+|type\s+|var\s+|const\s+)", line):
             if current_lines:
                 blocks.append((current_key, current_title, current_lines))
                 current_lines = []
-            m = re.search(r"func\s+(?:\([^)]+\)\s+)?([A-Za-z0-9_]+)", line)
+            m = re.search(r"func\s+(?:\([^)]*?([A-Za-z0-9_]+)\)\s+)?([A-Za-z0-9_]+)", line)
             if m:
-                current_key = "func:" + m.group(1)
-                current_title = m.group(1) + "()"
+                recv, name = m.group(1), m.group(2)
+                if recv:
+                    current_key = f"func:{recv}.{name}"
+                    current_title = f"({recv}) {name}()"
+                else:
+                    current_key = "func:" + name
+                    current_title = name + "()"
             else:
                 m2 = re.search(r"type\s+([A-Za-z0-9_]+)", line)
                 if m2:
                     current_key = "type:" + m2.group(1)
                     current_title = "type " + m2.group(1)
                 else:
-                    current_key = line[:25].strip()
+                    const_idx += 1
+                    current_key = f"{line[:25].strip()}#{const_idx}"
                     current_title = line[:25].strip()
         current_lines.append(line)
 
@@ -45,6 +48,12 @@ def parse_blocks_structured(filepath: Path) -> list[tuple[str, str, list[str]]]:
         blocks.append((current_key, current_title, current_lines))
 
     return blocks
+
+
+def parse_blocks_structured(filepath: Path) -> list[tuple[str, str, list[str]]]:
+    if not filepath or not filepath.exists():
+        return [("header", "Package & Imports", ["// Archivo no disponible"])]
+    return parse_blocks_from_text(filepath.read_text(encoding="utf-8"))
 
 
 def align_all_blocks(b_blocks, c_blocks, s_blocks, f_blocks):
@@ -172,8 +181,14 @@ def build_comparator_from_plan(
         curr_path = root_dir / target_rel
         has_curr = curr_path.exists()
 
-        # 3. Localizar Candidatos
-        cand_dir = root_dir / ".ai" / "candidates" / t_id
+        # 3. Localizar Candidatos y Variante V3 (si existe)
+        cand_dir = root_dir / ".ai" / "candidates" / phase_name / t_id
+        if not cand_dir.exists():
+            cand_dir = root_dir / ".ai" / "candidates" / t_id
+        v3_path = cand_dir / f"candidate_v3{ext}"
+        if v3_path.exists():
+            curr_path = v3_path
+            has_curr = True
         strict_path = cand_dir / f"candidate_strict{ext}"
         free_path = cand_dir / f"candidate_free{ext}"
 
@@ -207,11 +222,13 @@ def build_comparator_from_plan(
             decision = "Strict Desplegado (Free falló)"
         elif free_pass:
             decision = "Free Desplegado (Strict falló)"
+        elif v3_path.exists() or t.get("status") == "PASSED":
+            decision = "Rescatado / Consolidado V3 (Aprobado en Repo)"
         else:
             decision = "Pendiente / Sin Resolver"
 
         # 4. Descomposición y Nivelación Continua (4 fuentes)
-        b_blocks = parse_blocks_structured(base_path) if base_path else [("header", "Package & Imports", base_raw.splitlines())]
+        b_blocks = parse_blocks_structured(base_path) if base_path else parse_blocks_from_text(base_raw)
         c_blocks = parse_blocks_structured(curr_path) if has_curr else b_blocks
         s_blocks = parse_blocks_structured(strict_path) if strict_path.exists() else b_blocks
         f_blocks = parse_blocks_structured(free_path) if free_path.exists() else b_blocks
@@ -267,11 +284,14 @@ def build_comparator_from_plan(
     .code-pane {{
       font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
       font-size: 12.5px;
-      line-height: 1.5;
+      line-height: 19px;
     }}
     .code-row {{
       display: flex;
-      height: 1.5em;
+      align-items: center;
+      height: 19px;
+      line-height: 19px;
+      flex-shrink: 0;
       box-sizing: border-box;
       border-left: 2px solid transparent;
     }}
@@ -328,8 +348,11 @@ def build_comparator_from_plan(
       display: flex;
       flex-direction: column;
       justify-content: flex-start;
+      flex-shrink: 0;
+      overflow-y: auto;
+      overflow-x: hidden;
       border-bottom: 1px dashed rgba(51, 65, 85, 0.4);
-      padding: 3px 6px;
+      padding: 2px 6px;
       transition: background-color 0.15s ease;
     }}
     .audit-block-card:hover {{
@@ -372,7 +395,9 @@ def build_comparator_from_plan(
 
       <!-- Métricas Rápidas -->
       <div id="stats-pill" class="text-xs font-mono bg-slate-800/80 px-2.5 py-1 rounded-lg text-slate-300 border border-slate-700/50">
-        Decididas: <span id="decided-count" class="text-emerald-400 font-bold">0</span>/{len(tasks)}
+        Funcs: <span id="decided-funcs-count" class="text-indigo-300 font-bold">0</span>/<span id="total-funcs-count">0</span>
+        <span class="text-slate-600 mx-1">|</span>
+        Tareas: <span id="decided-tasks-count" class="text-emerald-400 font-bold">0</span>/{len(tasks)}
       </div>
 
       <!-- Selector Posición Auditoría -->
@@ -434,7 +459,7 @@ def build_comparator_from_plan(
           </div>
           <span id="audit-progress" class="text-[11px] px-2 py-0.5 rounded bg-indigo-900/70 text-indigo-300 font-mono">0/0</span>
         </div>
-        <div id="pane-audit" class="flex-1 overflow-auto p-1 bg-slate-950/50" onscroll="handleScroll(this, 'audit')">
+        <div id="pane-audit" class="flex-1 overflow-auto py-2 px-1 bg-slate-950/50" onscroll="handleScroll(this, 'audit')">
           <!-- Renderizado dinámicamente con alturas exactas por bloque -->
         </div>
       </div>
@@ -583,30 +608,89 @@ def build_comparator_from_plan(
     let auditPosition = 'left';
     let isSyncingScroll = false;
 
-    // Estado persistente de decisiones en localStorage
-    const STORAGE_KEY = 'aurum_phase1_audit_decisions';
+    const PREFS_STORAGE_KEY = 'aurum_{phase_name}_ui_prefs';
+    try {{
+      const savedPrefs = localStorage.getItem(PREFS_STORAGE_KEY);
+      if (savedPrefs) {{
+        const p = JSON.parse(savedPrefs);
+        if (p.viewMode === '3col' || p.viewMode === '2col' || p.viewMode === 'diff') currentViewMode = p.viewMode;
+        if (['cs', 'cf', 'cb', 'sf', 'bs', 'bf'].includes(p.diffPair)) currentDiffPair = p.diffPair;
+        if (p.col1Source === 'curr' || p.col1Source === 'base') col1Source = p.col1Source;
+        if (p.auditPosition === 'left' || p.auditPosition === 'right') auditPosition = p.auditPosition;
+        if (Number.isInteger(p.taskIdx) && p.taskIdx >= 0 && p.taskIdx < tasks.length) currentTaskIdx = p.taskIdx;
+      }}
+    }} catch (e) {{}}
+
+    function saveUIPrefs() {{
+      try {{
+        localStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify({{
+          viewMode: currentViewMode,
+          diffPair: currentDiffPair,
+          col1Source: col1Source,
+          auditPosition: auditPosition,
+          taskIdx: currentTaskIdx,
+        }}));
+      }} catch (e) {{}}
+    }}
+
+    // Estado persistente de decisiones en localStorage (aislado por fase)
+    const taskIdSet = new Set(tasks.map(t => t.id));
+    const STORAGE_KEY = 'aurum_{phase_name}_audit_decisions';
     let auditDecisions = {{}};
 
     try {{
       const saved = localStorage.getItem(STORAGE_KEY);
-      if (saved) auditDecisions = JSON.parse(saved);
+      if (saved) {{
+        auditDecisions = JSON.parse(saved);
+      }} else {{
+        const legacy = localStorage.getItem('aurum_phase1_audit_decisions');
+        if (legacy) {{
+          const parsedLegacy = JSON.parse(legacy);
+          Object.keys(parsedLegacy).forEach(k => {{
+            const tId = k.split('::')[0];
+            if (taskIdSet.has(tId)) auditDecisions[k] = parsedLegacy[k];
+          }});
+          if (Object.keys(auditDecisions).length > 0) {{
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(auditDecisions));
+          }}
+        }}
+      }}
     }} catch (e) {{
       auditDecisions = {{}};
     }}
 
-    // Estado persistente de notas/observaciones humanas por bloque
-    const NOTES_STORAGE_KEY = 'aurum_phase1_audit_notes';
+    // Estado persistente de notas/observaciones humanas por bloque (aislado por fase)
+    const NOTES_STORAGE_KEY = 'aurum_{phase_name}_audit_notes';
     let auditNotes = {{}};
 
     try {{
       const savedNotes = localStorage.getItem(NOTES_STORAGE_KEY);
-      if (savedNotes) auditNotes = JSON.parse(savedNotes);
+      if (savedNotes) {{
+        auditNotes = JSON.parse(savedNotes);
+      }} else {{
+        const legacyNotes = localStorage.getItem('aurum_phase1_audit_notes');
+        if (legacyNotes) {{
+          const parsedLegacyNotes = JSON.parse(legacyNotes);
+          Object.keys(parsedLegacyNotes).forEach(k => {{
+            const tId = k.split('::')[0];
+            if (taskIdSet.has(tId)) auditNotes[k] = parsedLegacyNotes[k];
+          }});
+          if (Object.keys(auditNotes).length > 0) {{
+            localStorage.setItem(NOTES_STORAGE_KEY, JSON.stringify(auditNotes));
+          }}
+        }}
+      }}
     }} catch (e) {{
       auditNotes = {{}};
     }}
 
+    function isAuditableBlock(bm) {{
+      return !(bm.line_count < 3 && !bm.id.startsWith('func:'));
+    }}
+
     function toggleCol1Source() {{
       col1Source = (col1Source === 'curr') ? 'base' : 'curr';
+      saveUIPrefs();
       updateCol1Header();
       renderAllCodePanes(tasks[currentTaskIdx], false);
     }}
@@ -680,6 +764,7 @@ def build_comparator_from_plan(
 
     function setAuditPosition(pos) {{
       auditPosition = pos;
+      saveUIPrefs();
       const colAudit = document.getElementById('col-audit');
       const btnLeft = document.getElementById('btn-pos-left');
       const btnRight = document.getElementById('btn-pos-right');
@@ -697,6 +782,7 @@ def build_comparator_from_plan(
 
     function setViewMode(mode) {{
       currentViewMode = mode;
+      saveUIPrefs();
       const viewCols = document.getElementById('view-columns');
       const viewDiff = document.getElementById('view-diff');
       const colBase = document.getElementById('col-base');
@@ -719,6 +805,7 @@ def build_comparator_from_plan(
       }}
 
       updateViewModeButtons();
+      renderAuditPane(tasks[currentTaskIdx], false);
     }}
 
     function updateViewModeButtons() {{
@@ -744,10 +831,11 @@ def build_comparator_from_plan(
         const isActive = (idx === currentTaskIdx);
 
         let decCount = 0;
-        t.block_meta.forEach(bm => {{
+        const auditableBlocks = t.block_meta.filter(isAuditableBlock);
+        auditableBlocks.forEach(bm => {{
           if (auditDecisions[`${{t.id}}::${{bm.id}}`]) decCount++;
         }});
-        const isComplete = (decCount === t.block_meta.length) && (t.block_meta.length > 0);
+        const isComplete = (decCount === auditableBlocks.length) && (auditableBlocks.length > 0);
 
         let dotColor = 'bg-slate-500';
         if (isComplete) dotColor = 'bg-emerald-400';
@@ -770,6 +858,7 @@ def build_comparator_from_plan(
 
     function selectTask(idx) {{
       currentTaskIdx = idx;
+      saveUIPrefs();
       renderTaskTabs();
       loadTaskData(tasks[idx], true);
     }}
@@ -792,19 +881,25 @@ def build_comparator_from_plan(
 
       updateCol1Header();
 
-      const btn3Col = document.getElementById('btn-mode-3col');
+      const viewCols = document.getElementById('view-columns');
+      const viewDiff = document.getElementById('view-diff');
       const colBase = document.getElementById('col-base');
 
-      if (!t.has_baseline) {{
-        if (btn3Col) btn3Col.classList.add('hidden');
-        if (currentViewMode === '3col') currentViewMode = '2col';
-        if (colBase) colBase.classList.add('hidden');
+      if (currentViewMode === 'diff') {{
+        if (viewCols) viewCols.classList.add('hidden');
+        if (viewDiff) {{
+          viewDiff.classList.remove('hidden');
+          viewDiff.classList.add('flex');
+        }}
       }} else {{
-        if (btn3Col) btn3Col.classList.remove('hidden');
-        if (currentViewMode === '2col') {{
-          if (colBase) colBase.classList.add('hidden');
-        }} else {{
-          if (colBase) colBase.classList.remove('hidden');
+        if (viewCols) viewCols.classList.remove('hidden');
+        if (viewDiff) {{
+          viewDiff.classList.add('hidden');
+          viewDiff.classList.remove('flex');
+        }}
+        if (colBase) {{
+          if (currentViewMode === '2col') colBase.classList.add('hidden');
+          else colBase.classList.remove('hidden');
         }}
       }}
 
@@ -821,14 +916,15 @@ def build_comparator_from_plan(
       let htmlCards = [];
       const showBaseBtn = t.has_baseline && (currentViewMode === '3col');
 
+      const ROW_H = 19;
       t.block_meta.forEach((bm) => {{
         const blockKey = `${{t.id}}::${{bm.id}}`;
         const dec = auditDecisions[blockKey] || '';
-        const heightEm = bm.line_count * 1.5;
+        const heightPx = bm.line_count * ROW_H;
 
         if (bm.line_count < 3 && !bm.id.startsWith('func:')) {{
           htmlCards.push(`
-            <div class="audit-block-card" style="height: ${{heightEm}}em; justify-content: center;">
+            <div class="audit-block-card" style="height: ${{heightPx}}px; justify-content: center;">
               <div class="px-2 py-0.5 rounded bg-slate-900/50 border border-slate-800/80 flex items-center justify-between text-[10px] text-slate-500">
                 <span class="truncate font-mono">${{escapeHtml(bm.title)}}</span>
                 <span class="text-[9px] text-slate-600 font-mono">esq</span>
@@ -839,10 +935,10 @@ def build_comparator_from_plan(
         }}
 
         let badgeStr = '';
-        if (dec === 'strict') badgeStr = '<span class="text-[9.5px] px-1 py-0.2 rounded bg-emerald-950 text-emerald-300 font-bold border border-emerald-700/60">Strict</span>';
-        else if (dec === 'free') badgeStr = '<span class="text-[9.5px] px-1 py-0.2 rounded bg-purple-950 text-purple-300 font-bold border border-purple-700/60">Free</span>';
-        else if (dec === 'baseline') badgeStr = '<span class="text-[9.5px] px-1 py-0.2 rounded bg-slate-800 text-slate-300 font-bold border border-slate-600">Base</span>';
-        else if (dec === 'discuss') badgeStr = '<span class="text-[9.5px] px-1 py-0.2 rounded bg-amber-950 text-amber-300 font-bold border border-amber-600 animate-pulse">💬 Discutir</span>';
+        if (dec === 'strict') badgeStr = '<span class="text-[9.5px] px-1 py-0.2 rounded bg-emerald-950 text-emerald-300 font-bold border border-emerald-700/60 whitespace-nowrap shrink-0">Strict</span>';
+        else if (dec === 'free') badgeStr = '<span class="text-[9.5px] px-1 py-0.2 rounded bg-purple-950 text-purple-300 font-bold border border-purple-700/60 whitespace-nowrap shrink-0">Free</span>';
+        else if (dec === 'baseline') badgeStr = '<span class="text-[9.5px] px-1 py-0.2 rounded bg-slate-800 text-slate-300 font-bold border border-slate-600 whitespace-nowrap shrink-0">Base</span>';
+        else if (dec === 'discuss') badgeStr = '<span class="text-[9.5px] px-1 py-0.2 rounded bg-amber-950 text-amber-300 font-bold border border-amber-600 animate-pulse whitespace-nowrap shrink-0">💬 Discutir</span>';
 
         const gridCols = showBaseBtn ? 'grid-cols-4' : 'grid-cols-3';
 
@@ -853,7 +949,7 @@ def build_comparator_from_plan(
         ` : '';
 
         const note = auditNotes[blockKey] || '';
-        const showNoteInput = (heightEm >= 6.5) || (dec === 'discuss') || (note.length > 0);
+        const showNoteInput = (heightPx >= 95) || (dec === 'discuss') || (note.length > 0);
 
         let noteInputHtml = '';
         if (showNoteInput) {{
@@ -869,8 +965,8 @@ def build_comparator_from_plan(
         }}
 
         htmlCards.push(`
-          <div class="audit-block-card" style="height: ${{heightEm}}em;">
-            <div class="flex items-center justify-between text-xs font-mono text-slate-300 mb-1">
+          <div class="audit-block-card" style="height: ${{heightPx}}px;">
+            <div class="flex items-center justify-between gap-1 text-xs font-mono text-slate-300 mb-0.5">
               <span class="truncate font-semibold text-indigo-300" title="${{escapeHtml(bm.title)}}">${{escapeHtml(bm.title)}}</span>
               ${{badgeStr}}
             </div>
@@ -894,10 +990,11 @@ def build_comparator_from_plan(
       pane.innerHTML = htmlCards.join('');
 
       let decCount = 0;
-      t.block_meta.forEach(bm => {{
+      const auditable = t.block_meta.filter(isAuditableBlock);
+      auditable.forEach(bm => {{
         if (auditDecisions[`${{t.id}}::${{bm.id}}`]) decCount++;
       }});
-      document.getElementById('audit-progress').textContent = `${{decCount}}/${{t.block_meta.length}}`;
+      document.getElementById('audit-progress').textContent = `${{decCount}}/${{auditable.length}}`;
 
       if (resetScroll) pane.scrollTop = 0;
     }}
@@ -925,9 +1022,12 @@ def build_comparator_from_plan(
         if (!isSpacerS) lineStrict++;
         if (!isSpacerF) lineFree++;
 
-        const isDiffSF = (textS.trim() !== textF.trim()) || (isSpacerS !== isSpacerF);
-        const isDiffSB = ((textS.trim() !== textB.trim()) || (isSpacerS !== isSpacerB));
-        const isDiffFB = ((textF.trim() !== textB.trim()) || (isSpacerF !== isSpacerB));
+        const hasTextB = textB.trim() !== '';
+        const hasTextS = textS.trim() !== '';
+        const hasTextF = textF.trim() !== '';
+        const isDiffSF = (textS.trim() !== textF.trim()) || ((hasTextS || hasTextF) && (isSpacerS !== isSpacerF));
+        const isDiffSB = ((textS.trim() !== textB.trim()) || ((hasTextS || hasTextB) && (isSpacerS !== isSpacerB)));
+        const isDiffFB = ((textF.trim() !== textB.trim()) || ((hasTextF || hasTextB) && (isSpacerF !== isSpacerB)));
 
         // Formato para Columna 1
         let rowClassB = 'code-row';
@@ -936,9 +1036,11 @@ def build_comparator_from_plan(
           rowClassB += ' spacer-row';
           numClassB += ' spacer';
         }} else if (col1Source === 'curr') {{
-          rowClassB += ' diff-mod-curr';
-          numClassB += ' text-teal-400 font-semibold';
-        }} else if (isDiffSB && isDiffFB) {{
+          if (hasTextB && isDiffSB && isDiffFB) {{
+            rowClassB += ' diff-mod-curr';
+            numClassB += ' text-teal-400 font-semibold';
+          }}
+        }} else if (hasTextB && isDiffSB && isDiffFB) {{
           rowClassB += ' diff-mod-base';
           numClassB += ' text-slate-400 font-semibold';
         }}
@@ -949,10 +1051,10 @@ def build_comparator_from_plan(
         if (isSpacerS) {{
           rowClassS += ' spacer-row';
           numClassS += ' spacer';
-        }} else if (isDiffSF) {{
+        }} else if (hasTextS && isDiffSF) {{
           rowClassS += ' diff-mod-strict';
           numClassS += ' text-emerald-400 font-bold';
-        }} else if (isDiffSB) {{
+        }} else if (hasTextS && isDiffSB) {{
           rowClassS += ' diff-new-strict';
           numClassS += ' text-emerald-300/80';
         }}
@@ -963,10 +1065,10 @@ def build_comparator_from_plan(
         if (isSpacerF) {{
           rowClassF += ' spacer-row';
           numClassF += ' spacer';
-        }} else if (isDiffSF) {{
+        }} else if (hasTextF && isDiffSF) {{
           rowClassF += ' diff-mod-free';
           numClassF += ' text-purple-400 font-bold';
-        }} else if (isDiffFB) {{
+        }} else if (hasTextF && isDiffFB) {{
           rowClassF += ' diff-new-free';
           numClassF += ' text-purple-300/80';
         }}
@@ -1021,15 +1123,20 @@ def build_comparator_from_plan(
 
     function setDiffPair(pair) {{
       currentDiffPair = pair;
+      saveUIPrefs();
+      updateDiffPairButtons();
+      renderDiff();
+    }}
+
+    function updateDiffPairButtons() {{
       ['cs', 'cf', 'cb', 'sf', 'bs', 'bf'].forEach(p => {{
         const b = document.getElementById(`btn-diff-${{p}}`);
         if (b) {{
-          b.className = (p === pair) 
+          b.className = (p === currentDiffPair) 
             ? 'px-2.5 py-1 rounded bg-teal-600 text-white font-medium shadow' 
             : 'px-2.5 py-1 rounded bg-slate-700 text-slate-300 hover:text-white font-medium';
         }}
       }});
-      renderDiff();
     }}
 
     function renderDiff() {{
@@ -1078,14 +1185,34 @@ def build_comparator_from_plan(
     }}
 
     function updateGlobalProgress() {{
-      let totalDecided = 0;
+      let decidedFuncs = 0;
+      let totalFuncs = 0;
+      let decidedTasks = 0;
+
       tasks.forEach(t => {{
+        const auditable = t.block_meta.filter(isAuditableBlock);
+        let taskDecided = 0;
+        auditable.forEach(bm => {{
+          if (auditDecisions[`${{t.id}}::${{bm.id}}`]) taskDecided++;
+        }});
+        if (auditable.length > 0 && taskDecided === auditable.length) {{
+          decidedTasks++;
+        }}
+
         t.block_meta.forEach(bm => {{
-          if (auditDecisions[`${{t.id}}::${{bm.id}}`]) totalDecided++;
+          if (bm.id.startsWith('func:')) {{
+            totalFuncs++;
+            if (auditDecisions[`${{t.id}}::${{bm.id}}`]) decidedFuncs++;
+          }}
         }});
       }});
-      const badge = document.getElementById('decided-count');
-      if (badge) badge.textContent = totalDecided;
+
+      const fDecEl = document.getElementById('decided-funcs-count');
+      const fTotEl = document.getElementById('total-funcs-count');
+      const tDecEl = document.getElementById('decided-tasks-count');
+      if (fDecEl) fDecEl.textContent = decidedFuncs;
+      if (fTotEl) fTotEl.textContent = totalFuncs;
+      if (tDecEl) tDecEl.textContent = decidedTasks;
     }}
 
     function copyAuditSummary() {{
@@ -1137,11 +1264,13 @@ def build_comparator_from_plan(
       }});
     }}
 
-    // Inicializar primera tarea al cargar
+    // Inicializar estado guardado al cargar
     window.addEventListener('DOMContentLoaded', () => {{
+      setAuditPosition(auditPosition);
+      updateDiffPairButtons();
       renderTaskTabs();
       if (tasks.length > 0) {{
-        loadTaskData(tasks[0], true);
+        loadTaskData(tasks[currentTaskIdx] || tasks[0], true);
       }}
     }});
   </script>

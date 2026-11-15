@@ -17,6 +17,7 @@ type Gap struct {
 // GapPolicy define el comportamiento ante la detección de huecos en una serie.
 type GapPolicy string
 
+// Políticas soportadas ante la detección de huecos en una serie temporal.
 const (
 	// GapPolicyRaise detiene la ejecución inmediatamente retornando un *GapError.
 	GapPolicyRaise GapPolicy = "raise"
@@ -30,6 +31,7 @@ type GapError struct {
 	Message string
 }
 
+// Error formatea la descripción legible del error por huecos temporales detectados.
 func (e *GapError) Error() string {
 	if e.Message != "" {
 		return e.Message

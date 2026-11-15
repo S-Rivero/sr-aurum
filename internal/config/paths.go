@@ -54,5 +54,40 @@ func (p Paths) BinanceFixturesDir() string {
 
 // KnownGapsPath retorna la ruta al archivo YAML de huecos temporales explicados y documentados.
 func (p Paths) KnownGapsPath() string {
-	return filepath.Join(p.ConfigDir, "known_gaps.yaml")
+	return filepath.Join(p.ConfigDir, "system", "known_gaps.yaml")
+}
+
+// ActiveConfigPath retorna la ruta al puntero config/active_config.yaml.
+func (p Paths) ActiveConfigPath() string {
+	return filepath.Join(p.ConfigDir, "active_config.yaml")
+}
+
+// SystemDir retorna el directorio de catálogos de sistema (config/system).
+func (p Paths) SystemDir() string {
+	return filepath.Join(p.ConfigDir, "system")
+}
+
+// InstrumentsPath retorna la ruta al catálogo de especificaciones e historial de instrumentos.
+func (p Paths) InstrumentsPath() string {
+	return filepath.Join(p.ConfigDir, "system", "instruments.yaml")
+}
+
+// FeeTiersPath retorna la ruta al catálogo de escenarios y tiers de comisiones.
+func (p Paths) FeeTiersPath() string {
+	return filepath.Join(p.ConfigDir, "system", "fee_tiers.yaml")
+}
+
+// UniversePath retorna la ruta al catálogo de series históricas del universo.
+func (p Paths) UniversePath() string {
+	return filepath.Join(p.ConfigDir, "system", "universe.yaml")
+}
+
+// StrategiesDir retorna el directorio raíz de plantillas inmutables de estrategia.
+func (p Paths) StrategiesDir() string {
+	return filepath.Join(p.ConfigDir, "strategies")
+}
+
+// ProfilesDir retorna el directorio raíz de perfiles de usuario y cuentas.
+func (p Paths) ProfilesDir() string {
+	return filepath.Join(p.ConfigDir, "profiles")
 }

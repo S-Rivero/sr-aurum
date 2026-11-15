@@ -22,6 +22,7 @@ Fichas técnicas y contratos de consulta directa:
 Estructura global, mapa de capas y acuerdos de pre-diseño:
 - **[`PANORAMA_INICIAL_GO.md`](arquitectura/PANORAMA_INICIAL_GO.md):** Mapa del sistema en 6 capas desacopladas y hoja de ruta modular para el desarrollo en chats independientes.
 - **[`DECISIONES_PRE_DISENO_0.md`](arquitectura/DECISIONES_PRE_DISENO_0.md):** Acuerdos normativos cerrados (Bloques 1 al 6: persistencia, testing, carpetas de IA, logging).
+- **[`SEGURIDAD_Y_AUDITORIA.md`](arquitectura/SEGURIDAD_Y_AUDITORIA.md):** Guía normativa de auditoría de seguridad en red (Binance REST/WS), separación de secretos (`credential_ref`) y verificación de alcance multi-usuario.
 
 ---
 
