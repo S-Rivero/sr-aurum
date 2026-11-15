@@ -1,4 +1,10 @@
-# Finales de linea deterministas: CI corre en Linux, el desarrollo en Windows.
-# Sin esto, los fixtures de paridad pueden diferir entre plataformas.
 * text=auto eol=lf
-*.csv text eol=lf
+*.go text eol=lf
+*.mod text eol=lf
+*.sum text eol=lf
+*.yaml text eol=lf
+*.yml text eol=lf
+*.json text eol=lf
+*.md text eol=lf
+*.py text eol=lf
+*.sh text eol=lf
