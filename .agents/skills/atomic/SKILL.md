@@ -92,9 +92,10 @@ flowchart LR
    - Para cada bloque pendiente `Bi`:
      1. Leer los archivos del bloque y aplicar los cambios respetando las 13 invariantes, el DAG de paquetes, comentarios en inglés / docstrings GoDoc V3 y errores en castellano rioplatense.
      2. **Auditoría Determinista por Consola:**
+        - Formato y análisis estático: `gofmt -w pkg internal cmd ; go vet ./pkg/... ./internal/...`
         - Tests del paquete / bloque: `go test -count=1 ./<paquete>/...`
         - Si toca hot-path (`pkg/indicators`, `internal/engine/loop`, `internal/storage/sqlite`): `go test -run=NONE -bench=Benchmark -benchmem ./<paquete>` (verificar `0 allocs/op`).
-        - Docstrings V3 (`skill-go-docstrings`): `z_legacy_python\.venv\Scripts\python.exe .agents\skills\skill-go-docstrings\scripts\check_docstrings.py --changed` *(o `python` del PATH; también lo ejecuta `.git/hooks/pre-commit`)*.
+        - Docstrings V3 (`skill-go-docstrings`): `z_legacy_python\.venv\Scripts\python.exe .agents\skills\skill-go-docstrings\scripts\check_docstrings.py --changed` *(o `python` del PATH; también lo ejecuta `.git/hooks/pre-commit` junto con `gofmt -w` automático)*.
      3. **Circuit Breaker Local:** Si un test falla, corregir sobre el mismo contexto. Si tras **2 intentos de corrección** persiste un bloqueo no previsto en el plan o discrepancia contractual, **detenerse y consultar a Santi utilizando `ask_question`** exponiendo el error exacto y 2–3 alternativas de resolución estructuradas.
      4. **Commit del Bloque:** Una vez en verde, hacer `git add <archivos_explicitos>` y `git commit -m "feat(<scope>): Bi <descripción>"` (nunca commitear `.db`, `.env` ni secretos; Invariante 10).
 3. **Cierre de Fase (`Bn`):**

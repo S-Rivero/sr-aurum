@@ -192,6 +192,31 @@ def collect_changed_go_files() -> list[Path]:
     return sorted(set(files))
 
 
+def format_go_files(staged_only: bool) -> None:
+    """Ejecuta gofmt -w automáticamente sobre los archivos .go (incluyendo *_test.go) y re-stagea en pre-commit."""
+    if staged_only:
+        proc = subprocess.run(
+            ["git", "diff", "--cached", "--name-only", "--diff-filter=ACMR"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if proc.returncode != 0:
+            return
+        staged_go = [
+            raw.strip().strip('"')
+            for raw in proc.stdout.splitlines()
+            if raw.strip().strip('"').endswith(".go") and Path(raw.strip().strip('"')).exists()
+        ]
+        if staged_go:
+            subprocess.run(["gofmt", "-w", *staged_go], check=False)
+            subprocess.run(["git", "add", *staged_go], check=False)
+    else:
+        dirs = [d for d in ("pkg", "internal", "cmd") if Path(d).exists()]
+        if dirs:
+            subprocess.run(["gofmt", "-w", *dirs], check=False)
+
+
 def collect_staged_go_files() -> list[Path]:
     proc = subprocess.run(
         ["git", "diff", "--cached", "--name-only", "--diff-filter=ACMR"],
@@ -249,6 +274,8 @@ def main() -> int:
     if not args.changed and not args.staged and not args.all and not args.paths:
         parser.print_help()
         return 2
+
+    format_go_files(staged_only=args.staged)
 
     files = sorted(set(files))
     if not files:

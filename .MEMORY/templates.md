@@ -15,9 +15,9 @@ Contiene únicamente las 2 plantillas del flujo Lean v6 (`/atomic` y `/atomic_lo
 
 | Bloque | Nombre y Alcance | Archivos a Modificar / Crear | Comando de Validación |
 | :--- | :--- | :--- | :--- |
-| **B1** | Core / Tipos / Esquemas | `internal/<pkg>/...` | `go test -count=1 ./internal/<pkg>/...` |
-| **B2** | Integración / Pipeline | `internal/<pkg>/...` | `go test -count=1 ./pkg/... ./internal/...` |
-| **B3** | Cierre, Benchmarks y Docstrings | `...` | `go test -count=1 ./pkg/... ./internal/... ; z_legacy_python\.venv\Scripts\python.exe .agents\skills\skill-go-docstrings\scripts\check_docstrings.py --changed` |
+| **B1** | Core / Tipos / Esquemas | `internal/<pkg>/...` | `gofmt -w pkg internal cmd ; go vet ./pkg/... ./internal/... ; go test -count=1 ./internal/<pkg>/...` |
+| **B2** | Integración / Pipeline | `internal/<pkg>/...` | `gofmt -w pkg internal cmd ; go vet ./pkg/... ./internal/... ; go test -count=1 ./pkg/... ./internal/...` |
+| **B3** | Cierre, Benchmarks y Docstrings | `...` | `gofmt -w pkg internal cmd ; go vet ./pkg/... ./internal/... ; go test -count=1 ./pkg/... ./internal/... ; z_legacy_python\.venv\Scripts\python.exe .agents\skills\skill-go-docstrings\scripts\check_docstrings.py --all` |
 
 ---
 
