@@ -211,10 +211,10 @@ type TrailingSpecYAML struct {
 
 // MarginBracketYAML representa un tramo de margen y apalancamiento máximo de USD-M Perp.
 type MarginBracketYAML struct {
-	NotionalCap  QuotedAmount `yaml:"notional_cap"`
-	MMR          QuotedRate   `yaml:"mmr"`
-	MaintAmount  QuotedAmount `yaml:"maint_amount"`
-	MaxLeverage  int64        `yaml:"max_leverage"`
+	NotionalCap QuotedAmount `yaml:"notional_cap"`
+	MMR         QuotedRate   `yaml:"mmr"`
+	MaintAmount QuotedAmount `yaml:"maint_amount"`
+	MaxLeverage int64        `yaml:"max_leverage"`
 }
 
 // InstrumentEntry representa un tramo histórico de especificación para un (venue, symbol) en instruments.yaml.
@@ -374,17 +374,17 @@ type RiskConfigYAML struct {
 
 // StrategyTemplate representa el esquema completo de una plantilla inmutable versionada de estrategia.
 type StrategyTemplate struct {
-	TemplateID  QuotedString       `yaml:"template_id"`
-	Version     int                `yaml:"version"`
-	Label       string             `yaml:"label"`
-	Description string             `yaml:"description"`
-	Direction   QuotedString       `yaml:"direction"`
+	TemplateID  QuotedString         `yaml:"template_id"`
+	Version     int                  `yaml:"version"`
+	Label       string               `yaml:"label"`
+	Description string               `yaml:"description"`
+	Direction   QuotedString         `yaml:"direction"`
 	Params      map[string]ParamSpec `yaml:"params"`
-	Constraints []ConstraintSpec   `yaml:"constraints"`
-	Features    []FeatureSpecYAML  `yaml:"features"`
-	EntryRule   *RuleNode          `yaml:"entry_rule"`
-	ExitRule    *RuleNode          `yaml:"exit_rule"`
-	Risk        RiskConfigYAML     `yaml:"risk"`
+	Constraints []ConstraintSpec     `yaml:"constraints"`
+	Features    []FeatureSpecYAML    `yaml:"features"`
+	EntryRule   *RuleNode            `yaml:"entry_rule"`
+	ExitRule    *RuleNode            `yaml:"exit_rule"`
+	Risk        RiskConfigYAML       `yaml:"risk"`
 }
 
 // SleeveConfigYAML representa la configuración de un sleeve aislado dentro de un perfil de usuario.
