@@ -8,6 +8,7 @@ import (
 // Todos los timeframes se anclan determinísticamente a la época Unix (1970-01-01 00:00:00 UTC).
 type Timeframe string
 
+// Catálogo de constantes Timeframe soportadas por el motor de sr-aurum.
 const (
 	TF1m  Timeframe = "1m"
 	TF3m  Timeframe = "3m"

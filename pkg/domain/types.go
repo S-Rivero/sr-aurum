@@ -26,6 +26,7 @@ const BpsScale int64 = 10_000
 // Side representa la dirección de una orden o posición (Long o Short).
 type Side uint8
 
+// Direcciones de operación soportadas para órdenes y posiciones.
 const (
 	SideLong Side = iota + 1
 	SideShort
@@ -72,6 +73,7 @@ type Rate int64
 // VenueType representa el tipo de venue o mercado (ej. spot o usdm_perp).
 type VenueType string
 
+// Venues oficiales soportados por el motor (Spot y USD-M Perpetuos).
 const (
 	VenueSpot VenueType = "spot"
 	VenuePerp VenueType = "usdm_perp"
@@ -204,14 +206,17 @@ func NewSymbol(s string) (Symbol, error) {
 
 // --- Métodos para Price ---
 
+// Raw retorna el valor entero subyacente del precio en escala fija 1e-8.
 func (p Price) Raw() int64 {
 	return int64(p)
 }
 
+// ToFloat convierte el precio a float64 exclusivamente para indicadores o formateo (nunca en dinero).
 func (p Price) ToFloat() float64 {
 	return float64(p) / scaleFloat
 }
 
+// String formatea el precio con 8 decimales fijos para visualización y logs.
 func (p Price) String() string {
 	return fmt.Sprintf("%.8f", p.ToFloat())
 }
@@ -253,22 +258,27 @@ func (p Price) QuantizeCeil(tickSize Price) Price {
 
 // --- Métodos para Qty ---
 
+// Raw retorna el valor entero subyacente de la cantidad en escala fija 1e-8.
 func (q Qty) Raw() int64 {
 	return int64(q)
 }
 
+// ToFloat convierte la cantidad a float64 exclusivamente para lectura de indicadores o formateo.
 func (q Qty) ToFloat() float64 {
 	return float64(q) / scaleFloat
 }
 
+// String formatea la cantidad con 8 decimales fijos para visualización y logs.
 func (q Qty) String() string {
 	return fmt.Sprintf("%.8f", q.ToFloat())
 }
 
+// Add suma dos cantidades en escala fija 1e-8.
 func (q Qty) Add(other Qty) Qty {
 	return q + other
 }
 
+// Sub resta other a la cantidad actual en escala fija 1e-8.
 func (q Qty) Sub(other Qty) Qty {
 	return q - other
 }
@@ -288,22 +298,27 @@ func (q Qty) QuantizeFloor(lotSize Qty) Qty {
 
 // --- Métodos para Amount ---
 
+// Raw retorna el valor entero subyacente del monto en escala fija 1e-8.
 func (a Amount) Raw() int64 {
 	return int64(a)
 }
 
+// ToFloat convierte el monto a float64 exclusivamente para métricas finales o formateo (nunca en contabilidad).
 func (a Amount) ToFloat() float64 {
 	return float64(a) / scaleFloat
 }
 
+// String formatea el monto monetario con 8 decimales fijos.
 func (a Amount) String() string {
 	return fmt.Sprintf("%.8f", a.ToFloat())
 }
 
+// Add suma dos montos monetarios en escala fija 1e-8.
 func (a Amount) Add(other Amount) Amount {
 	return a + other
 }
 
+// Sub resta other al monto monetario actual en escala fija 1e-8.
 func (a Amount) Sub(other Amount) Amount {
 	return a - other
 }
@@ -316,6 +331,7 @@ func (a Amount) MulRate(rate float64) Amount {
 
 // --- Métodos para Timestamp ---
 
+// Raw retorna el valor entero Unix UTC en milisegundos.
 func (t Timestamp) Raw() int64 {
 	return int64(t)
 }
@@ -332,30 +348,36 @@ func (t Timestamp) Sub(other Timestamp) int64 {
 
 // --- Métodos para Rate ---
 
+// Raw retorna el valor entero subyacente de la tasa en escala fija 1e-8.
 func (r Rate) Raw() int64 {
 	return int64(r)
 }
 
+// ToFloat convierte la tasa a float64 exclusivamente para cálculo de indicadores o formateo.
 func (r Rate) ToFloat() float64 {
 	return float64(r) / scaleFloat
 }
 
+// String formatea la tasa con 8 decimales fijos.
 func (r Rate) String() string {
 	return fmt.Sprintf("%.8f", r.ToFloat())
 }
 
 // --- Métodos para VenueType ---
 
+// String devuelve la representación textual canónica del venue ("spot" o "usdm_perp").
 func (v VenueType) String() string {
 	return string(v)
 }
 
+// IsValid verifica si VenueType corresponde a VenueSpot o VenuePerp.
 func (v VenueType) IsValid() bool {
 	return v == VenueSpot || v == VenuePerp
 }
 
 // --- Métodos para Symbol ---
 
+// String devuelve el ticker normalizado del símbolo como cadena.
 func (s Symbol) String() string {
 	return string(s)
 }
