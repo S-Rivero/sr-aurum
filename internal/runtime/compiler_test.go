@@ -51,6 +51,18 @@ func TestCompileOfficialProfileAndOverrides(t *testing.T) {
 		t.Fatalf("FixedStopCapitalPct = %s, esperado 0.05", cs.LoopBaseConfig.TrailCfg.FixedStopCapitalPct)
 	}
 
+	// Override en memoria con los mismos valores efectivos del YAML debe producir exactamente el mismo EffectiveParamsSHA256 canónico
+	csSameHash, err := CompileSleeve(rp.Sleeves[0], map[string]config.RawScalar{
+		"ema_fast": {Present: true, Tag: "!!int", Value: "9"},
+		"sl_pct":   {Present: true, Tag: "!!str", Value: "0.0500"},
+	})
+	if err != nil {
+		t.Fatalf("CompileSleeve con override idéntico falló: %v", err)
+	}
+	if csSameHash.EffectiveParamsSHA256 != cs.EffectiveParamsSHA256 {
+		t.Fatalf("EffectiveParamsSHA256 debe coincidir entre YAML y memOverride equivalente: got %s vs %s", csSameHash.EffectiveParamsSHA256, cs.EffectiveParamsSHA256)
+	}
+
 	// Override en memoria válido actualiza params, FeatureSpecs y EffectiveParamsSHA256
 	csOv, err := CompileSleeve(rp.Sleeves[0], map[string]config.RawScalar{
 		"ema_fast": {Present: true, Tag: "!!int", Value: "12"},
@@ -226,7 +238,29 @@ func TestCompilerRiskD6AndExitsValidation(t *testing.T) {
 		t.Fatal("se esperaba rechazo por tp_stages no crecientes")
 	}
 
-	// 7. Ratchet válido + DCA válido compilan correctamente
+	// 7. DCA levels no crecientes rechazados en compile-time
+	badDCAOrder := base
+	badDCAOrder.Template.Risk.DCALevels = []config.DCALevelYAML{
+		{DropCapitalROI: config.QuotedString{Value: "0.10"}, WeightPct: config.QuotedString{Value: "0.50"}},
+		{DropCapitalROI: config.QuotedString{Value: "0.05"}, WeightPct: config.QuotedString{Value: "0.50"}},
+	}
+	if _, err := CompileSleeve(badDCAOrder); err == nil || !strings.Contains(err.Error(), "estrictamente creciente") {
+		t.Fatalf("se esperaba rechazo por dca_levels no crecientes, err=%v", err)
+	}
+
+	// 8. DCA ladder que supera el precio de liquidación aislado en futuros rechazada en compile-time (ValidateDCALadder)
+	badDCALiq := base
+	badDCALiq.Venue = domain.VenuePerp
+	badDCALiq.Leverage = 10
+	badDCALiq.Template.Risk.DCALevels = []config.DCALevelYAML{
+		{DropCapitalROI: config.QuotedString{Value: "0.10"}, WeightPct: config.QuotedString{Value: "0.50"}},
+		{DropCapitalROI: config.QuotedString{Value: "1.50"}, WeightPct: config.QuotedString{Value: "0.50"}},
+	}
+	if _, err := CompileSleeve(badDCALiq); err == nil || !strings.Contains(err.Error(), "ValidateDCALadder") {
+		t.Fatalf("se esperaba rechazo de escalera DCA post-liquidación en compile-time, err=%v", err)
+	}
+
+	// 9. Ratchet válido + DCA válido compilan correctamente
 	goodRisk := base
 	goodRisk.Template.Risk.RatchetSteps = []config.RatchetStepYAML{
 		{TriggerCapitalROI: config.QuotedString{Value: "0.20"}, LockCapitalROI: config.QuotedString{Value: "0.05"}},

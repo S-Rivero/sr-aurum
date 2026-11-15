@@ -70,6 +70,9 @@ type ResolvedSleeve struct {
 	Venue                 domain.VenueType
 	Symbol                domain.Symbol
 	TemplateRef           string
+	FeeTier               string
+	SampleInterval        domain.Timeframe
+	PessimisticMode       bool
 	InitialCapital        domain.Amount
 	Leverage              int64
 	SizingMode            string
@@ -177,7 +180,7 @@ func evalParamValue(name, paramType string, valNode, minNode, maxNode RawScalar)
 		return ResolvedParam{
 			Type:      paramType,
 			FixedRaw:  v,
-			Canonical: valNode.Value,
+			Canonical: domain.RateFromRaw(v).String(),
 		}, nil
 
 	case ParamTypeTimeframe:
@@ -357,18 +360,18 @@ func ComputeEffectiveParamsSHA256(
 		"direction":          direction,
 		"fee_pay_factor_bps": feeSpec.FeePayFactorBps,
 		"fee_tier":           feeTier,
-		"fixed_order_usdt":   sl.FixedOrderUSDT.Raw,
-		"initial_capital":    sl.InitialCapital.Raw,
+		"fixed_order_usdt":   sl.FixedOrderUSDT.Value.String(),
+		"initial_capital":    sl.InitialCapital.Value.String(),
 		"leverage":           sl.Leverage,
-		"maker_fee_rate":     feeSpec.MakerFeeRate.Raw,
+		"maker_fee_rate":     feeSpec.MakerFeeRate.Value.String(),
 		"params":             paramCanon,
 		"pessimistic_mode":   pessimisticMode,
 		"sample_interval":    sampleInterval.String(),
 		"sizing_mode":        sl.SizingMode.Value,
-		"sizing_rate":        sl.SizingRate.Raw,
+		"sizing_rate":        sl.SizingRate.Value.String(),
 		"slippage_bps":       feeSpec.SlippageBps,
 		"symbol":             sl.Symbol.Value,
-		"taker_fee_rate":     feeSpec.TakerFeeRate.Raw,
+		"taker_fee_rate":     feeSpec.TakerFeeRate.Value.String(),
 		"template_id":        templateID,
 		"template_version":   version,
 		"venue":              sl.Venue.Value,
@@ -591,16 +594,19 @@ func resolveSingleSleeve(
 	}
 
 	return ResolvedSleeve{
-		SleeveID:       sl.SleeveID.Value,
-		Label:          sl.Label,
-		Venue:          venue,
-		Symbol:         symbol,
-		TemplateRef:    tplRef,
-		InitialCapital: sl.InitialCapital.Value,
-		Leverage:       sl.Leverage,
-		SizingMode:     sl.SizingMode.Value,
-		SizingRate:     sl.SizingRate.Value,
-		FixedOrderUSDT: sl.FixedOrderUSDT.Value,
+		SleeveID:        sl.SleeveID.Value,
+		Label:           sl.Label,
+		Venue:           venue,
+		Symbol:          symbol,
+		TemplateRef:     tplRef,
+		FeeTier:         profile.FeeTier.Value,
+		SampleInterval:  sampleTF,
+		PessimisticMode: profile.PessimisticMode,
+		InitialCapital:  sl.InitialCapital.Value,
+		Leverage:        sl.Leverage,
+		SizingMode:      sl.SizingMode.Value,
+		SizingRate:      sl.SizingRate.Value,
+		FixedOrderUSDT:  sl.FixedOrderUSDT.Value,
 		Instrument: ResolvedInstrument{
 			Venue:           venue,
 			Symbol:          symbol,

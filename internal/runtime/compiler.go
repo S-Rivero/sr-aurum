@@ -144,11 +144,6 @@ func CompileSleeve(sleeve config.ResolvedSleeve, memOverrides ...map[string]conf
 		exitAST = &compiledExit
 	}
 
-	trailCfg, tpStages, dcaLevels, err := compileRiskConfig(sleeve.Template.Risk, sleeve.Leverage, effParams)
-	if err != nil {
-		return nil, fmt.Errorf("risk: %w", err)
-	}
-
 	entrySide, err := parseDirection(sleeve.Template.Direction.Value)
 	if err != nil {
 		return nil, err
@@ -158,13 +153,20 @@ func CompileSleeve(sleeve config.ResolvedSleeve, memOverrides ...map[string]conf
 		return nil, err
 	}
 
+	trailCfg, tpStages, dcaLevels, err := compileRiskConfig(sleeve, entrySide, effParams)
+	if err != nil {
+		return nil, fmt.Errorf("risk: %w", err)
+	}
+
 	baseCfg := loop.LoopConfig{
-		Symbol:         sleeve.Symbol,
-		InitialCapital: sleeve.InitialCapital,
-		Leverage:       sleeve.Leverage,
-		SizingMode:     sizingMode,
-		SizingRate:     sleeve.SizingRate,
-		FixedOrderUSDT: sleeve.FixedOrderUSDT,
+		Symbol:          sleeve.Symbol,
+		InitialCapital:  sleeve.InitialCapital,
+		Leverage:        sleeve.Leverage,
+		SizingMode:      sizingMode,
+		SizingRate:      sleeve.SizingRate,
+		FixedOrderUSDT:  sleeve.FixedOrderUSDT,
+		SampleInterval:  sleeve.SampleInterval,
+		PessimisticMode: sleeve.PessimisticMode,
 		Instrument: venue.InstrumentSpec{
 			Venue:           sleeve.Instrument.Venue,
 			TickSize:        sleeve.Instrument.TickSize,
@@ -242,16 +244,20 @@ func recomputeEffectiveHash(sleeve config.ResolvedSleeve, params map[string]conf
 		SlippageBps:     sleeve.Instrument.SlippageBps,
 		FeePayFactorBps: sleeve.Instrument.FeePayFactorBps,
 	}
+	sampleTF := sleeve.SampleInterval
+	if sampleTF == "" {
+		sampleTF = domain.TF1m
+	}
 	h, err := config.ComputeEffectiveParamsSHA256(
 		sleeve.Template.TemplateID.Value,
 		sleeve.Template.Version,
 		sleeve.Template.Direction.Value,
 		params,
 		sl,
-		"",
+		sleeve.FeeTier,
 		feeSpec,
-		false,
-		domain.TF1m,
+		sleeve.PessimisticMode,
+		sampleTF,
 	)
 	if err != nil {
 		return sleeve.EffectiveParamsSHA256
@@ -660,7 +666,9 @@ func compileOperand(raw string, featSlots map[string]int, params map[string]conf
 	return CompiledOperand{Constant: domain.RateFromRaw(fixedRaw).ToFloat()}, nil
 }
 
-func compileRiskConfig(risk config.RiskConfigYAML, leverage int64, params map[string]config.ResolvedParam) (exits.TrailAndRatchetConfig, []exits.TPStage, []exits.DCALevel, error) {
+func compileRiskConfig(sleeve config.ResolvedSleeve, entrySide domain.Side, params map[string]config.ResolvedParam) (exits.TrailAndRatchetConfig, []exits.TPStage, []exits.DCALevel, error) {
+	risk := sleeve.Template.Risk
+	leverage := sleeve.Leverage
 	slRaw, err := resolveFixedStringOrParam(risk.FixedStopCapitalPct.Value, params, false, "fixed_stop_capital_pct")
 	if err != nil {
 		return exits.TrailAndRatchetConfig{}, nil, nil, err
@@ -749,6 +757,7 @@ func compileRiskConfig(risk config.RiskConfigYAML, leverage int64, params map[st
 	}
 
 	dcaLevels := make([]exits.DCALevel, 0, len(risk.DCALevels))
+	var prevDrop domain.Rate
 	for i, dca := range risk.DCALevels {
 		dropRaw, err := resolveFixedStringOrParam(dca.DropCapitalROI.Value, params, false, fmt.Sprintf("dca_levels[%d].drop_capital_roi", i))
 		if err != nil {
@@ -763,10 +772,32 @@ func compileRiskConfig(risk config.RiskConfigYAML, leverage int64, params map[st
 		if drop <= 0 || weight <= 0 {
 			return exits.TrailAndRatchetConfig{}, nil, nil, fmt.Errorf("dca_levels[%d]: drop_capital_roi y weight_pct deben ser > 0", i)
 		}
+		if i > 0 && drop <= prevDrop {
+			return exits.TrailAndRatchetConfig{}, nil, nil, fmt.Errorf("dca_levels[%d]: drop_capital_roi debe ser estrictamente creciente", i)
+		}
+		prevDrop = drop
 		dcaLevels = append(dcaLevels, exits.DCALevel{
 			DropCapitalROI: drop,
 			WeightPct:      weight,
 		})
+	}
+	if len(dcaLevels) > 0 {
+		refPrice := domain.PriceFromRaw(10_000 * domain.Scale)
+		budget := sleeve.InitialCapital
+		if budget <= 0 {
+			budget = domain.AmountFromRaw(1_000 * domain.Scale)
+		}
+		mmr := sleeve.Instrument.MaintMarginRate
+		if mmr <= 0 && sleeve.Leverage > 1 {
+			mmr = venue.DefaultMaintMarginRate
+		}
+		lotSize := sleeve.Instrument.LotSize
+		if lotSize <= 0 {
+			lotSize = domain.QtyFromRaw(1)
+		}
+		if !exits.ValidateDCALadder(entrySide, refPrice, sleeve.Leverage, budget, dcaLevels, mmr, lotSize) {
+			return exits.TrailAndRatchetConfig{}, nil, nil, errors.New("dca_levels: escalera DCA inválida o supera precio de liquidación (ValidateDCALadder)")
+		}
 	}
 
 	return exits.TrailAndRatchetConfig{
