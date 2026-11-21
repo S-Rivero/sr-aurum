@@ -30,9 +30,13 @@ type TradingLoop struct {
 func NewTradingLoop(cfg LoopConfig, tfCandles [][]domain.Candle, fundingEvents []domain.FundingEvent) *TradingLoop {
 	ledgerCap := 256
 	samplerCap := 64
+	if cfg.InitialLedgerCap > 0 {
+		// Refuerzo R2: prioridad estricta a cfg.InitialLedgerCap (ej. 2048 * 64B = 128 KiB/worker).
+		ledgerCap = cfg.InitialLedgerCap
+	}
 	if len(tfCandles) > 0 && len(tfCandles[0]) > 0 {
 		minutes := len(tfCandles[0])
-		if minutes/4 > ledgerCap {
+		if cfg.InitialLedgerCap <= 0 && minutes/4 > ledgerCap {
 			ledgerCap = minutes / 4
 		}
 		durMs := cfg.SampleInterval.DurationMs()
@@ -57,11 +61,44 @@ func NewTradingLoop(cfg LoopConfig, tfCandles [][]domain.Candle, fundingEvents [
 // Reset reinicia exhaustivamente todos los campos y subcomponentes del TradingLoop para reutilizarlo entre celdas
 // del sweeper sin alocar memoria ni arrastrar estado de la corrida anterior (Acuerdo C2).
 func (tl *TradingLoop) Reset(cfg LoopConfig, tfCandles [][]domain.Candle, fundingEvents []domain.FundingEvent) {
+	tl.Cfg = cfg
+	tl.Clock.Reset(cfg.ActiveTFs, tfCandles)
+	tl.Venue.Spec = cfg.Instrument
+	tl.Venue.PessimisticMode = cfg.PessimisticMode
+	tl.Ledger.Reset(cfg.Symbol, cfg.InitialCapital)
+	tl.DDTracker.Reset(cfg.InitialCapital)
+	tl.Sampler.Reset(cfg.SampleInterval)
+	tl.FundingEvents = fundingEvents
+	tl.fundingCursor = 0
+	tl.CurrentPos = venue.Position{}
+	tl.peakPosPrice = 0
+	tl.nextTPStageIdx = 0
+	tl.pendingEntry = false
+	tl.pendingExit = false
+	tl.orderSeq = 0
 }
 
 // OnMinuteCandle procesa exactamente 1 vela cerrada de 1 minuto (c1m) garantizando causalidad (Invariante 1).
 func (tl *TradingLoop) OnMinuteCandle(c1m domain.Candle) {
 	currentMinuteEndTs := c1m.Timestamp.Add(domain.MinuteInMs)
+
+	// Warmup causal (Refuerzo R1): consume funding <= currentMinuteEndTs sin tocar Ledger,
+	// avanza el reloj multi-TF y, exactamente al cerrar la última vela de warmup (currentMinuteEndTs == EvalStartMs),
+	// ancla EquitySampler en (EvalStartMs, InitialCapital) y evalúa señal de entrada para el Open de EvalStartMs.
+	if tl.Cfg.EvalStartMs > 0 && c1m.Timestamp < tl.Cfg.EvalStartMs {
+		for tl.fundingCursor < len(tl.FundingEvents) && tl.FundingEvents[tl.fundingCursor].FundingTimeMs <= currentMinuteEndTs {
+			tl.fundingCursor++
+		}
+		anyClosed := tl.Clock.Advance1m(c1m.Timestamp)
+		if currentMinuteEndTs == tl.Cfg.EvalStartMs {
+			tl.Sampler.ObserveWithFees(tl.Cfg.EvalStartMs, tl.Cfg.InitialCapital, 0)
+			if anyClosed && tl.Cfg.EntryRule != nil && tl.Cfg.EntryRule.Eval(tl.Clock.ClosedBarIndices()) {
+				tl.pendingEntry = true
+			}
+		}
+		return
+	}
+
 	exitedSLOrLiqThisMin := false
 
 	// Paso 0: Órdenes pendientes emitidas al cierre de t-1 ejecutadas en c1m.Open.
@@ -141,7 +178,8 @@ func (tl *TradingLoop) OnMinuteCandle(c1m domain.Candle) {
 					tl.CurrentPos.IsOpen = false
 					tl.CurrentPos.Qty = 0
 					tl.CurrentPos.LockedMargin = 0
-					tl.DDTracker.UpdateMinute(true, tl.Ledger.AvailableCash, tl.Ledger.AvailableCash, tl.Ledger.AvailableCash)
+					netCash := tl.Ledger.AvailableCash.Sub(tl.Ledger.AccruedFeesNetUSDT)
+					tl.DDTracker.UpdateMinute(true, netCash, netCash, netCash)
 					exitedSLOrLiqThisMin = true
 				}
 			}
@@ -172,7 +210,8 @@ func (tl *TradingLoop) OnMinuteCandle(c1m domain.Candle) {
 			tl.CurrentPos.IsOpen = false
 			tl.CurrentPos.Qty = 0
 			tl.CurrentPos.LockedMargin = 0
-			tl.DDTracker.UpdateMinute(true, tl.Ledger.AvailableCash, tl.Ledger.AvailableCash, tl.Ledger.AvailableCash)
+			netCash := tl.Ledger.AvailableCash.Sub(tl.Ledger.AccruedFeesNetUSDT)
+			tl.DDTracker.UpdateMinute(true, netCash, netCash, netCash)
 			exitedSLOrLiqThisMin = true
 
 		case venue.ExitReasonTakeProfit:
@@ -237,7 +276,8 @@ func (tl *TradingLoop) OnMinuteCandle(c1m domain.Candle) {
 			tl.updateMinuteDrawdown(c1m)
 		}
 	} else if !exitedSLOrLiqThisMin {
-		tl.DDTracker.UpdateMinute(false, tl.Ledger.AvailableCash, tl.Ledger.AvailableCash, tl.Ledger.AvailableCash)
+		netCash := tl.Ledger.AvailableCash.Sub(tl.Ledger.AccruedFeesNetUSDT)
+		tl.DDTracker.UpdateMinute(false, netCash, netCash, netCash)
 	}
 
 	// Paso 3: Fase 2 Monotónica (Ratchet y Trailing Stop para t+1).
@@ -256,12 +296,12 @@ func (tl *TradingLoop) OnMinuteCandle(c1m domain.Candle) {
 		}
 	}
 
-	// Paso 5: Sampler MTM al cierre del minuto.
+	// Paso 5: Sampler MTM al cierre del minuto (registrando también AccruedFeesNetUSDT para NetEquity, Acuerdo C6).
 	mtmEquity := tl.Ledger.AvailableCash.Add(tl.Ledger.LockedMargin)
 	if tl.CurrentPos.IsOpen {
 		mtmEquity = mtmEquity.Add(positionPnL(tl.CurrentPos, tl.CurrentPos.Qty, c1m.Close))
 	}
-	tl.Sampler.Observe(currentMinuteEndTs, mtmEquity)
+	tl.Sampler.ObserveWithFees(currentMinuteEndTs, mtmEquity, tl.Ledger.AccruedFeesNetUSDT)
 }
 
 // Run ejecuta el bucle completo sobre baseCandles1m de principio a fin.
@@ -273,10 +313,12 @@ func (tl *TradingLoop) Run(baseCandles1m []domain.Candle) {
 
 func (tl *TradingLoop) updateMinuteDrawdown(c1m domain.Candle) {
 	if !tl.CurrentPos.IsOpen {
-		tl.DDTracker.UpdateMinute(false, tl.Ledger.AvailableCash, tl.Ledger.AvailableCash, tl.Ledger.AvailableCash)
+		netCash := tl.Ledger.AvailableCash.Sub(tl.Ledger.AccruedFeesNetUSDT)
+		tl.DDTracker.UpdateMinute(false, netCash, netCash, netCash)
 		return
 	}
-	baseEq := tl.Ledger.AvailableCash.Add(tl.Ledger.LockedMargin)
+	// Acuerdo C6: DrawdownTracker opera sobre equity neto descontando AccruedFeesNetUSDT.
+	baseEq := tl.Ledger.AvailableCash.Add(tl.Ledger.LockedMargin).Sub(tl.Ledger.AccruedFeesNetUSDT)
 	favPrice, advPrice := c1m.High, c1m.Low
 	if tl.CurrentPos.Side == domain.SideShort {
 		favPrice, advPrice = c1m.Low, c1m.High

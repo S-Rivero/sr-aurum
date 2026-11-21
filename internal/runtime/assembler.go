@@ -11,6 +11,8 @@ import (
 	"sr-aurum/pkg/indicators"
 )
 
+type featureLookup func(name string) (indicators.IndicatorResult, bool)
+
 // AssembleFromCandles precomputa los indicadores en FeatureStore sobre las series por timeframe,
 // enlaza el AST compilado y construye un *loop.TradingLoop listo para ejecutar con 0 allocs/op en el hot-path.
 func AssembleFromCandles(compiled *CompiledSleeve, candlesByTF map[domain.Timeframe][]domain.Candle, fundingEvents []domain.FundingEvent) (*loop.TradingLoop, error) {
@@ -38,14 +40,14 @@ func AssembleFromCandles(compiled *CompiledSleeve, candlesByTF map[domain.Timefr
 
 	fs.ComputeBatch(compiled.FeatureSpecs)
 
-	entryRule, err := materializeRule(compiled.EntryAST, fs)
+	entryRule, err := materializeRule(compiled.EntryAST, fs.Get)
 	if err != nil {
 		return nil, fmt.Errorf("error enlazando entry_rule: %w", err)
 	}
 
 	var exitRule rules.Rule
 	if compiled.ExitAST != nil {
-		exitRule, err = materializeRule(*compiled.ExitAST, fs)
+		exitRule, err = materializeRule(*compiled.ExitAST, fs.Get)
 		if err != nil {
 			return nil, fmt.Errorf("error enlazando exit_rule: %w", err)
 		}
@@ -116,7 +118,48 @@ func AssembleConfigOnly(
 	resolved map[string]indicators.IndicatorResult,
 	loopOverrides ...func(*loop.LoopConfig),
 ) (loop.LoopConfig, error) {
-	return loop.LoopConfig{}, nil
+	if compiled == nil {
+		return loop.LoopConfig{}, errors.New("compiled sleeve nil")
+	}
+	if resolved == nil {
+		return loop.LoopConfig{}, errors.New("mapa resolved de features nil")
+	}
+
+	for _, spec := range compiled.FeatureSpecs {
+		if _, ok := resolved[spec.Name]; !ok {
+			return loop.LoopConfig{}, fmt.Errorf("feature '%s' faltante en mapa resolved", spec.Name)
+		}
+	}
+
+	lookup := func(name string) (indicators.IndicatorResult, bool) {
+		res, ok := resolved[name]
+		return res, ok
+	}
+
+	entryRule, err := materializeRule(compiled.EntryAST, lookup)
+	if err != nil {
+		return loop.LoopConfig{}, fmt.Errorf("error enlazando entry_rule: %w", err)
+	}
+
+	var exitRule rules.Rule
+	if compiled.ExitAST != nil {
+		exitRule, err = materializeRule(*compiled.ExitAST, lookup)
+		if err != nil {
+			return loop.LoopConfig{}, fmt.Errorf("error enlazando exit_rule: %w", err)
+		}
+	}
+
+	cfg := compiled.LoopBaseConfig
+	cfg.EntryRule = entryRule
+	cfg.ExitRule = exitRule
+
+	for _, ov := range loopOverrides {
+		if ov != nil {
+			ov(&cfg)
+		}
+	}
+
+	return cfg, nil
 }
 
 // AssembleWithResolvedFeatures construye un *loop.TradingLoop nuevo a partir de AssembleConfigOnly reutilizando
@@ -128,15 +171,35 @@ func AssembleWithResolvedFeatures(
 	fundingEvents []domain.FundingEvent,
 	loopOverrides ...func(*loop.LoopConfig),
 ) (*loop.TradingLoop, error) {
-	return nil, nil
+	if compiled == nil {
+		return nil, errors.New("compiled sleeve nil")
+	}
+	if len(compiled.ActiveTFs) == 0 {
+		return nil, errors.New("compiled sleeve sin timeframes activos")
+	}
+	if len(tfCandles) != len(compiled.ActiveTFs) {
+		return nil, fmt.Errorf("cantidad de series tfCandles (%d) no coincide con ActiveTFs (%d)", len(tfCandles), len(compiled.ActiveTFs))
+	}
+	for i, c := range tfCandles {
+		if len(c) == 0 {
+			return nil, fmt.Errorf("serie de velas vacía para timeframe activo '%s'", compiled.ActiveTFs[i])
+		}
+	}
+
+	cfg, err := AssembleConfigOnly(compiled, resolved, loopOverrides...)
+	if err != nil {
+		return nil, err
+	}
+
+	return loop.NewTradingLoop(cfg, tfCandles, fundingEvents), nil
 }
 
-func materializeRule(node CompiledRuleNode, fs *indicators.FeatureStore) (rules.Rule, error) {
+func materializeRule(node CompiledRuleNode, get featureLookup) (rules.Rule, error) {
 	switch node.Op {
 	case OpAnd:
 		sub := make([]rules.Rule, len(node.Children))
 		for i, ch := range node.Children {
-			r, err := materializeRule(ch, fs)
+			r, err := materializeRule(ch, get)
 			if err != nil {
 				return nil, err
 			}
@@ -147,7 +210,7 @@ func materializeRule(node CompiledRuleNode, fs *indicators.FeatureStore) (rules.
 	case OpOr:
 		sub := make([]rules.Rule, len(node.Children))
 		for i, ch := range node.Children {
-			r, err := materializeRule(ch, fs)
+			r, err := materializeRule(ch, get)
 			if err != nil {
 				return nil, err
 			}
@@ -159,51 +222,51 @@ func materializeRule(node CompiledRuleNode, fs *indicators.FeatureStore) (rules.
 		if node.Child == nil {
 			return nil, errors.New("nodo not sin hijo")
 		}
-		sub, err := materializeRule(*node.Child, fs)
+		sub, err := materializeRule(*node.Child, get)
 		if err != nil {
 			return nil, err
 		}
 		return rules.Not(sub), nil
 
 	case OpGT:
-		l, err := materializeOperand(node.Left, fs)
+		l, err := materializeOperand(node.Left, get)
 		if err != nil {
 			return nil, err
 		}
-		r, err := materializeOperand(node.Right, fs)
+		r, err := materializeOperand(node.Right, get)
 		if err != nil {
 			return nil, err
 		}
 		return rules.GreaterThan(l, r), nil
 
 	case OpLT:
-		l, err := materializeOperand(node.Left, fs)
+		l, err := materializeOperand(node.Left, get)
 		if err != nil {
 			return nil, err
 		}
-		r, err := materializeOperand(node.Right, fs)
+		r, err := materializeOperand(node.Right, get)
 		if err != nil {
 			return nil, err
 		}
 		return rules.LessThan(l, r), nil
 
 	case OpCrossAbove:
-		l, err := materializeOperand(node.Left, fs)
+		l, err := materializeOperand(node.Left, get)
 		if err != nil {
 			return nil, err
 		}
-		r, err := materializeOperand(node.Right, fs)
+		r, err := materializeOperand(node.Right, get)
 		if err != nil {
 			return nil, err
 		}
 		return rules.CrossAbove(l, r), nil
 
 	case OpCrossBelow:
-		l, err := materializeOperand(node.Left, fs)
+		l, err := materializeOperand(node.Left, get)
 		if err != nil {
 			return nil, err
 		}
-		r, err := materializeOperand(node.Right, fs)
+		r, err := materializeOperand(node.Right, get)
 		if err != nil {
 			return nil, err
 		}
@@ -214,13 +277,13 @@ func materializeRule(node CompiledRuleNode, fs *indicators.FeatureStore) (rules.
 	}
 }
 
-func materializeOperand(op CompiledOperand, fs *indicators.FeatureStore) (rules.Operand, error) {
+func materializeOperand(op CompiledOperand, get featureLookup) (rules.Operand, error) {
 	if !op.IsSeries {
 		return rules.NewConstOperand(op.Constant), nil
 	}
-	res, ok := fs.Get(op.FeatureName)
+	res, ok := get(op.FeatureName)
 	if !ok {
-		return rules.Operand{}, fmt.Errorf("feature '%s' no encontrada en FeatureStore", op.FeatureName)
+		return rules.Operand{}, fmt.Errorf("feature '%s' no encontrada en mapa de indicadores", op.FeatureName)
 	}
 	return rules.NewSeriesOperand(res, op.TFSlot), nil
 }

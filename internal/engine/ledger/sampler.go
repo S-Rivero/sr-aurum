@@ -20,7 +20,7 @@ type EquitySample struct {
 
 // NetEquity retorna el equity neto de la muestra descontando las comisiones netas BNB acumuladas.
 func (s EquitySample) NetEquity() domain.Amount {
-	return 0
+	return s.Equity.Sub(s.AccruedFeesNet)
 }
 
 // EquitySampler muestrea la curva de equity a intervalos regulares configurados por intervalTF.
@@ -90,6 +90,9 @@ func (d DrawdownTracker) MaxDrawdownPct() domain.Rate {
 
 // Reset reinicia el pico histórico y los contadores de drawdown al equity inicial sin alocar memoria (Acuerdo C2).
 func (d *DrawdownTracker) Reset(initialEquity domain.Amount) {
+	d.peakEquity = initialEquity
+	d.maxDrawdown = 0
+	d.maxDrawdownPct = 0
 }
 
 // NewEquitySampler crea un muestreador de equity cada intervalTF prealocando prealloc muestras.
@@ -127,9 +130,28 @@ func (s *EquitySampler) Observe(currentMinuteEndTs domain.Timestamp, equity doma
 // ObserveWithFees registra una muestra de equity bruto junto con las comisiones netas acumuladas (AccruedFeesNet)
 // cuando currentMinuteEndTs alcanza el siguiente bucket de muestreo.
 func (s *EquitySampler) ObserveWithFees(currentMinuteEndTs domain.Timestamp, grossEquity, accruedFeesNet domain.Amount) bool {
-	return false
+	if s.nextSampleTs != 0 && currentMinuteEndTs < s.nextSampleTs {
+		return false
+	}
+
+	s.Samples = append(s.Samples, EquitySample{
+		Timestamp:      currentMinuteEndTs,
+		Equity:         grossEquity,
+		AccruedFeesNet: accruedFeesNet,
+	})
+
+	s.nextSampleTs = s.intervalTF.BucketStart(currentMinuteEndTs).Add(s.intervalMs)
+
+	return true
 }
 
 // Reset limpia las muestras conservando la capacidad del slice y actualiza el intervalo de muestreo (0 allocs/op).
 func (s *EquitySampler) Reset(intervalTF domain.Timeframe) {
+	if intervalTF.DurationMs() <= 0 {
+		intervalTF = domain.TF1h
+	}
+	s.intervalTF = intervalTF
+	s.intervalMs = intervalTF.DurationMs()
+	s.nextSampleTs = 0
+	s.Samples = s.Samples[:0]
 }
