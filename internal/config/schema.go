@@ -470,7 +470,75 @@ type SweepParamSpecYAML struct {
 
 // UnmarshalYAML inspecciona value.Kind para decodificar estrictamente un escalar fijo, una lista o un rango {min,max,step}.
 func (s *SweepParamSpecYAML) UnmarshalYAML(value *yaml.Node) error {
-	return nil
+	s.Line = value.Line
+	switch value.Kind {
+	case yaml.ScalarNode:
+		var raw RawScalar
+		if err := raw.UnmarshalYAML(value); err != nil {
+			return err
+		}
+		s.Kind = SweepParamFixed
+		s.Fixed = raw
+		return nil
+
+	case yaml.SequenceNode:
+		if len(value.Content) == 0 {
+			return fmt.Errorf("línea %d: lista de valores en params: no puede estar vacía", value.Line)
+		}
+		list := make([]RawScalar, len(value.Content))
+		for i, elem := range value.Content {
+			if err := list[i].UnmarshalYAML(elem); err != nil {
+				return fmt.Errorf("línea %d: elemento [%d] inválido en lista de params: %w", value.Line, i, err)
+			}
+		}
+		s.Kind = SweepParamList
+		s.List = list
+		return nil
+
+	case yaml.MappingNode:
+		if len(value.Content)%2 != 0 {
+			return fmt.Errorf("línea %d: rango struct malformado en params", value.Line)
+		}
+		var rng SweepParamRangeYAML
+		seen := make(map[string]bool, 3)
+		for i := 0; i < len(value.Content); i += 2 {
+			kNode := value.Content[i]
+			vNode := value.Content[i+1]
+			if kNode.Kind != yaml.ScalarNode {
+				return fmt.Errorf("línea %d: clave de rango no escalar", kNode.Line)
+			}
+			key := kNode.Value
+			if seen[key] {
+				return fmt.Errorf("línea %d: clave duplicada '%s' en rango de params", kNode.Line, key)
+			}
+			seen[key] = true
+			switch key {
+			case "min":
+				if err := rng.Min.UnmarshalYAML(vNode); err != nil {
+					return fmt.Errorf("rango.min: %w", err)
+				}
+			case "max":
+				if err := rng.Max.UnmarshalYAML(vNode); err != nil {
+					return fmt.Errorf("rango.max: %w", err)
+				}
+			case "step":
+				if err := rng.Step.UnmarshalYAML(vNode); err != nil {
+					return fmt.Errorf("rango.step: %w", err)
+				}
+			default:
+				return fmt.Errorf("línea %d: clave desconocida '%s' en rango de params (solo se permiten min, max, step)", kNode.Line, key)
+			}
+		}
+		if !rng.Min.Present || !rng.Max.Present || !rng.Step.Present {
+			return fmt.Errorf("línea %d: rango de params requiere obligatoriamente las claves min, max y step", value.Line)
+		}
+		s.Kind = SweepParamRange
+		s.Range = rng
+		return nil
+
+	default:
+		return fmt.Errorf("línea %d: tipo YAML no soportado en params (kind=%d)", value.Line, value.Kind)
+	}
 }
 
 // SweepExecutionYAML agrupa la configuración de concurrencia y límites de memoria del sweep.
