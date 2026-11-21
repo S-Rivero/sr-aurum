@@ -57,6 +57,15 @@ func TestResolvePathsDefaults(t *testing.T) {
 	if paths.ProfilesDir() != filepath.Join("config", "profiles") {
 		t.Fatalf("ProfilesDir incorrecto: %s", paths.ProfilesDir())
 	}
+	if paths.HoldoutPath() != filepath.Join("config", "research", "holdout.yaml") {
+		t.Fatalf("HoldoutPath incorrecto: %s", paths.HoldoutPath())
+	}
+	if paths.SweepsDir() != filepath.Join("config", "research", "sweeps") {
+		t.Fatalf("SweepsDir incorrecto: %s", paths.SweepsDir())
+	}
+	if paths.ResearchDBPath() != filepath.Join("data", "research.db") {
+		t.Fatalf("ResearchDBPath incorrecto: %s", paths.ResearchDBPath())
+	}
 }
 
 func TestResolvePathsEnvOverrides(t *testing.T) {
@@ -74,5 +83,14 @@ func TestResolvePathsEnvOverrides(t *testing.T) {
 	}
 	if paths.LegacyDir != "/custom/legacy" {
 		t.Fatalf("LegacyDir env override falló: %s", paths.LegacyDir)
+	}
+	if paths.HoldoutPath() != filepath.Join("/custom/config", "research", "holdout.yaml") {
+		t.Fatalf("HoldoutPath env override falló: %s", paths.HoldoutPath())
+	}
+	if paths.SweepsDir() != filepath.Join("/custom/config", "research", "sweeps") {
+		t.Fatalf("SweepsDir env override falló: %s", paths.SweepsDir())
+	}
+	if paths.ResearchDBPath() != filepath.Join("/custom/data", "research.db") {
+		t.Fatalf("ResearchDBPath env override falló: %s", paths.ResearchDBPath())
 	}
 }

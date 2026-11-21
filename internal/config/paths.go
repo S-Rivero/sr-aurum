@@ -91,3 +91,18 @@ func (p Paths) StrategiesDir() string {
 func (p Paths) ProfilesDir() string {
 	return filepath.Join(p.ConfigDir, "profiles")
 }
+
+// HoldoutPath retorna la ruta al archivo de sello de holdout (config/research/holdout.yaml).
+func (p Paths) HoldoutPath() string {
+	return ""
+}
+
+// SweepsDir retorna el directorio de configuraciones YAML de sweeps de research (config/research/sweeps).
+func (p Paths) SweepsDir() string {
+	return ""
+}
+
+// ResearchDBPath retorna la ruta a la base de datos SQLite dedicada de resultados de research (data/research.db).
+func (p Paths) ResearchDBPath() string {
+	return ""
+}

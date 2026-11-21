@@ -25,9 +25,11 @@ Este documento es la fuente canónica de paquetes permitidos en el proyecto `sr-
 | **Aritmética y Números** | `"math"`, `"math/bits"` | Constantes (`math.MaxInt64`), registros de 128 bits | Paquetes matemáticos de floats externos |
 | **Strings y Conversión** | `"strings"`, `"strconv"` | Normalización (`ToLower`, `TrimSpace`), enteros a string | Regex (`regexp`) en el hot-path |
 | **Fechas y Tiempos** | `"time"` | Pausas, duraciones (`time.Duration`), ticks | Paquetes de fechas externos (`jinzhu/now`, etc.) |
-| **Concurrencia y Control** | `"context"`, `"sync"` | Cancelación de queries (`ctx`), mutexes | Canales sin buffer en bucles de alto throughput |
+| **Concurrencia y Control** | `"context"`, `"sync"`, `"sync/atomic"` | Cancelación de queries (`ctx`), mutexes y contadores atómicos lock-free | Canales sin buffer en bucles de alto throughput |
 | **Base de Datos** | `"database/sql"` | Conexiones, queries, transacciones | ORMs (`gorm`, `sqlx`, `ent`) |
-| **Driver SQLite** | `_ "github.com/mattn/go-sqlite3"` | Registro CGO del driver (SÓLO en `conn.go`) | Importar drivers directos en repositorios |
+| **Driver SQLite** | `_ "modernc.org/sqlite"` | Registro Pure Go (`CGO_ENABLED=0`) del driver SQLite (SÓLO en `conn.go`, Refuerzo R4) | Importar drivers directos en repositorios o `github.com/mattn/go-sqlite3` |
+| **Estructuras y Ordenamiento** | `"container/list"`, `"sort"` | Lista doblemente enlazada LRU (`FeatureCache`) y búsqueda binaria/ordenamiento determinista | Librerías externas de caché LRU o colecciones genéricas pesadas |
+| **CLI y Flags** | `"flag"` | Parseo de argumentos en comandos oficiales (`cmd/sweep`, etc.) | Frameworks CLI pesados (`cobra`, `urfave/cli`) |
 | **Streams (Go 1.23)** | `"iter"` | Iteradores secuenciales de bajo consumo de RAM (`iter.Seq2`) | Canales Go para streaming de base de datos |
 | **Serialización YAML** | `"gopkg.in/yaml.v3"` | Lectura de archivos `.yaml` de configuración (`KnownFields(true)`) | `"gopkg.in/yaml.v2"`, paquetes no oficiales |
 | **Serialización JSON** | `"encoding/json"` | Payloads JSON de exchanges y hashes canónicos | `"github.com/json-iterator/go"` |
@@ -44,3 +46,5 @@ Si una tarea de una fase futura requiere un paquete nuevo (ej. compresión zstd,
 
 ### Paquetes Nuevos Autorizados (Append Mode):
 - **`gopkg.in/yaml.v3` (`v3.0.1`)** *(Fase 2.B, 2026-11-15)*: Pure Go sin CGO ni dependencias transitivas en C. Uso restringido exclusivamente al arranque/load-time en `internal/config` con `KnownFields(true)` y validación estricta de `yaml.Node` (`!!str`), cero alocaciones en el hot-path.
+- **`modernc.org/sqlite` (Pure Go, `CGO_ENABLED=0`)** *(Fase 3 / Refuerzo R4, 2026-11-21)*: Reemplaza la referencia legada CGO (`mattn/go-sqlite3`) en la tabla canónica; registro unificado exclusivamente en `internal/storage/sqlite/conn.go` (`OpenMarketReadOnly` y `OpenSQLiteReadWrite`).
+- **Stdlib Go 1.23 Fase 3 (`"container/list"`, `"sync/atomic"`, `"flag"`, `"sort"`)** *(Fase 3 / M1, 2026-11-21)*: Biblioteca estándar sin dependencias externas para LRU acotado en bytes, métricas atómicas de caché, ordenamiento/búsqueda binaria y CLI `cmd/sweep`.

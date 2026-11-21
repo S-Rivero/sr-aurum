@@ -24,9 +24,9 @@
     "cuando_usar": "Pausas, duraciones (`time.Duration`), ticks",
     "prohibido": "Paquetes de fechas externos (`jinzhu/now`, etc.)"
   },
-  "context\"`, `\"sync": {
+  "context\"`, `\"sync\"`, `\"sync/atomic": {
     "proposito": "Concurrencia y Control",
-    "cuando_usar": "Cancelación de queries (`ctx`), mutexes",
+    "cuando_usar": "Cancelación de queries (`ctx`), mutexes y contadores atómicos lock-free",
     "prohibido": "Canales sin buffer en bucles de alto throughput"
   },
   "database/sql": {
@@ -34,10 +34,20 @@
     "cuando_usar": "Conexiones, queries, transacciones",
     "prohibido": "ORMs (`gorm`, `sqlx`, `ent`)"
   },
-  "_ \"github.com/mattn/go-sqlite3\"": {
+  "_ \"modernc.org/sqlite\"": {
     "proposito": "Driver SQLite",
-    "cuando_usar": "Registro CGO del driver (SÓLO en `conn.go`)",
-    "prohibido": "Importar drivers directos en repositorios"
+    "cuando_usar": "Registro Pure Go (`CGO_ENABLED=0`) del driver SQLite (SÓLO en `conn.go`, Refuerzo R4)",
+    "prohibido": "Importar drivers directos en repositorios o `github.com/mattn/go-sqlite3`"
+  },
+  "container/list\"`, `\"sort": {
+    "proposito": "Estructuras y Ordenamiento",
+    "cuando_usar": "Lista doblemente enlazada LRU (`FeatureCache`) y búsqueda binaria/ordenamiento determinista",
+    "prohibido": "Librerías externas de caché LRU o colecciones genéricas pesadas"
+  },
+  "flag": {
+    "proposito": "CLI y Flags",
+    "cuando_usar": "Parseo de argumentos en comandos oficiales (`cmd/sweep`, etc.)",
+    "prohibido": "Frameworks CLI pesados (`cobra`, `urfave/cli`)"
   },
   "iter": {
     "proposito": "Streams (Go 1.23)",
