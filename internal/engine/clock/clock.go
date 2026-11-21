@@ -74,3 +74,7 @@ func (hc *HistoricalClock) ClosedIndexFor(tfSlot int) int {
 	}
 	return hc.closedBarIdx[tfSlot]
 }
+
+// Reset reinicia el reloj histórico para una nueva corrida reutilizando la capacidad interna de los buffers (0 allocs/op, Acuerdo C2).
+func (hc *HistoricalClock) Reset(activeTFs []domain.Timeframe, tfCandles [][]domain.Candle) {
+}

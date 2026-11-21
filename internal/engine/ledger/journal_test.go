@@ -60,3 +60,39 @@ func TestLedgerJournal64BytesAndInvariant3(t *testing.T) {
 	}
 	l.AssertInvariant3()
 }
+
+func TestLedgerResetZeroAllocsAndInvariant3(t *testing.T) {
+	l := NewLedger("BTCUSDT", domain.NewAmount(1000.0), 64)
+	origCap := cap(l.Entries)
+
+	if !l.LockMargin(1, domain.NewTimestamp(60_000), domain.NewAmount(200.0), domain.NewAmount(0.5), domain.NewAmount(0.6)) {
+		t.Fatal("LockMargin falló")
+	}
+	l.SettleFunding(domain.NewTimestamp(120_000), domain.NewAmount(-2.0))
+	l.SettleClose(2, domain.NewTimestamp(180_000), domain.NewQty(1.0), domain.NewQty(1.0), domain.NewAmount(50.0), domain.NewAmount(0.5), domain.NewAmount(0.6), false, 1)
+
+	newCap := domain.NewAmount(2500.0)
+	l.Reset("ETHUSDT", newCap)
+
+	if l.Symbol != "ETHUSDT" || l.InitialCapital != newCap || l.AvailableCash != newCap {
+		t.Fatalf("Ledger.Reset no reinició cabecera: sym=%s init=%s cash=%s", l.Symbol, l.InitialCapital, l.AvailableCash)
+	}
+	if l.LockedMargin != 0 || l.RealizedPnL != 0 || l.NetFundingCashflow != 0 || l.AccruedFeesNetUSDT != 0 || l.AccruedFeesGrossUSDT != 0 {
+		t.Fatalf("Ledger.Reset dejó estado residual: locked=%s pnl=%s fund=%s feesNet=%s feesGross=%s",
+			l.LockedMargin, l.RealizedPnL, l.NetFundingCashflow, l.AccruedFeesNetUSDT, l.AccruedFeesGrossUSDT)
+	}
+	if len(l.Entries) != 1 || l.Entries[0].EventType != EventDeposit || l.Entries[0].SequenceID != 1 || l.Entries[0].AmountDelta != newCap {
+		t.Fatalf("Ledger.Reset debía dejar exactamente 1 EventDeposit inicial, obtenido len=%d entry0=%+v", len(l.Entries), l.Entries[0])
+	}
+	if cap(l.Entries) != origCap {
+		t.Fatalf("Ledger.Reset debía reutilizar capacidad del slice Entries (%d), obtenido %d", origCap, cap(l.Entries))
+	}
+	l.AssertInvariant3()
+
+	allocs := testing.AllocsPerRun(100, func() {
+		l.Reset("ETHUSDT", newCap)
+	})
+	if allocs != 0 {
+		t.Fatalf("Ledger.Reset debía ejecutar con 0 allocs/op, obtenido %.2f", allocs)
+	}
+}

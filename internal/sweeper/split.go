@@ -1,6 +1,7 @@
 package sweeper
 
 import (
+	"sr-aurum/internal/config"
 	"sr-aurum/pkg/domain"
 )
 
@@ -26,4 +27,10 @@ type WindowMeta struct {
 	Regime         domain.MarketRegime
 	BuyAndHoldCAGR float64
 	BuyAndHoldDD   float64
+}
+
+// BuildWindows construye los períodos o folds temporales (IS_PERIODS, FIXED_SPLIT, ROLLING, ANCHORED) validando
+// AssertHoldoutSealed (Invariante 8) y alineando LoadStartMs vía domain.FloorToCoarsestBucket (Acuerdo C3).
+func BuildWindows(windowCfg config.SweepWindowYAML, holdout config.HoldoutConfig, allRequiredTFs []domain.Timeframe) ([]WindowMeta, error) {
+	return nil, nil
 }

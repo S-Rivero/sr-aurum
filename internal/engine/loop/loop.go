@@ -54,6 +54,11 @@ func NewTradingLoop(cfg LoopConfig, tfCandles [][]domain.Candle, fundingEvents [
 	}
 }
 
+// Reset reinicia exhaustivamente todos los campos y subcomponentes del TradingLoop para reutilizarlo entre celdas
+// del sweeper sin alocar memoria ni arrastrar estado de la corrida anterior (Acuerdo C2).
+func (tl *TradingLoop) Reset(cfg LoopConfig, tfCandles [][]domain.Candle, fundingEvents []domain.FundingEvent) {
+}
+
 // OnMinuteCandle procesa exactamente 1 vela cerrada de 1 minuto (c1m) garantizando causalidad (Invariante 1).
 func (tl *TradingLoop) OnMinuteCandle(c1m domain.Candle) {
 	currentMinuteEndTs := c1m.Timestamp.Add(domain.MinuteInMs)

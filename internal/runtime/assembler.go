@@ -109,6 +109,28 @@ func AssembleFromBase1m(compiled *CompiledSleeve, base1m []domain.Candle, fundin
 	return AssembleFromCandles(compiled, candlesByTF, fundingEvents)
 }
 
+// AssembleConfigOnly enlaza EntryAST y ExitAST contra un mapa de IndicatorResult ya resueltos (ej. desde FeatureCache)
+// y retorna el loop.LoopConfig listo para invocar TradingLoop.Reset(...) sin alocar memoria de indicadores.
+func AssembleConfigOnly(
+	compiled *CompiledSleeve,
+	resolved map[string]indicators.IndicatorResult,
+	loopOverrides ...func(*loop.LoopConfig),
+) (loop.LoopConfig, error) {
+	return loop.LoopConfig{}, nil
+}
+
+// AssembleWithResolvedFeatures construye un *loop.TradingLoop nuevo a partir de AssembleConfigOnly reutilizando
+// series de indicadores ya calculadas externamente.
+func AssembleWithResolvedFeatures(
+	compiled *CompiledSleeve,
+	tfCandles [][]domain.Candle,
+	resolved map[string]indicators.IndicatorResult,
+	fundingEvents []domain.FundingEvent,
+	loopOverrides ...func(*loop.LoopConfig),
+) (*loop.TradingLoop, error) {
+	return nil, nil
+}
+
 func materializeRule(node CompiledRuleNode, fs *indicators.FeatureStore) (rules.Rule, error) {
 	switch node.Op {
 	case OpAnd:

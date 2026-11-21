@@ -11,10 +11,16 @@ type DrawdownTracker struct {
 	maxDrawdownPct domain.Rate
 }
 
-// EquitySample representa una muestra temporal de equity MTM tomada por EquitySampler.
+// EquitySample representa una muestra temporal de equity MTM y comisiones netas acumuladas (24 bytes, 100% noscan).
 type EquitySample struct {
-	Timestamp domain.Timestamp
-	Equity    domain.Amount
+	Timestamp      domain.Timestamp
+	Equity         domain.Amount
+	AccruedFeesNet domain.Amount
+}
+
+// NetEquity retorna el equity neto de la muestra descontando las comisiones netas BNB acumuladas.
+func (s EquitySample) NetEquity() domain.Amount {
+	return 0
 }
 
 // EquitySampler muestrea la curva de equity a intervalos regulares configurados por intervalTF.
@@ -82,6 +88,10 @@ func (d DrawdownTracker) MaxDrawdownPct() domain.Rate {
 	return d.maxDrawdownPct
 }
 
+// Reset reinicia el pico histórico y los contadores de drawdown al equity inicial sin alocar memoria (Acuerdo C2).
+func (d *DrawdownTracker) Reset(initialEquity domain.Amount) {
+}
+
 // NewEquitySampler crea un muestreador de equity cada intervalTF prealocando prealloc muestras.
 func NewEquitySampler(intervalTF domain.Timeframe, prealloc int) *EquitySampler {
 	if intervalTF.DurationMs() <= 0 {
@@ -112,4 +122,14 @@ func (s *EquitySampler) Observe(currentMinuteEndTs domain.Timestamp, equity doma
 	s.nextSampleTs = s.intervalTF.BucketStart(currentMinuteEndTs).Add(s.intervalMs)
 
 	return true
+}
+
+// ObserveWithFees registra una muestra de equity bruto junto con las comisiones netas acumuladas (AccruedFeesNet)
+// cuando currentMinuteEndTs alcanza el siguiente bucket de muestreo.
+func (s *EquitySampler) ObserveWithFees(currentMinuteEndTs domain.Timestamp, grossEquity, accruedFeesNet domain.Amount) bool {
+	return false
+}
+
+// Reset limpia las muestras conservando la capacidad del slice y actualiza el intervalo de muestreo (0 allocs/op).
+func (s *EquitySampler) Reset(intervalTF domain.Timeframe) {
 }

@@ -182,3 +182,8 @@ func (l *Ledger) SettleFunding(ts domain.Timestamp, cashflow domain.Amount) {
 func (l *Ledger) NetPnL() domain.Amount {
 	return l.RealizedPnL.Sub(l.AccruedFeesNetUSDT).Add(l.NetFundingCashflow)
 }
+
+// Reset limpia exhaustivamente el libro mayor reutilizando el slice Entries subyacente, reinserta el depósito inicial
+// y verifica la Invariante 3 (0 allocs/op en hot-path del sweeper, Acuerdo C2).
+func (l *Ledger) Reset(symbol domain.Symbol, initialCapital domain.Amount) {
+}
