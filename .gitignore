@@ -64,4 +64,4 @@ Thumbs.db
 # Herramientas y checks locales temporales
 /atomic_local_kit/
 /docs/CIERRE_FASE_1.md
-
+temp/

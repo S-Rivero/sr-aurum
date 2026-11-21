@@ -1,0 +1,16 @@
+Revisión de la Auditoría Adversarial de `docs/fases/FASE_3_RESEARCH_DISENO.md` (13 punto(s) seleccionado(s)):
+
+### Decisiones tomadas (aplicar al diseño)
+- **C1** (Data Race / Alocaciones en Buffers Scratch de Indicadores Compuestos + Timeframes Variables en SharedDataset): **[REC]** Aplicar Recomendada (Worker Scratch privado + Unión de TFs en SharedDataset)
+- **C2** (Contaminación de Estado entre Corridas en TradingLoop.Reset() y Falta de HistoricalClock.Reset()): **[REC]** Aplicar Recomendada (Reset exhaustivo en TradingLoop + HistoricalClock.Reset en B2)
+- **C3** (Colisión de FeatureCache entre Folds de Walk-Forward y Alineación MTF de LoadStartMs (Head Drop D5)): **[REC]** Aplicar Recomendada (WindowSlice-Outer + cache.Clear() + FloorToCoarsestBucket)
+- **C4** (Omisión de StartMs/EndMs al llamar a LoadAndResolveProfile: Desactiva ResolveInstrumentSpecForWindow (Acuerdo D5)): **[REC]** Aplicar Recomendada (Pasar [minLoadStart, maxEnd] a LoadAndResolveProfile)
+- **C5** (Bug Contable en ExtractTradeCycles: Doble Resta de Funding en Cascada y Fallo con Entradas DCA): **[REC]** Aplicar Recomendada (Actualizar prevLocked en cada asiento + soporte DCA)
+- **C6** (Explosión de json.Marshal por math.Inf/NaN, Inconsistencia de Fees en DrawdownTracker y Borde de Día UTC): **[REC]** Aplicar Recomendada (Cota finita JSON-safe + DDTracker neto + (ts-1)/DayInMs)
+- **C7** (Hueco de Especificación: Cómo se Rankean las Mesetas en Walk-Forward Multi-Fold (IS vs OOS)): **[REC]** Aplicar Recomendada (Selección de Meseta 100% en IS + Validación ciega en OOS y por Régimen)
+- **C8** (Ambigüedad en Vecinas Podadas por Constraints, Ejes Booleanos y TradesHash con Posición Abierta al Cierre): **[REC]** Aplicar Recomendada (TradesHash sobre asientos reales + vecinas existentes no podadas)
+- **M1** (Sincronizar Paquetes Stdlib de Fase 3 en .ai/rules/human/dependencias.md (Protocolo Append-Only)): **[REC]** Aplicar Recomendada (Registrar stdlib en dependencias.md en Bloque B1)
+- **M2** (Ordenamiento Canónico de Listas Explícitas (!!seq) y Recolección Indexada por LinearIndex en el Pool): **[REC]** Aplicar Recomendada (Ordenar/deduplicar ejes + escritura directa en results[LinearIndex])
+- **M3** (Alcance de ConciliateBNB Post-Corrida en Sweeps Masivos y Derivación de GrossFeeUSDT sin inflar JournalEntry): **[REC]** Aplicar Recomendada (Derivar GrossFee por MulDiv post-corrida manteniendo JournalEntry en 64B)
+- **M4** (Especificar el Cálculo en 2 Pasos de DeflatedSharpe (DSR) al Finalizar el Pool): **[REC]** Aplicar Recomendada (Cálculo DSR en post-procesamiento O(M) con math.Erfc)
+- **M5** (Incluir explícitamente cmd/ en el comando check_docstrings.py del Bloque B4): **[REC]** Aplicar Recomendada (Pasar --all cmd en el comando de B4)

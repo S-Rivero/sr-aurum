@@ -1,0 +1,787 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Co-Diseño Fase 3 — Decisiones Abiertas (sr-aurum)</title>
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <style>
+    pre {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 12px;
+      line-height: 1.5;
+      overflow-x: auto;
+    }
+    .tab-btn.active {
+      background-color: var(--primary);
+      color: var(--primary-foreground);
+      border-color: var(--primary);
+    }
+    .opt-pill.active {
+      border-color: var(--primary);
+      background-color: color-mix(in srgb, var(--primary) 14%, transparent);
+    }
+  </style>
+</head>
+<body class="bg-[var(--background)] text-[var(--foreground)] antialiased p-4 md:p-6">
+  <div class="max-w-6xl mx-auto space-y-5">
+
+    <!-- Header -->
+    <header class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-5 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+      <div>
+        <div class="flex items-center gap-2 text-xs uppercase tracking-wider text-[var(--muted-foreground)] font-semibold">
+          <span>sr-aurum · Go 1.23</span>
+          <span>•</span>
+          <span>Sesión 1: Co-Diseño Interactivo</span>
+        </div>
+        <h1 class="text-xl font-bold mt-1">Fase 3: Research y Optimización Masiva (Sweeper)</h1>
+        <p class="text-sm text-[var(--muted-foreground)] mt-1">
+          Explorador visual de las 5 decisiones abiertas antes de congelar <code class="text-[var(--code-foreground)]">docs/fases/FASE_3_RESEARCH_DISENO.md</code>.
+        </p>
+      </div>
+      <div class="flex flex-wrap gap-2 text-xs">
+        <span class="px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--content)]">Ryzen 5 5600G · 6C / 12T</span>
+        <span class="px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--content)]">Invariantes 1, 2, 3, 6, 7, 8, 11, 13</span>
+      </div>
+    </header>
+
+    <!-- Navigation Tabs -->
+    <nav class="grid grid-cols-2 md:grid-cols-5 gap-2" id="tabs">
+      <button onclick="selectDecision(0)" class="tab-btn active text-left p-3 rounded-lg border border-[var(--border)] bg-[var(--card)] transition text-xs font-medium">
+        <div class="opacity-75">Decisión 1</div>
+        <div class="font-semibold mt-0.5">Grilla y Poda</div>
+      </button>
+      <button onclick="selectDecision(1)" class="tab-btn text-left p-3 rounded-lg border border-[var(--border)] bg-[var(--card)] transition text-xs font-medium">
+        <div class="opacity-75">Decisión 2</div>
+        <div class="font-semibold mt-0.5">IS / OOS / WFO + Holdout</div>
+      </button>
+      <button onclick="selectDecision(2)" class="tab-btn text-left p-3 rounded-lg border border-[var(--border)] bg-[var(--card)] transition text-xs font-medium">
+        <div class="opacity-75">Decisión 3</div>
+        <div class="font-semibold mt-0.5">Worker Pool, Cache y RAM</div>
+      </button>
+      <button onclick="selectDecision(3)" class="tab-btn text-left p-3 rounded-lg border border-[var(--border)] bg-[var(--card)] transition text-xs font-medium">
+        <div class="opacity-75">Decisión 4</div>
+        <div class="font-semibold mt-0.5">Métricas, Trades y B&amp;H</div>
+      </button>
+      <button onclick="selectDecision(4)" class="tab-btn text-left p-3 rounded-lg border border-[var(--border)] bg-[var(--card)] transition text-xs font-medium">
+        <div class="opacity-75">Decisión 5</div>
+        <div class="font-semibold mt-0.5">Mesetas y CLI / Reporte</div>
+      </button>
+    </nav>
+
+    <!-- Main Decision Panel -->
+    <main id="panel" class="space-y-5"></main>
+
+    <!-- Interactive Simulator Strip -->
+    <section id="sim-section" class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-5 space-y-4"></section>
+
+  </div>
+
+  <script>
+    const DECISIONS = [
+      {
+        id: "D1",
+        title: "1. Generación de Grillas de Parámetros y Control de Explosión Combinatoria",
+        context: "internal/runtime/compiler.go ya soporta CompileSleeve(sleeve, memOverrides...) con validación contra [min, max] y constraints (ej. $ema_fast < $ema_slow). Falta definir cómo se declaran los ejes de búsqueda y cómo se acota el producto cartesiano.",
+        problem: "Si una plantilla tiene 8–10 parámetros (como strat_00000001@v1 que tiene 13) y alguien define un rango denso sin tope ni poda previa, el producto cartesiano explota a cientos de miles o millones de corridas, saturando RAM/CPU antes o durante el sweep.",
+        badExampleTitle: "Ejemplo Problemático: Explosión silenciosa y corridas inválidas",
+        badExample: `En strat_00000001@v1:
+- ema_fast: [2..50 paso 2] (25) × ema_slow: [10..200 paso 5] (39)
+- macd_fast (10) × macd_slow (15) × macd_signal (8)
+- rsi_period (10) × rsi_os (6) × sl_pct (6) × tp_pct (6)
+Total bruto = 25 × 39 × 10 × 15 × 8 × 10 × 6 × 6 × 6 = 2.527.200.000 combinaciones.
+Además, ~40% violan constraints ($ema_fast < $ema_slow o $macd_fast < $macd_slow).
+Si se compila/aloca el slice completo en RAM sin límite ni poda, el proceso colapsa por OOM.`,
+        options: [
+          {
+            key: "A",
+            recommended: true,
+            name: "Archivo YAML dedicado de Sweep + Poda previa + Tope duro",
+            pros: "Reproducible y versionable (igual que exploratorio.yaml legacy), separa perfil operativo de experimento de research, valida tipos !!str (D2), poda constraints antes de ejecutar y frena si combinaciones válidas > max_combinations.",
+            cons: "Agrega un nuevo archivo YAML de configuración en config/research/sweeps/.",
+            concreteExample: `config/research/sweeps/swp_00000001.yaml:
+  sweep_id: "swp_00000001"
+  profile_ref: "usr_00000001/prof_00000001"
+  sleeve_id: "slv_00000001"
+  max_combinations: 10000
+  axes:
+    - param: "ema_fast"
+      values: [5, 9, 13, 21]
+    - param: "ema_slow"
+      range: {min: 20, max: 100, step: 20} # 20, 40, 60, 80, 100
+    - param: "sl_pct"
+      values: ["0.03", "0.05", "0.08"]
+Bruto: 4 × 5 × 3 = 60 celdas.
+Poda: ema_fast=21 con ema_slow=20 viola $ema_fast < $ema_slow -> podada antes del pool -> 57 celdas válidas.`,
+            code: `// internal/sweeper/grid.go
+type AxisSpec struct {
+    Param  string            // nombre en tpl.Params
+    Values []config.RawScalar // lista explícita O...
+    Range  *RangeSpec        // {Min, Max, Step} en tipo del parámetro
+}
+
+type GridSpec struct {
+    MaxCombinations int // default 10_000; error explícito si se excede
+    Axes            []AxisSpec
+}
+
+// GenerateCells construye producto cartesiano en orden lexicográfico determinista,
+// valida [min, max] de la plantilla y poda celdas que incumplen constraints ANTES de correr.
+func GenerateCells(sleeve config.ResolvedSleeve, spec GridSpec) ([]GridCell, GridStats, error) {
+    // 1. Expandir cada eje respetando tipo (int o FixedDecimal 1e-8 sin float64)
+    // 2. Verificar cota superior antes de alocar: if validCount > spec.MaxCombinations -> ErrGridTooLarge
+    // 3. Evaluar constraints y CompileSleeve(sleeve, cell.Overrides) o poda temprana
+}`
+          },
+          {
+            key: "B",
+            recommended: false,
+            name: "Inline dentro de prof_XXXXXXXX.yaml (sweep_axes por sleeve)",
+            pros: "Un archivo menos que mantener.",
+            cons: "Mezcla nivel operativo (perfil de cuenta/capital/credential_ref) con experimentos temporales de research; ensucia diffs del perfil de producción.",
+            concreteExample: `prof_00000001.yaml tendría:
+sleeves:
+  - sleeve_id: "slv_00000001"
+    param_overrides: { ... }
+    sweep_axes: { ema_fast: [5, 9, 13] }`,
+            code: `// internal/config/schema.go
+type SleeveConfigYAML struct {
+    // ... campos operativos existentes ...
+    SweepAxes map[string]AxisSpecYAML \`yaml:"sweep_axes"\`
+}`
+          },
+          {
+            key: "C",
+            recommended: false,
+            name: "Solo structs programáticos en Go (sin parser YAML en Fase 3)",
+            pros: "Cero código de parsing YAML en Fase 3; más rápido de implementar.",
+            cons: "Cada nuevo sweep requiere editar y recompilar código Go; rompe reproducibilidad declarativa por config.",
+            concreteExample: `specs := []sweeper.AxisSpec{{Param: "ema_fast", Values: ...}}
+grid, err := sweeper.BuildGrid(compiled, specs, 10000)`,
+            code: `// Solo API Go interna sin YAML:
+func BuildGrid(sleeve config.ResolvedSleeve, axes []AxisSpec, maxCombos int) ([]GridCell, error)`
+          }
+        ]
+      },
+      {
+        id: "D2",
+        title: "2. Partición Temporal IS / OOS, Walk-Forward y Sello Holdout (Invariantes 1 y 8)",
+        context: "Invariante 1 exige causalidad estricta (solo velas cerradas). Invariante 8 exige que el dataset Holdout esté sellado y se mire UNA sola vez. En Fase 1/2 ya existe FrameCache y resampling con descarte de cabeza/cola.",
+        problem: "Dos fugas clásicas destruyen la validez de un backtest: (1) evaluar parámetros que cruzaron la fecha de Holdout; (2) en Walk-Forward, usar el cierre de un fold IS dentro del OOS o mezclar Warmup dentro del período de métricas (ej. trades ejecutados durante el warmup o posiciones abiertas en IS que siguen vivas en OOS).",
+        badExampleTitle: "Ejemplo Problemático: Fuga en frontera Walk-Forward + Warmup contaminado",
+        badExample: `Supongamos Fold 1: IS=[2021-01-01, 2022-01-01), OOS=[2022-01-01, 2022-07-01), EMA(200) en 4h.
+- Error A (sin warmup): Si en OOS se cortan las velas en 2022-01-01, EMA(200) en 4h recién deja de ser NaN 33 días después (febrero 2022). Perdés datos OOS o cambia la señal respecto a una corrida continua.
+- Error B (warmup sin filtro de trades): Si cargás 33 días previos desde diciembre 2021 y corrés el loop normal, ¡las señales abren trades en diciembre 2021 (dentro de IS) que cierran en OOS! Eso contamina OOS con el pasado y duplica trades entre folds.`,
+        options: [
+          {
+            key: "A",
+            recommended: true,
+            name: "Holdout YAML obligatorio + Walk-Forward (Anchored/Rolling) con Warmup causal aislado",
+            pros: "Cero look-ahead en indicadores y cero contaminación de trades entre IS y OOS. Garantiza que end <= holdout.cutoff antes de tocar SQLite.",
+            cons: "Requiere un mecanismo explícito de EvalStartMs (warmup previo donde indicadores actualizan pero señales/entradas se habilitan recién en eval_start).",
+            concreteExample: `holdout.yaml: cutoff: "2023-10-01T00:00:00Z"
+Fold 1 (Rolling 12m IS / 6m OOS, Warmup 60d):
+  IS:  carga [2020-11-02, 2022-01-01) | evalúa trades [2021-01-01, 2022-01-01)
+  OOS: carga [2021-11-02, 2022-07-01) | evalúa trades [2022-01-01, 2022-07-01)
+Durante [carga, eval_start): el TradingLoop calienta Clock y FeatureStore sin abrir órdenes;
+en eval_start arranca el Ledger limpio con InitialCapital.`,
+            code: `// internal/sweeper/split.go
+type WFOMode string
+const (
+    WFOFixed    WFOMode = "FIXED_SPLIT" // 1 fold IS / OOS
+    WFOAnchored WFOMode = "ANCHORED"    // Train crece desde inicio fijo
+    WFORolling  WFOMode = "ROLLING"     // Train de ancho fijo desliza
+)
+
+type WindowSlice struct {
+    FoldIndex   int
+    LoadStartMs domain.Timestamp // incluye Warmup previo
+    EvalStartMs domain.Timestamp // desde acá se habilitan entradas y métricas
+    EndMs       domain.Timestamp // exclusivo; validado <= holdout.CutoffMs
+}
+
+// AssertHoldoutSealed falla con error explícito (nunca ignorable) si EndMs > holdout.CutoffMs.`
+          },
+          {
+            key: "B",
+            recommended: false,
+            name: "Solo partición fija única IS / OOS (sin Walk-Forward multi-fold)",
+            pros: "Muy simple: solo un corte interno (ej. 70% IS / 30% OOS).",
+            cons: "No detecta si una estrategia funcionó solo en un régimen histórico (ej. bull 2021) y colapsó en bear 2022.",
+            concreteExample: `Ventana única [2020-01-01, 2023-10-01):
+IS  = [2020-01-01, 2022-07-01)
+OOS = [2022-07-01, 2023-10-01)`,
+            code: `type SplitConfig struct {
+    HoldoutCutoffMs domain.Timestamp
+    InSampleEndMs   domain.Timestamp
+}`
+          },
+          {
+            key: "C",
+            recommended: false,
+            name: "Walk-Forward sin archivo versionado holdout.yaml (cutoff por parámetro)",
+            pros: "Flexible para pruebas ad-hoc.",
+            cons: "Debilita Invariante 8: es fácil pasar una fecha equivocada por CLI y contaminar el Holdout accidentalmente.",
+            concreteExample: `aurum-sweep --start 2020-01-01 --end 2024-01-01 (no frena si alguien se olvida del holdout)`,
+            code: `func GenerateFolds(start, end domain.Timestamp, trainDur, testDur time.Duration) []Fold`
+          }
+        ]
+      },
+      {
+        id: "D3",
+        title: "3. Worker Pool (12 hilos), Zero-Copy y Alocaciones de Ledger / Features",
+        context: "Inspeccionando internal/engine/loop/loop.go y internal/runtime/assembler.go detectamos un cuello real: NewTradingLoop prealoca Ledger.Entries a make([]JournalEntry, 0, minutes/4). Además AssembleFromCandles recalcula todos los indicadores desde cero en cada celda.",
+        problem: "En 5 años de 1m hay 2.628.000 velas. minutes/4 = 657.000 entries × 64 bytes = 42 MB por corrida. Con 12 goroutines corriendo 1.000 celdas, eso genera ~42 GB de churn en el heap y presión brutal de GC, más recomputación redundante de indicadores iguales (ej. si la grilla varía solo SL/TP, recalcula EMA/RSI 1.000 veces).",
+        badExampleTitle: "Ejemplo Problemático: 42 GB de alocaciones en 1.000 backtests sobre 5 años de 1m",
+        badExample: `Escenario real: 5 años de BTCUSDT 1m (2.628.000 velas) × 1.000 combinaciones en 12 workers.
+- Sin ajuste en NewTradingLoop: 42 MB por Ledger × 1.000 = 42.0 GB alocados (aunque la estrategia haga solo 300 trades).
+- Sin FeatureCache: 10 variantes de (sl_pct, tp_pct) × 100 combos de EMAs recomputan RSI(14) y EMA(200) 1.000 veces en lugar de ~20 veces.
+Resultado: el 70% del tiempo se va en el GC y en recalcular indicadores idénticos.`,
+        options: [
+          {
+            key: "A",
+            recommended: true,
+            name: "Velas Read-Only (Zero-Copy) + FeatureCache por firma + Ledger reutilizable/acotado en Sweeper",
+            pros: "Cero data races (slices base1m/MTF y resultados en FeatureCache son inmutables post-cómputo), ~10x menos CPU cuando se barren parámetros de riesgo/salidas y elimina el 99% del churn de 42 MB por Ledger.",
+            cons: "Requiere agregar una opción de capacidad inicial (o Reset) en Ledger/TradingLoop y una key canónica para FeatureSpec.",
+            concreteExample: `1. MarketSnapshot (Read-Only): slices []domain.Candle por TF y []domain.FundingEvent compartidos entre los 12 workers.
+2. FeatureCache (con singleflight/RWMutex): key = "TF=4h|Kind=EMA|P=21". Si 500 celdas usan EMA(21, 4h), se calcula 1 sola vez y todas enlazan ese []float64 de solo lectura.
+3. Worker local: cada uno de los 12 goroutines reutiliza su Ledger (prealloc inicial ej. 2048 entries en vez de minutes/4) y Sampler con Reset(), bajando RAM de ~500 MB a < 5 MB totales.`,
+            code: `// internal/sweeper/cache.go + pool.go
+type SharedDataset struct {
+    Base1m        []domain.Candle                // Read-Only, compartido entre N workers
+    CandlesByTF   map[domain.Timeframe][]domain.Candle // Read-Only
+    FundingEvents []domain.FundingEvent          // Read-Only
+}
+
+type FeatureCache struct {
+    mu    sync.RWMutex
+    store map[FeatureKey]indicators.IndicatorResult // slice Values[] inmutable post-insert
+}
+
+// En loop.LoopConfig (o NewTradingLoopWithCap):
+// InitialLedgerCap int // si > 0, reemplaza el heurístico minutes/4 (ej. 2048 en sweeps)`
+          },
+          {
+            key: "B",
+            recommended: false,
+            name: "Solo slices Read-Only llamando directo a AssembleFromCandles por celda",
+            pros: "Cero cambios en loop.go ni FeatureCache; código mínimo.",
+            cons: "Paga los ~42 MB/corrida en series de 5 años 1m y recalcula indicadores repetidos en cada celda.",
+            concreteExample: `Cada worker hace:
+tl, _ := runtime.AssembleFromCandles(compiled, shared.CandlesByTF, shared.FundingEvents)
+tl.Run(shared.Base1m)`,
+            code: `func worker(jobs <-chan Job, results chan<- RunResult, shared *SharedDataset) {
+    for j := range jobs {
+        tl, _ := runtime.AssembleFromCandles(j.Compiled, shared.CandlesByTF, shared.FundingEvents)
+        tl.Run(shared.Base1m)
+        results <- extractMetrics(tl)
+    }
+}`
+          },
+          {
+            key: "C",
+            recommended: false,
+            name: "Precomputar todas las features de todos los ejes antes de iniciar el Pool",
+            pros: "Durante la ejecución del pool no hay ningún lock (solo lectura pura).",
+            cons: "Si la grilla tiene muchos ejes de indicadores con muchas variantes que luego se podan por constraints o early-stop, precomputa y guarda en RAM series que nunca se usan.",
+            concreteExample: `Antes del pool, recorre los ejes y llena map[FeatureKey]IndicatorResult completo.`,
+            code: `cache := PrecomputeGridFeatures(shared, uniqueSpecs)
+// Workers leen de cache sin mutex`
+          }
+        ]
+      },
+      {
+        id: "D4",
+        title: "4. Métricas Estadísticas, Ciclo de Trade (StagedTP/Fees) y Deflactor Buy & Hold",
+        context: "INDICE_FASES.md pide: CAGR, Max Drawdown, Sharpe Ratio, Sortino Ratio, Calmar Ratio, Profit Factor, Expectancy, cantidad de trades y deflactor frente a Buy & Hold. Ya tenemos DrawdownTracker (intra-vela 1m) y EquitySampler (curva MTM cada 1h/1d).",
+        problem: "Hay 3 trampas sutiles al calcular métricas sobre TradingLoop: (1) Con StagedTP, un mismo trade genera múltiples EventOrderFilled en Ledger.Entries; si contás cada SettleClose como un trade distinto, inflás artificialmente N_trades y WinRate. (2) En Ledger, AccruedFeesNetUSDT no se resta de AvailableCash (Acuerdo D-F2.7 BNB), así que la curva de equity MTM debe restar los fees acumulados. (3) Al final de la ventana puede quedar una posición abierta (MTM vs trades cerrados).",
+        badExampleTitle: "Ejemplo Problemático: StagedTP inflando WinRate y fees BNB omitidos en Equity",
+        badExample: `Ejemplo: 1 entrada Long con 3 escalones TP (33%, 33%, 34%).
+- Si contás cada SettleClose como trade: 1 entrada ganadora figura como 3 trades ganadores (300% de conteo, WinRate inflado).
+- Si usás AvailableCash + LockedMargin del EquitySampler sin restar AccruedFeesNetUSDT acumulados hasta ese timestamp: el Sharpe y CAGR quedan inflados porque parecen "sin comisiones".
+- Además, si no comparás contra Buy & Hold en el mismo rango (ej. BTC subió +180% y la estrategia hizo +40% estando el 90% del tiempo comprada), el CAGR absoluto engaña.`,
+        options: [
+          {
+            key: "A",
+            recommended: true,
+            name: "Suite completa unificada (Trades agrupados por ciclo + Equity neto BNB + B&H Benchmark + DeflatedSharpe)",
+            pros: "Cubre todos los entregables del índice y las lecciones de legacy sin romper JournalEntry de 64 bytes. Mantiene consistencia exacta entre Invariante 3 y métricas.",
+            cons: "Requiere reconstruir ciclos de trade agrupando entradas/salidas hasta LockedMargin == 0 (o agregar un acumulador liviano TradeRecord en TradingLoop sin punteros) y restar fees devengados al muestrear equity.",
+            concreteExample: `- Retorno y Riesgo: CAGR (365.25d), MaxDDIntraVela (DrawdownTracker), MaxDDCurva (EquitySampler), Calmar = CAGR / MaxDDIntraVela.
+- Diarios UTC: Sharpe y Sortino (MAR=0, ddof=1, sqrt(365) si todos los días tienen barras o sqrt(252)).
+- Por ciclo de trade (entrada -> LockedMargin==0): Profit Factor, Expectancy, WinRate, Payoff, MaxLosingStreak, TotalTrades.
+- Deflactor / B&H: BuyAndHoldCAGR (1x spot o perp con funding), ExcessCAGR = CAGR - BHCAGR, TimingExcess (L_regla - expo * L_pasiva) y DeflatedSharpe (informativo sobre N celdas).`,
+            code: `// internal/research/metrics/metrics.go
+type RunMetrics struct {
+    TotalTrades      int
+    WinRate          float64
+    ProfitFactor     float64
+    ExpectancyUSDT   float64
+    CAGR             float64
+    MaxDDIntraVela   float64 // desde DrawdownTracker (acotado al SL)
+    MaxDDCurva       float64 // desde EquitySampler neto de fees
+    Sharpe           float64 // retornos diarios UTC, ddof=1
+    Sortino          float64 // downside deviation respecto a MAR=0
+    Calmar           float64 // CAGR / MaxDDIntraVela
+    BuyAndHoldCAGR   float64
+    ExcessCAGR       float64 // CAGR - BuyAndHoldCAGR
+    TimingExcess     float64 // L_regla - f_long*L_long - f_short*L_short
+    DeflatedSharpe   float64 // informativo (Bailey & Lopez de Prado)
+}`
+          },
+          {
+            key: "B",
+            recommended: false,
+            name: "Métricas core mínimas solamente (sin TimingExcess ni DeflatedSharpe)",
+            pros: "Implementación más corta y directa.",
+            cons: "Sin TimingExcess es difícil distinguir si una estrategia tiene alpha de timing real o simplemente estuvo comprada durante un bull market de BTC.",
+            concreteExample: `Solo reporta CAGR, MaxDD, Sharpe, Sortino, Calmar, PF, Expectancy, N_Trades y ExcessCAGR = CAGR - BHCAGR.`,
+            code: `type BasicMetrics struct {
+    CAGR, MaxDD, Sharpe, Sortino, Calmar float64
+    ProfitFactor, Expectancy, WinRate    float64
+    TotalTrades                          int
+    AlphaVsBH                            float64
+}`
+          },
+          {
+            key: "C",
+            recommended: false,
+            name: "Paridad 1:1 completa con z_legacy_python/backtest/metrics.py",
+            pros: "Incluye además cagr_at_target_dd (bisección de exposición en 200 iteraciones) y breakeven_cost.",
+            cons: "cagr_at_target_dd y breakeven_cost asumen modelo simplificado de 1x sin apalancamiento/DCA/StagedTP de Fase 2, lo que introduce inconsistencias con el Ledger real de Fase 2.",
+            concreteExample: `Reimplementar cagr_at_target_dd() por bisección de exposición 0..1 sobre trades cerrados.`,
+            code: `func CAGRAtTargetDD(samples []EquitySample, targetDD float64) float64`
+          }
+        ]
+      },
+      {
+        id: "D5",
+        title: "5. Detección de Mesetas Paramétricas (Invariante 7) y Entregable CLI",
+        context: "Invariante 7: 'La optimización de estrategias no selecciona parámetros buscando el pico máximo de Sharpe o CAGR. Un set de parámetros es válido únicamente si sus combinaciones vecinas inmediatas (meseta) mantienen un rendimiento positivo y estable'. Ya existe z_legacy_python/.../plateau.py como antecedente.",
+        problem: "Elegir el pico máximo suele capturar ruido estadístico. Además, si un parámetro de la grilla no afecta los trades (eje inerte, ej. rsi_os=35 vs 40 cuando otra condición domina), todas las celdas vecinas en ese eje son clones exactos y engañan a cualquier promedio simple.",
+        badExampleTitle: "Ejemplo Problemático: Pico aislado y sesgo por eje inerte",
+        badExample: `Grilla 2D: ema_fast ∈ [5, 9, 13, 21] × rsi_os ∈ [20, 25, 30, 35].
+- Caso 1 (Pico aislado): (ema_fast=9, rsi_os=25) tiene Calmar=4.20 por un único trade afortunado, pero sus 4 vecinas ortogonales tienen Calmar=[-0.3, 0.1, 0.2, -0.1]. Un ranking por pico elige (9, 25) -> fracaso seguro en vivo.
+- Caso 2 (Meseta real): (ema_fast=13, rsi_os=30) tiene Calmar=1.80 y sus vecinas [1.65, 1.72, 1.85, 1.60]. Mediana = 1.72 -> robusta.
+- Caso 3 (Eje inerte): si rsi_os no cambió ningún trade en toda la grilla, las vecinas de rsi_os son clones idénticos del centro; si no se detecta el eje inerte, arrastran la mediana artificialmente hacia el valor del centro.`,
+        options: [
+          {
+            key: "A",
+            recommended: true,
+            name: "Meseta Ortogonal (±1 paso) + Ejes Inertes + Filtros duros + CLI cmd/sweep (JSON/CSV)",
+            pros: "Fiel al Invariante 7 y al diseño probado de plateau.py; evita picos, descarta ejes inertes por TradesHash, rechaza esquinas si está activo y entrega resultados auditables en JSON/CSV desde cmd/sweep.",
+            cons: "Requiere al menos 3 valores por eje para tener celdas interiores no-esquina (o permitir esquinas con bandera explícita).",
+            concreteExample: `1. Filtros duros por celda: TotalTrades >= min_trades && MaxDD <= max_dd_cap && Metric > 0.
+2. Ejes inertes: si todas las vecinas en un eje comparten el mismo TradesHash, ese eje se excluye de counting_neighbors.
+3. Estabilidad vecinal: al menos required_neighbors(k) vecinas válidas conservan >= plateau_fraction (ej. 0.25 o 0.50) del score del centro.
+4. Score = Mediana(celda + vecinas válidas). Salida CLI: reports/sweep_<id>.json + .csv.`,
+            code: `// internal/sweeper/plateau.go
+type PlateauConfig struct {
+    TargetMetric    string  // "calmar" | "sharpe" | "sortino"
+    MinTrades       int     // ej. 30
+    MaxDDLimit      float64 // ej. 0.35
+    PlateauFraction float64 // ej. 0.50 (vecinas >= 50% del centro)
+    RejectCorners   bool    // true recomendado
+}
+
+type PlateauCandidate struct {
+    Cell               GridCell
+    CenterScore        float64
+    NeighborhoodMedian float64
+    ValidNeighbors     int
+    TotalNeighbors     int
+    InertAxes          []string
+    DistanceToMiddle   float64
+}`
+          },
+          {
+            key: "B",
+            recommended: false,
+            name: "Vecindad completa 3^k (con diagonales) y promedio simple, sin CLI",
+            pros: "Fórmula más corta.",
+            cons: "Un outlier extremo en una esquina diagonal distorsiona el promedio (a diferencia de la mediana); sin detección de ejes inertes; sin CLI ejecutable.",
+            concreteExample: `En 3 parámetros, cada celda evalúa 26 vecinas (3^3 - 1) y calcula mean(scores).`,
+            code: `func NeighborhoodMean(grid Grid, cell Cell) float64`
+          },
+          {
+            key: "C",
+            recommended: false,
+            name: "Score penalizado por desviación estándar (Mean - k * StdDev)",
+            pros: "No necesita filtros de vecinas ni umbrales de fracción.",
+            cons: "Penaliza también mesetas ascendentes suaves con buena pendiente positiva y no garantiza que todas las vecinas sean rentables.",
+            concreteExample: `Score = Mean(vecindad) - 1.0 * StdDev(vecindad)`,
+            code: `func PenalizedScore(scores []float64, k float64) float64`
+          }
+        ]
+      }
+    ];
+
+    let activeDecision = 0;
+    let activeOption = [0, 0, 0, 0, 0];
+
+    function selectDecision(idx) {
+      activeDecision = idx;
+      document.querySelectorAll('.tab-btn').forEach((btn, i) => {
+        btn.classList.toggle('active', i === idx);
+      });
+      render();
+    }
+
+    function selectOption(optIdx) {
+      activeOption[activeDecision] = optIdx;
+      render();
+    }
+
+    function escapeHtml(str) {
+      return str.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    }
+
+    function render() {
+      const d = DECISIONS[activeDecision];
+      const opt = d.options[activeOption[activeDecision]];
+
+      document.getElementById('panel').innerHTML = `
+        <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-5 space-y-5">
+          <div class="flex flex-col md:flex-row md:items-start md:justify-between gap-3 border-b border-[var(--border)] pb-4">
+            <div>
+              <span class="text-xs font-mono px-2 py-0.5 rounded bg-[var(--content)] border border-[var(--border)] text-[var(--primary)]">${d.id}</span>
+              <h2 class="text-lg font-bold mt-2">${d.title}</h2>
+              <p class="text-xs text-[var(--muted-foreground)] mt-1">${escapeHtml(d.context)}</p>
+            </div>
+          </div>
+
+          <!-- Problem + Bad Example -->
+          <div class="grid md:grid-cols-2 gap-4">
+            <div class="rounded-lg border border-[var(--border)] bg-[var(--content)] p-4 space-y-2">
+              <div class="text-xs font-bold uppercase tracking-wider text-[var(--warning)]">La Problemática</div>
+              <p class="text-sm leading-relaxed">${escapeHtml(d.problem)}</p>
+            </div>
+            <div class="rounded-lg border border-[var(--error)]/40 bg-[var(--error)]/5 p-4 space-y-2">
+              <div class="text-xs font-bold uppercase tracking-wider text-[var(--error)]">${escapeHtml(d.badExampleTitle)}</div>
+              <pre class="whitespace-pre-wrap text-xs text-[var(--foreground)]/90">${escapeHtml(d.badExample)}</pre>
+            </div>
+          </div>
+
+          <!-- Solution Options Selector -->
+          <div class="space-y-3">
+            <div class="text-xs font-bold uppercase tracking-wider text-[var(--muted-foreground)]">Soluciones Candidatas (hacé clic para comparar ejemplo y código Go)</div>
+            <div class="grid md:grid-cols-3 gap-3">
+              ${d.options.map((o, i) => `
+                <button onclick="selectOption(${i})" class="opt-pill ${i === activeOption[activeDecision] ? 'active' : ''} text-left p-3.5 rounded-lg border border-[var(--border)] bg-[var(--content)] transition">
+                  <div class="flex items-center justify-between gap-2">
+                    <span class="font-mono text-xs font-bold">Opción ${o.key}</span>
+                    ${o.recommended ? '<span class="text-[11px] px-2 py-0.5 rounded-full bg-[var(--success)]/15 text-[var(--success)] font-semibold">Recomendada</span>' : ''}
+                  </div>
+                  <div class="text-sm font-semibold mt-1.5">${escapeHtml(o.name)}</div>
+                </button>
+              `).join('')}
+            </div>
+          </div>
+
+          <!-- Selected Option Details -->
+          <div class="rounded-xl border border-[var(--border)] bg-[var(--content)] p-4 space-y-4">
+            <div class="grid md:grid-cols-2 gap-4 text-xs">
+              <div class="p-3 rounded-lg border border-[var(--success)]/30 bg-[var(--success)]/5">
+                <div class="font-bold text-[var(--success)] mb-1">Ventajas</div>
+                <p class="text-sm">${escapeHtml(opt.pros)}</p>
+              </div>
+              <div class="p-3 rounded-lg border border-[var(--warning)]/30 bg-[var(--warning)]/5">
+                <div class="font-bold text-[var(--warning)] mb-1">Trade-offs / Costos</div>
+                <p class="text-sm">${escapeHtml(opt.cons)}</p>
+              </div>
+            </div>
+
+            <div class="grid lg:grid-cols-2 gap-4">
+              <div class="space-y-1.5">
+                <div class="text-xs font-semibold text-[var(--muted-foreground)]">Ejemplo Concreto de la Solución (${opt.key})</div>
+                <pre class="p-3 rounded-lg border border-[var(--border)] bg-[var(--background)] whitespace-pre-wrap">${escapeHtml(opt.concreteExample)}</pre>
+              </div>
+              <div class="space-y-1.5">
+                <div class="text-xs font-semibold text-[var(--muted-foreground)]">Ejemplo en Código Go 1.23 (${opt.key})</div>
+                <pre class="p-3 rounded-lg border border-[var(--border)] bg-[var(--background)]">${escapeHtml(opt.code)}</pre>
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+
+      renderInteractiveSimulator();
+    }
+
+    function renderInteractiveSimulator() {
+      const container = document.getElementById('sim-section');
+      if (activeDecision === 0) {
+        container.innerHTML = `
+          <div class="flex flex-col md:flex-row md:items-center justify-between gap-2 border-b border-[var(--border)] pb-3">
+            <div>
+              <h3 class="text-sm font-bold">Simulador Interactivo: Explosión Combinatoria y Poda de Constraints</h3>
+              <p class="text-xs text-[var(--muted-foreground)]">Probá cuántos valores por eje y cómo la poda de <code>$ema_fast &lt; $ema_slow</code> y el límite <code>max_combinations</code> protegen el pool.</p>
+            </div>
+          </div>
+          <div class="grid md:grid-cols-4 gap-4 text-xs">
+            <label class="space-y-1">
+              <span>Valores <code>ema_fast</code>: <strong id="v-fast">5</strong></span>
+              <input id="s-fast" type="range" min="2" max="15" value="5" class="w-full accent-[var(--primary)]" oninput="updateGridSim()">
+            </label>
+            <label class="space-y-1">
+              <span>Valores <code>ema_slow</code>: <strong id="v-slow">6</strong></span>
+              <input id="s-slow" type="range" min="2" max="15" value="6" class="w-full accent-[var(--primary)]" oninput="updateGridSim()">
+            </label>
+            <label class="space-y-1">
+              <span>Valores <code>rsi_period</code>: <strong id="v-rsi">5</strong></span>
+              <input id="s-rsi" type="range" min="1" max="12" value="5" class="w-full accent-[var(--primary)]" oninput="updateGridSim()">
+            </label>
+            <label class="space-y-1">
+              <span>Valores <code>sl_pct × tp_pct</code>: <strong id="v-risk">9</strong></span>
+              <input id="s-risk" type="range" min="1" max="25" value="9" class="w-full accent-[var(--primary)]" oninput="updateGridSim()">
+            </label>
+          </div>
+          <div id="grid-sim-out" class="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs"></div>
+        `;
+        updateGridSim();
+      } else if (activeDecision === 2) {
+        container.innerHTML = `
+          <div class="border-b border-[var(--border)] pb-3">
+            <h3 class="text-sm font-bold">Simulador Interactivo: Presión de RAM (Ledger 42 MB vs Acotado) en 5 años de 1m</h3>
+            <p class="text-xs text-[var(--muted-foreground)]">Calculá la diferencia real en memoria entre prealocar <code>minutes/4</code> (hoy en <code>loop.go</code>) vs reutilizar buffers en 12 workers.</p>
+          </div>
+          <div class="grid md:grid-cols-3 gap-4 text-xs">
+            <label class="space-y-1">
+              <span>Años de datos 1m: <strong id="m-years">5</strong> años</span>
+              <input id="s-years" type="range" min="1" max="8" value="5" class="w-full accent-[var(--primary)]" oninput="updateMemSim()">
+            </label>
+            <label class="space-y-1">
+              <span>Workers (hilos): <strong id="m-workers">12</strong></span>
+              <input id="s-workers" type="range" min="1" max="16" value="12" class="w-full accent-[var(--primary)]" oninput="updateMemSim()">
+            </label>
+            <label class="space-y-1">
+              <span>Celdas en el Sweep: <strong id="m-cells">1000</strong></span>
+              <input id="s-cells" type="range" min="100" max="5000" step="100" value="1000" class="w-full accent-[var(--primary)]" oninput="updateMemSim()">
+            </label>
+          </div>
+          <div id="mem-sim-out" class="grid md:grid-cols-3 gap-3 text-xs"></div>
+        `;
+        updateMemSim();
+      } else if (activeDecision === 4) {
+        container.innerHTML = `
+          <div class="flex flex-col md:flex-row md:items-center justify-between gap-2 border-b border-[var(--border)] pb-3">
+            <div>
+              <h3 class="text-sm font-bold">Visualizador Interactivo: Pico Aislado vs Meseta Robusta (Invariante 7)</h3>
+              <p class="text-xs text-[var(--muted-foreground)]">Compará qué celda elige un optimizador ingenuo (Max Calmar) vs el algoritmo de Meseta (Mediana Ortogonal, excluyendo esquinas).</p>
+            </div>
+            <label class="text-xs flex items-center gap-2">
+              <input type="checkbox" id="inert-toggle" onchange="renderPlateauGrid()" class="accent-[var(--primary)]" />
+              <span>Simular eje vertical inerte (clones)</span>
+            </label>
+          </div>
+          <div id="plateau-viz" class="grid md:grid-cols-2 gap-4 items-center"></div>
+        `;
+        renderPlateauGrid();
+      } else if (activeDecision === 1) {
+        container.innerHTML = `
+          <div class="border-b border-[var(--border)] pb-3">
+            <h3 class="text-sm font-bold">Esquema Visual: Walk-Forward (Rolling / Anchored) + Warmup + Sello Holdout</h3>
+            <p class="text-xs text-[var(--muted-foreground)]">El tramo de Warmup alimenta los indicadores antes de <code>EvalStartMs</code>, pero ninguna orden se contabiliza fuera de la ventana ni cruza <code>holdout.cutoff</code>.</p>
+          </div>
+          <div class="space-y-2 text-xs font-mono">
+            <div class="grid grid-cols-12 gap-1 items-center">
+              <span class="col-span-2 text-[var(--muted-foreground)]">Fold 1</span>
+              <div class="col-span-1 rounded px-2 py-1.5 text-center bg-[var(--warning)]/20 border border-[var(--warning)]/40">Warmup</div>
+              <div class="col-span-4 rounded px-2 py-1.5 text-center bg-[var(--chart-1)]/20 border border-[var(--chart-1)]/50">IS (Train 12m)</div>
+              <div class="col-span-2 rounded px-2 py-1.5 text-center bg-[var(--chart-2)]/25 border border-[var(--chart-2)]/60">OOS (6m)</div>
+              <div class="col-span-3 rounded px-2 py-1.5 text-center bg-[var(--error)]/15 border border-[var(--error)]/40 text-[var(--error)]">HOLDOUT SELLADO</div>
+            </div>
+            <div class="grid grid-cols-12 gap-1 items-center">
+              <span class="col-span-2 text-[var(--muted-foreground)]">Fold 2 (Roll)</span>
+              <div class="col-span-2"></div>
+              <div class="col-span-1 rounded px-2 py-1.5 text-center bg-[var(--warning)]/20 border border-[var(--warning)]/40">Warmup</div>
+              <div class="col-span-4 rounded px-2 py-1.5 text-center bg-[var(--chart-1)]/20 border border-[var(--chart-1)]/50">IS (Train 12m)</div>
+              <div class="col-span-2 rounded px-2 py-1.5 text-center bg-[var(--chart-2)]/25 border border-[var(--chart-2)]/60">OOS (6m)</div>
+              <div class="col-span-1 rounded px-2 py-1.5 text-center bg-[var(--error)]/15 border border-[var(--error)]/40 text-[var(--error)]">HOLD</div>
+            </div>
+          </div>
+        `;
+      } else {
+        container.innerHTML = `
+          <div class="border-b border-[var(--border)] pb-3">
+            <h3 class="text-sm font-bold">Flujo de Datos Contables: De Ledger 64B (Invariante 3) a RunMetrics</h3>
+            <p class="text-xs text-[var(--muted-foreground)]">Cómo se combinan los 3 recolectores sin romper Zero-Alloc en el loop.</p>
+          </div>
+          <div class="grid md:grid-cols-3 gap-3 text-xs">
+            <div class="p-3 rounded-lg border border-[var(--border)] bg-[var(--content)]">
+              <div class="font-bold">1. DrawdownTracker (24B)</div>
+              <p class="text-[var(--muted-foreground)] mt-1">Entrega <code>MaxDrawdownPct</code> intra-vela 1m topado al Stop Loss.</p>
+            </div>
+            <div class="p-3 rounded-lg border border-[var(--border)] bg-[var(--content)]">
+              <div class="font-bold">2. EquitySampler (1h / 1d)</div>
+              <p class="text-[var(--muted-foreground)] mt-1">Al descontar <code>AccruedFeesNetUSDT</code> por bucket diario UTC produce CAGR, Sharpe, Sortino y TimingExcess.</p>
+            </div>
+            <div class="p-3 rounded-lg border border-[var(--border)] bg-[var(--content)]">
+              <div class="font-bold">3. Ciclo de Trades (Journal)</div>
+              <p class="text-[var(--muted-foreground)] mt-1">Agrupa desde <code>LockMargin</code> hasta <code>LockedMargin == 0</code> (uniendo StagedTP + funding + fees) -> Profit Factor y Expectancy reales.</p>
+            </div>
+          </div>
+        `;
+      }
+    }
+
+    function updateGridSim() {
+      const f = +document.getElementById('s-fast').value;
+      const s = +document.getElementById('s-slow').value;
+      const r = +document.getElementById('s-rsi').value;
+      const k = +document.getElementById('s-risk').value;
+      document.getElementById('v-fast').textContent = f;
+      document.getElementById('v-slow').textContent = s;
+      document.getElementById('v-rsi').textContent = r;
+      document.getElementById('v-risk').textContent = k;
+
+      const brute = f * s * r * k;
+      // Approximate pruning when ema_fast < ema_slow on evenly spaced grids
+      let validPairs = 0;
+      for (let i = 0; i < f; i++) {
+        for (let j = 0; j < s; j++) {
+          const fastVal = 5 + i * 5;
+          const slowVal = 15 + j * 10;
+          if (fastVal < slowVal) validPairs++;
+        }
+      }
+      const pruned = validPairs * r * k;
+      const limit = 10000;
+      const status = pruned > limit ? 'BLOQUEADA (> 10.000)' : 'ACEPTADA';
+      const statusColor = pruned > limit ? 'text-[var(--error)]' : 'text-[var(--success)]';
+
+      document.getElementById('grid-sim-out').innerHTML = `
+        <div class="p-3 rounded-lg border border-[var(--border)] bg-[var(--content)]">
+          <div class="text-[var(--muted-foreground)]">Producto Bruto</div>
+          <div class="text-lg font-bold font-mono mt-1">${brute.toLocaleString()}</div>
+        </div>
+        <div class="p-3 rounded-lg border border-[var(--border)] bg-[var(--content)]">
+          <div class="text-[var(--muted-foreground)]">Tras Poda ($ema_fast &lt; $ema_slow)</div>
+          <div class="text-lg font-bold font-mono mt-1">${pruned.toLocaleString()}</div>
+        </div>
+        <div class="p-3 rounded-lg border border-[var(--border)] bg-[var(--content)]">
+          <div class="text-[var(--muted-foreground)]">Ahorro de Corridas</div>
+          <div class="text-lg font-bold font-mono mt-1">${brute > 0 ? Math.round((1 - pruned / brute) * 100) : 0}%</div>
+        </div>
+        <div class="p-3 rounded-lg border border-[var(--border)] bg-[var(--content)]">
+          <div class="text-[var(--muted-foreground)]">Tope (10.000)</div>
+          <div class="text-sm font-bold mt-1.5 ${statusColor}">${status}</div>
+        </div>
+      `;
+    }
+
+    function updateMemSim() {
+      const years = +document.getElementById('s-years').value;
+      const workers = +document.getElementById('s-workers').value;
+      const cells = +document.getElementById('s-cells').value;
+      document.getElementById('m-years').textContent = years;
+      document.getElementById('m-workers').textContent = workers;
+      document.getElementById('m-cells').textContent = cells;
+
+      const minutes = years * 525600;
+      const perLedgerMB = (minutes / 4 * 64) / (1024 * 1024);
+      const totalChurnGB = (perLedgerMB * cells) / 1024;
+      const concurrentNaiveMB = perLedgerMB * workers;
+      const pooledMB = (2048 * 64 * workers) / (1024 * 1024);
+
+      document.getElementById('mem-sim-out').innerHTML = `
+        <div class="p-3 rounded-lg border border-[var(--error)]/40 bg-[var(--error)]/5">
+          <div class="text-[var(--muted-foreground)]">RAM simultánea actual (${workers} workers)</div>
+          <div class="text-lg font-bold font-mono mt-1 text-[var(--error)]">${concurrentNaiveMB.toFixed(0)} MB</div>
+          <div class="text-[11px] text-[var(--muted-foreground)]">${perLedgerMB.toFixed(1)} MB por corrida (minutes/4)</div>
+        </div>
+        <div class="p-3 rounded-lg border border-[var(--error)]/40 bg-[var(--error)]/5">
+          <div class="text-[var(--muted-foreground)]">Heap Churn acumulado (${cells} corridas)</div>
+          <div class="text-lg font-bold font-mono mt-1 text-[var(--error)]">${totalChurnGB.toFixed(1)} GB</div>
+          <div class="text-[11px] text-[var(--muted-foreground)]">Presión innecesaria sobre GC</div>
+        </div>
+        <div class="p-3 rounded-lg border border-[var(--success)]/40 bg-[var(--success)]/5">
+          <div class="text-[var(--muted-foreground)]">Con Ledger acotado + Reset() por worker</div>
+          <div class="text-lg font-bold font-mono mt-1 text-[var(--success)]">${pooledMB.toFixed(2)} MB</div>
+          <div class="text-[11px] text-[var(--muted-foreground)]">2.048 entries iniciales reutilizables</div>
+        </div>
+      `;
+    }
+
+    function renderPlateauGrid() {
+      const inert = document.getElementById('inert-toggle')?.checked;
+      // 4x4 Calmar matrix: (0,3) has an isolated peak 4.10; (2,1) is plateau center 1.85
+      const matrix = inert
+        ? [
+            [0.30, 0.40, 1.50, 4.10],
+            [0.30, 0.40, 1.50, 4.10],
+            [0.30, 0.40, 1.50, 4.10],
+            [0.30, 0.40, 1.50, 4.10]
+          ]
+        : [
+            [0.20, 0.10, -0.20, 4.10],
+            [0.80, 1.65, 1.72, -0.30],
+            [1.60, 1.85, 1.80, 0.40],
+            [1.40, 1.70, 1.68, 0.20]
+          ];
+
+      const emaVals = [5, 9, 13, 21];
+      const rsiVals = [20, 25, 30, 35];
+
+      let bestPeak = { r: 0, c: 3, val: matrix[0][3] };
+      let bestMed = { r: -1, c: -1, val: -999 };
+
+      const medians = matrix.map((row, r) => row.map((val, c) => {
+        const isCorner = (r === 0 || r === 3) && (c === 0 || c === 3);
+        if (isCorner) return null;
+        const vals = [val];
+        // orthogonal neighbors; if inert, skip vertical (row) axis
+        if (!inert) {
+          if (r > 0) vals.push(matrix[r - 1][c]);
+          if (r < 3) vals.push(matrix[r + 1][c]);
+        }
+        if (c > 0) vals.push(matrix[r][c - 1]);
+        if (c < 3) vals.push(matrix[r][c + 1]);
+        vals.sort((a, b) => a - b);
+        const mid = Math.floor(vals.length / 2);
+        const med = vals.length % 2 !== 0 ? vals[mid] : (vals[mid - 1] + vals[mid]) / 2;
+        if (med > bestMed.val) bestMed = { r, c, val: med };
+        return med;
+      }));
+
+      let table = `<div class="overflow-x-auto"><table class="w-full text-center text-xs font-mono border-collapse">
+        <thead><tr><th class="p-1.5 text-[var(--muted-foreground)]">RSI \\ EMA</th>${emaVals.map(v => `<th class="p-1.5">${v}</th>`).join('')}</tr></thead><tbody>`;
+      for (let r = 0; r < 4; r++) {
+        table += `<tr><td class="p-1.5 font-bold">${rsiVals[r]}</td>`;
+        for (let c = 0; c < 4; c++) {
+          const v = matrix[r][c];
+          const isPeak = r === bestPeak.r && c === bestPeak.c;
+          const isCenter = r === bestMed.r && c === bestMed.c;
+          let cls = 'border border-[var(--border)] bg-[var(--content)]';
+          if (isCenter) cls = 'border-2 border-[var(--success)] bg-[var(--success)]/20 font-bold';
+          else if (isPeak) cls = 'border-2 border-[var(--error)] bg-[var(--error)]/15';
+          table += `<td class="p-2 rounded ${cls}"><div>${v.toFixed(2)}</div><div class="text-[10px] text-[var(--muted-foreground)]">${medians[r][c] === null ? 'esquina' : 'med ' + medians[r][c].toFixed(2)}</div></td>`;
+        }
+        table += `</tr>`;
+      }
+      table += `</tbody></table></div>`;
+
+      const summary = `
+        <div class="space-y-2.5 text-xs">
+          <div class="p-3 rounded-lg border border-[var(--error)]/40 bg-[var(--error)]/5">
+            <div class="font-bold text-[var(--error)]">Optimizador Ingenuo (Pico Máximo)</div>
+            <p class="mt-1">Elige <code>EMA=21, RSI=20</code> con Calmar <strong>4.10</strong> (esquina con vecinas negativas/inestables -> sobreajuste).</p>
+          </div>
+          <div class="p-3 rounded-lg border border-[var(--success)]/40 bg-[var(--success)]/5">
+            <div class="font-bold text-[var(--success)]">Selector por Meseta (Invariante 7)</div>
+            <p class="mt-1">${inert
+              ? 'Detectó el eje RSI como <strong>inerte</strong> (clones verticales), lo excluyó de <code>counting_neighbors</code> y midió solo sobre el eje horizontal.'
+              : `Elige <code>EMA=${emaVals[bestMed.c]}, RSI=${rsiVals[bestMed.r]}</code> con mediana vecinal <strong>${bestMed.val.toFixed(2)}</strong> y todas las vecinas sólidas.`
+            }</p>
+          </div>
+        </div>
+      `;
+
+      document.getElementById('plateau-viz').innerHTML = table + summary;
+    }
+
+    render();
+  </script>
+</body>
+</html>

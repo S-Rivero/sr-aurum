@@ -1,0 +1,359 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Conclusiones Co-Diseño Fase 3 (sr-aurum)</title>
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <style>
+    pre, code { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+    pre { font-size: 12px; line-height: 1.45; overflow-x: auto; }
+  </style>
+</head>
+<body class="bg-[var(--background)] text-[var(--foreground)] antialiased p-4 md:p-6">
+  <div class="max-w-6xl mx-auto space-y-6">
+
+    <!-- Header & Status Board -->
+    <header class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-5 space-y-4">
+      <div class="flex flex-col md:flex-row md:items-center justify-between gap-2">
+        <div>
+          <div class="text-xs uppercase tracking-wider text-[var(--muted-foreground)] font-semibold">sr-aurum · Fase 3: Research y Sweeper</div>
+          <h1 class="text-xl font-bold mt-1">Bitácora Viva de Decisiones de Co-Diseño</h1>
+        </div>
+        <div class="text-xs text-[var(--muted-foreground)]">Se irá actualizando conforme cerremos D4 y D5</div>
+      </div>
+
+      <div class="grid grid-cols-2 md:grid-cols-5 gap-2.5 text-xs">
+        <div class="p-3 rounded-lg border border-[var(--success)]/50 bg-[var(--success)]/10">
+          <div class="flex items-center justify-between font-bold">
+            <span>D1 · Grilla YAML</span>
+            <span class="px-1.5 py-0.5 rounded bg-[var(--success)]/20 text-[var(--success)] text-[10px]">ACORDADA</span>
+          </div>
+          <div class="text-[var(--muted-foreground)] mt-1">YAML dedicado, rango struct, filtros y Dry-Run.</div>
+        </div>
+        <div class="p-3 rounded-lg border border-[var(--success)]/50 bg-[var(--success)]/10">
+          <div class="flex items-center justify-between font-bold">
+            <span>D2 · IS/OOS &amp; WFO</span>
+            <span class="px-1.5 py-0.5 rounded bg-[var(--success)]/20 text-[var(--success)] text-[10px]">ACORDADA (2A)</span>
+          </div>
+          <div class="text-[var(--muted-foreground)] mt-1">Holdout YAML + FIXED/ROLLING/ANCHORED + EvalStartMs limpio.</div>
+        </div>
+        <div class="p-3 rounded-lg border border-[var(--success)]/50 bg-[var(--success)]/10">
+          <div class="flex items-center justify-between font-bold">
+            <span>D3 · Pool &amp; RAM</span>
+            <span class="px-1.5 py-0.5 rounded bg-[var(--success)]/20 text-[var(--success)] text-[10px]">ACORDADA</span>
+          </div>
+          <div class="text-[var(--muted-foreground)] mt-1">Zero-Copy, streaming, LRU 512 MiB y Ledger acotado.</div>
+        </div>
+        <div class="p-3 rounded-lg border border-[var(--success)]/50 bg-[var(--success)]/10">
+          <div class="flex items-center justify-between font-bold">
+            <span>D4 · Métricas</span>
+            <span class="px-1.5 py-0.5 rounded bg-[var(--success)]/20 text-[var(--success)] text-[10px]">ACORDADA (4A)</span>
+          </div>
+          <div class="text-[var(--muted-foreground)] mt-1">Suite 4A, NetEquity y clasificación Bull/Bear/Lateral.</div>
+        </div>
+        <div class="p-3 rounded-lg border border-[var(--success)]/50 bg-[var(--success)]/10">
+          <div class="flex items-center justify-between font-bold">
+            <span>D5 · Mesetas</span>
+            <span class="px-1.5 py-0.5 rounded bg-[var(--success)]/20 text-[var(--success)] text-[10px]">ACORDADA (5A)</span>
+          </div>
+          <div class="text-[var(--muted-foreground)] mt-1">Meseta ortogonal, sin filtro WinRate/min_trades rígido, perfiles y CLI.</div>
+        </div>
+      </div>
+    </header>
+
+    <!-- D1: Acordada -->
+    <section class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-5 space-y-4">
+      <div class="flex items-center justify-between border-b border-[var(--border)] pb-3">
+        <div>
+          <span class="text-xs font-mono px-2 py-0.5 rounded bg-[var(--success)]/15 text-[var(--success)] font-bold">DECISIÓN 1 · ACORDADA</span>
+          <h2 class="text-lg font-bold mt-1">Grilla de Parámetros, YAML Dedicado, Filtros y Dry-Run</h2>
+        </div>
+      </div>
+
+      <div class="grid md:grid-cols-2 gap-4 text-sm">
+        <div class="space-y-3">
+          <div class="p-3.5 rounded-lg border border-[var(--border)] bg-[var(--content)] space-y-1.5">
+            <div class="font-bold text-xs uppercase tracking-wider text-[var(--primary)]">Qué se acordó</div>
+            <ul class="list-disc pl-5 space-y-1 text-xs leading-relaxed">
+              <li><strong>YAML propio del Sweep:</strong> vive separado en <code>config/research/sweeps/&lt;id&gt;.yaml</code> y referencia a <code>profile_ref</code> + <code>sleeve_id</code>. No ensucia el perfil operativo.</li>
+              <li><strong>3 formatos inequívocos por parámetro:</strong>
+                <ul class="list-circle pl-4 mt-1 space-y-0.5">
+                  <li><em>Fijo:</em> <code>ema_fast: 9</code></li>
+                  <li><em>Lista explícita (<code>!!seq</code>):</em> <code>ema_slow: [30, 50, 100]</code></li>
+                  <li><em>Rango como struct (<code>!!map</code>):</em> <code>{min: 3, max: 27, step: 3}</code> o <code>{min: "0.05", max: "1.00", step: "0.05"}</code>.</li>
+                </ul>
+              </li>
+              <li><strong>Regla de comillas (<code>!!str</code>):</strong> decimales, tasas, timeframes, IDs y fechas van con comillas; enteros redondos (<code>int</code>) y booleanos van sin comillas.</li>
+              <li><strong>Dos capas de reglas:</strong> validaciones duras (fallan al cargar) + filtros relacionales (<code>constraints</code> de la plantilla + <code>filters:</code> del sweep como <code>ratio_gte</code>, <code>diff_gte</code>, <code>eq/neq</code>).</li>
+              <li><strong>Dry-Run obligatorio antes de correr:</strong> muestra <code>Brutas | Filtradas | Válidas</code>, chequea <code>max_combinations</code> (default <code>10.000</code>), lista los <strong>indicadores únicos por TF</strong> y estima la <strong>RAM total</strong>.</li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="space-y-1.5">
+          <div class="text-xs font-semibold text-[var(--muted-foreground)]">Ejemplo de YAML de Sweep acordado</div>
+          <pre class="p-3.5 rounded-lg border border-[var(--border)] bg-[var(--background)]">sweep_id: "swp_00000001"
+profile_ref: "usr_00000001/prof_00000001"
+sleeve_id: "slv_00000001"
+max_combinations: 10000
+on_constraint_violation: "skip" # "error" | "skip"
+
+params:
+  tf_fast:    "1h"
+  tf_slow:    "4h"
+  rsi_period: {min: 3, max: 27, step: 3}
+  ema_fast:   9
+  ema_slow:   [30, 50, 100]
+  tp_pct:     {min: "0.05", max: "1.00", step: "0.05"}
+  sl_pct:     "0.05"
+
+filters:
+  - {left: "$tp_pct",   op: "ratio_gte", right: "$sl_pct", factor: "1.5"}
+  - {left: "$ema_slow", op: "diff_gte",  right: "$ema_fast", min_diff: 15}</pre>
+        </div>
+      </div>
+    </section>
+
+    <!-- D2: Acordada -->
+    <section class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-5 space-y-4">
+      <div class="border-b border-[var(--border)] pb-3">
+        <span class="text-xs font-mono px-2 py-0.5 rounded bg-[var(--success)]/15 text-[var(--success)] font-bold">DECISIÓN 2 · ACORDADA (OPCIÓN 2A)</span>
+        <h2 class="text-lg font-bold mt-1">Holdout YAML + Partición IS/OOS y Walk-Forward por Trozos Independientes</h2>
+        <p class="text-xs text-[var(--muted-foreground)] mt-1">
+          Cada fold arranca con <code>InitialCapital</code> limpio en <code>EvalStartMs</code> (sin arrastrar ganancias/pérdidas previas), exponiendo el % real de cada régimen sin maquillarlo.
+        </p>
+      </div>
+
+      <div class="grid md:grid-cols-3 gap-3 text-xs">
+        <button onclick="setWFO('FIXED_SPLIT')" id="btn-FIXED_SPLIT" class="p-3 rounded-lg border text-left transition">
+          <div class="font-bold">1. FIXED_SPLIT (Corte único)</div>
+          <div class="text-[var(--muted-foreground)] mt-1">Un solo tramo para buscar (IS) y un solo tramo posterior para validar (OOS).</div>
+        </button>
+        <button onclick="setWFO('ROLLING')" id="btn-ROLLING" class="p-3 rounded-lg border text-left transition">
+          <div class="font-bold">2. ROLLING (Ventana deslizante)</div>
+          <div class="text-[var(--muted-foreground)] mt-1">Entrena 12m y valida 6m, avanzando paso a paso para probar distintos años/regímenes.</div>
+        </button>
+        <button onclick="setWFO('ANCHORED')" id="btn-ANCHORED" class="p-3 rounded-lg border text-left transition">
+          <div class="font-bold">3. ANCHORED (Inicio anclado)</div>
+          <div class="text-[var(--muted-foreground)] mt-1">Entrena siempre desde 2020-01 acumulando historia y valida cada 6m hacia adelante.</div>
+        </button>
+      </div>
+
+      <div id="wfo-diagram" class="space-y-3 bg-[var(--content)] p-4 rounded-xl border border-[var(--border)]"></div>
+    </section>
+
+    <!-- D3: Acordada -->
+    <section class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-5 space-y-4">
+      <div class="border-b border-[var(--border)] pb-3">
+        <span class="text-xs font-mono px-2 py-0.5 rounded bg-[var(--success)]/15 text-[var(--success)] font-bold">DECISIÓN 3 · ACORDADA</span>
+        <h2 class="text-lg font-bold mt-1">Worker Pool (12 hilos), Streaming, Cache LRU (512 MiB) y Ledger Acotado</h2>
+      </div>
+
+      <div class="grid md:grid-cols-2 gap-4 text-xs">
+        <div class="space-y-2.5">
+          <div class="p-3 rounded-lg border border-[var(--border)] bg-[var(--content)]">
+            <div class="font-bold">1. Velas Read-Only (Zero-Copy) + Streaming al vuelo</div>
+            <p class="text-[var(--muted-foreground)] mt-1">Las velas <code>1m</code>, TFs resampleados y <code>FundingEvents</code> se cargan 1 vez en RAM y los 12 hilos los leen sin copia. El generador ordena <strong>indicadores afuera y riesgo/salidas adentro</strong>; cada worker instancia 1 corrida a la vez y la descarta.</p>
+          </div>
+          <div class="p-3 rounded-lg border border-[var(--border)] bg-[var(--content)]">
+            <div class="font-bold">2. FeatureCache con Singleflight + LRU por Bytes (cupo configurable)</div>
+            <p class="text-[var(--muted-foreground)] mt-1">Turno único por firma <code>(TF, Kind, Params)</code>: si 2 hilos piden la misma serie a la vez, uno calcula y el otro espera su canal <code>ready</code>. La lista LRU (<code>container/list</code> + <code>map</code>) arranca en <code>0 bytes</code> (lazy) y recién desaloja si supera <code>feature_cache_max_mb</code> (ej. <code>1024 MiB</code> local / <code>256–512 MiB</code> VPS), con aviso en el Dry-Run si las series únicas exceden el cupo. <strong>Requisito:</strong> documentar en detalle esta mecánica LRU tanto en <code>FASE_3_RESEARCH_DISENO.md</code> como en los comentarios del código Go.</p>
+          </div>
+          <div class="p-3 rounded-lg border border-[var(--border)] bg-[var(--content)]">
+            <div class="font-bold">3. Ledger Acotado (<code>2.048</code> asientos = 128 KiB) + <code>Reset()</code></div>
+            <p class="text-[var(--muted-foreground)] mt-1">Reemplaza la prealocación de <code>minutes/4</code> (~40 MiB en 5 años 1m). Crece automáticamente con <code>append</code> si hay más de 2.048 eventos (sin perder Invariante 3) y cada worker reutiliza su buffer entre corridas.</p>
+          </div>
+        </div>
+
+        <div class="p-3.5 rounded-lg border border-[var(--border)] bg-[var(--content)] space-y-2">
+          <div class="font-bold text-[var(--primary)]">Capacidad real del LRU de 512 MiB (sobre 5 años = 1.826 días)</div>
+          <p class="text-[var(--muted-foreground)]">El tamaño de cada serie <code>[]float64</code> es igual para todos los indicadores (<code>RSI</code>, <code>EMA</code>, <code>PSAR</code>, etc.): solo depende de <code>barras × 8 bytes</code> del Timeframe.</p>
+          <table class="w-full text-left font-mono border-collapse mt-1">
+            <thead>
+              <tr class="border-b border-[var(--border)] text-[var(--muted-foreground)]">
+                <th class="py-1">Timeframe</th>
+                <th class="py-1 text-right">Barras (5 años)</th>
+                <th class="py-1 text-right">Peso / serie</th>
+                <th class="py-1 text-right">Series en 512 MiB</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr class="border-b border-[var(--border)]/40"><td class="py-1">1d</td><td class="text-right">1.826</td><td class="text-right">14,3 KiB</td><td class="text-right font-bold">~36.700</td></tr>
+              <tr class="border-b border-[var(--border)]/40"><td class="py-1">4h</td><td class="text-right">10.956</td><td class="text-right">85,6 KiB</td><td class="text-right font-bold">~6.125</td></tr>
+              <tr class="border-b border-[var(--border)]/40"><td class="py-1">1h</td><td class="text-right">43.824</td><td class="text-right">342,4 KiB</td><td class="text-right font-bold">~1.531</td></tr>
+              <tr class="border-b border-[var(--border)]/40"><td class="py-1">15m</td><td class="text-right">175.296</td><td class="text-right">1,34 MiB</td><td class="text-right font-bold">~382</td></tr>
+              <tr><td class="py-1">1m</td><td class="text-right">2.629.440</td><td class="text-right">20,06 MiB</td><td class="text-right font-bold text-[var(--warning)]">~25</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- D4: Acordada -->
+    <section class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-5 space-y-4">
+      <div class="border-b border-[var(--border)] pb-3">
+        <span class="text-xs font-mono px-2 py-0.5 rounded bg-[var(--success)]/15 text-[var(--success)] font-bold">DECISIÓN 4 · ACORDADA (OPCIÓN 4A)</span>
+        <h2 class="text-lg font-bold mt-1">Métricas Estadísticas, NetEquity, Ciclo de Trades y Análisis por Régimen</h2>
+      </div>
+
+      <div class="grid md:grid-cols-2 gap-4 text-xs">
+        <div class="p-3.5 rounded-lg border border-[var(--border)] bg-[var(--content)] space-y-2">
+          <div class="font-bold text-[var(--primary)] uppercase tracking-wider">Contrato Acordado (4A)</div>
+          <ul class="list-disc pl-4 space-y-1 leading-relaxed">
+            <li><strong>Mismo Ledger en Sweep, Backtest y Vivo (Invariante 6):</strong> <code>AvailableCash</code> no se altera distinto en sweeps. El <code>EquitySampler</code> / evaluador reporta <code>NetEquity = AvailableCash + LockedMargin + unrealizedPnL - AccruedFeesNetUSDT</code>, manteniendo paridad bit a bit y <code>ConciliateBNB</code> post-corrida.</li>
+            <li><strong>Retorno, Drawdown y Ratios:</strong> <code>CAGR</code> (365,25d), <code>MaxDDIntraVela</code> (<code>DrawdownTracker</code>) + <code>MaxDDCurva</code>, <code>Sharpe</code> y <code>Sortino</code> sobre retornos diarios UTC (365/252, <code>ddof=1</code>, MAR=0), <code>Calmar = CAGR / MaxDDIntraVela</code>.</li>
+            <li><strong>Ciclo completo de trade:</strong> agrupa desde <code>LockMargin</code> hasta <code>LockedMargin == 0</code> (uniendo <code>StagedTP</code>, fees BNB y funding): <code>TotalTrades</code>, <code>WinRate</code>, <code>ProfitFactor</code>, <code>ExpectancyUSDT</code>, <code>Payoff</code>, <code>MaxLosingStreak</code>.</li>
+            <li><strong>Deflactor B&amp;H:</strong> <code>BuyAndHoldCAGR</code>, <code>ExcessCAGR</code>, <code>TimingExcess</code> y <code>DeflatedSharpe</code> informativo.</li>
+          </ul>
+        </div>
+
+        <div class="p-3.5 rounded-lg border-2 border-[var(--warning)]/70 bg-[var(--warning)]/10 space-y-2">
+          <div class="flex items-center gap-2">
+            <span class="px-2 py-0.5 rounded bg-[var(--warning)]/25 text-[var(--warning)] font-bold uppercase text-[10px]">VITAL · NUEVO REQUISITO DEL PLAN</span>
+          </div>
+          <div class="font-bold text-sm">Clasificación y Reporte por Régimen de Mercado (2A + 4A)</div>
+          <p class="leading-relaxed">
+            Cada fold independiente de <strong>2A</strong> se etiqueta automáticamente según el <code>BuyAndHoldCAGR</code> del activo en esa ventana (causal, sin look-ahead):
+          </p>
+          <ul class="list-disc pl-4 space-y-0.5">
+            <li><strong>Bull Market:</strong> ej. <code>B&amp;H CAGR &gt; +20%</code></li>
+            <li><strong>Bear Market:</strong> ej. <code>B&amp;H CAGR &lt; -20%</code></li>
+            <li><strong>Lateral / Rango:</strong> entre <code>-20%</code> y <code>+20%</code></li>
+          </ul>
+          <p class="text-[var(--muted-foreground)] leading-relaxed">
+            Permite ver si una estrategia protege capital en Bear (ej. BTC <code>-65%</code> vs estrategia <code>-4%</code> → <code>ExcessCAGR = +61%</code>) o en qué régimen rinde mejor cada familia para armar carteras complementarias.
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <!-- D5: Acordada -->
+    <section class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-5 space-y-4">
+      <div class="border-b border-[var(--border)] pb-3">
+        <span class="text-xs font-mono px-2 py-0.5 rounded bg-[var(--success)]/15 text-[var(--success)] font-bold">DECISIÓN 5 · ACORDADA (OPCIÓN 5A AJUSTADA)</span>
+        <h2 class="text-lg font-bold mt-1">Mesetas Paramétricas (Invariante 7), Identificación de Perfiles y CLI <code>cmd/sweep</code></h2>
+      </div>
+
+      <div class="grid md:grid-cols-2 gap-4 text-xs">
+        <div class="p-3.5 rounded-lg border border-[var(--border)] bg-[var(--content)] space-y-2">
+          <div class="font-bold text-[var(--primary)] uppercase tracking-wider">Reglas de Meseta Acordadas</div>
+          <ul class="list-disc pl-4 space-y-1 leading-relaxed">
+            <li><strong>Vecindad ortogonal (±1 paso) + Mediana vecinal:</strong> evalúa arriba/abajo/izquierda/derecha sin diagonales, exige estabilidad mínima (<code>plateau_fraction</code>) y rankea por <strong>mediana</strong> (no máximo ni promedio).</li>
+            <li><strong>Ejes inertes + esquinas configurables:</strong> detecta ejes inertes por <code>TradesHash</code> y los excluye de las vecinas que cuentan; <code>reject_corners</code> configurable (default opcional).</li>
+            <li><strong>Sin filtros rígidos que maten estrategias lentas o asimétricas:</strong> <code>min_trades</code> opcional (default <code>0</code> o <code>1</code>, nunca <code>30</code> impuesto), <strong>cero filtro por <code>WinRate</code></strong>, y valuación MTM al cierre de ventana para estrategias tipo <em>Buy &amp; Hold condicional</em> / DCA lento.</li>
+            <li><strong>Métrica objetivo elegible (<code>target_metric</code>):</strong> <code>calmar</code>, <code>sortino</code> (ideal para bajo WinRate + alto Payoff), <code>sharpe</code>, <code>excess_cagr</code> o <code>profit_factor</code>.</li>
+            <li><strong>CLI <code>cmd/sweep</code>:</strong> subcomandos <code>plan</code> (Dry-Run) y <code>run</code> (exporta tabla completa en CSV y mesetas + régimen en JSON).</li>
+          </ul>
+        </div>
+
+        <div class="p-3.5 rounded-lg border border-[var(--primary)]/40 bg-[var(--primary)]/5 space-y-2">
+          <div class="font-bold text-[var(--primary)] uppercase tracking-wider">Identificación de Perfiles (Datos Crudos + Etiqueta Descriptiva)</div>
+          <p class="leading-relaxed">
+            <strong>Sin inventar scores opacos</strong> para optimizar la meseta: el ranking sigue usando métricas puras (<code>Sortino</code> / <code>Calmar</code> / <code>ExcessCAGR</code>), y el reporte expone los <strong>datos crudos</strong> + una <strong>etiqueta descriptiva</strong> en JSON/CSV:
+          </p>
+          <ul class="list-disc pl-4 space-y-1 leading-relaxed">
+            <li><strong>Perfil Baja Frecuencia / Holding Condicional / DCA:</strong> se identifica con <code>TotalTrades</code> + <code>OpenAtEnd</code> + <code>ExposurePct</code> (% de tiempo en posición) + <code>AvgHoldHours</code> + comparación <code>ExcessCAGR</code> y <code>MaxDD</code> vs <code>BuyAndHoldMaxDD</code>.</li>
+            <li><strong>Perfil Bajo WinRate + Ganancias Grandes (Asimetría Positiva):</strong> se identifica con <code>WinRate</code> + <code>Payoff</code> (<code>AvgWin / AvgLoss</code>) + <code>ProfitFactor</code> + <code>Sortino</code> (no castiga subas grandes) + <code>MaxLosingStreak</code> (racha perdedora máxima).</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+  </div>
+
+  <script>
+    const FOLDS = {
+      FIXED_SPLIT: [
+        { label: "Único Split", cells: [
+          { span: 1, cls: "bg-[var(--warning)]/20 border-[var(--warning)]/50", text: "Warmup (45d)" },
+          { span: 6, cls: "bg-[var(--chart-1)]/25 border-[var(--chart-1)]/60 font-semibold", text: "IS · Búsqueda (2020-02 → 2022-07)" },
+          { span: 3, cls: "bg-[var(--chart-2)]/25 border-[var(--chart-2)]/60 font-semibold", text: "OOS · Validación (2022-07 → 2023-10)" },
+          { span: 2, cls: "bg-[var(--error)]/15 border-[var(--error)]/50 text-[var(--error)] font-bold", text: "HOLDOUT SELLADO" }
+        ]}
+      ],
+      ROLLING: [
+        { label: "Fold 1", cells: [
+          { span: 1, cls: "bg-[var(--warning)]/20 border-[var(--warning)]/50", text: "Warmup" },
+          { span: 3, cls: "bg-[var(--chart-1)]/25 border-[var(--chart-1)]/60", text: "IS 1 (2020-03..2021-03)" },
+          { span: 2, cls: "bg-[var(--chart-2)]/25 border-[var(--chart-2)]/60 font-semibold", text: "OOS 1 (6m)" },
+          { span: 4, cls: "opacity-20 border-dashed border-[var(--border)]", text: "" },
+          { span: 2, cls: "bg-[var(--error)]/15 border-[var(--error)]/50 text-[var(--error)] font-bold", text: "HOLDOUT" }
+        ]},
+        { label: "Fold 2", cells: [
+          { span: 2, cls: "opacity-20 border-dashed border-[var(--border)]", text: "ya paso" },
+          { span: 1, cls: "bg-[var(--warning)]/20 border-[var(--warning)]/50", text: "Warmup" },
+          { span: 3, cls: "bg-[var(--chart-1)]/25 border-[var(--chart-1)]/60", text: "IS 2 (2020-09..2021-09)" },
+          { span: 2, cls: "bg-[var(--chart-2)]/25 border-[var(--chart-2)]/60 font-semibold", text: "OOS 2 (6m)" },
+          { span: 2, cls: "opacity-20 border-dashed border-[var(--border)]", text: "" },
+          { span: 2, cls: "bg-[var(--error)]/15 border-[var(--error)]/50 text-[var(--error)] font-bold", text: "HOLDOUT" }
+        ]},
+        { label: "Fold 3", cells: [
+          { span: 4, cls: "opacity-20 border-dashed border-[var(--border)]", text: "ya paso" },
+          { span: 1, cls: "bg-[var(--warning)]/20 border-[var(--warning)]/50", text: "Warmup" },
+          { span: 3, cls: "bg-[var(--chart-1)]/25 border-[var(--chart-1)]/60", text: "IS 3 (2021-03..2022-03)" },
+          { span: 2, cls: "bg-[var(--chart-2)]/25 border-[var(--chart-2)]/60 font-semibold", text: "OOS 3 (6m)" },
+          { span: 2, cls: "bg-[var(--error)]/15 border-[var(--error)]/50 text-[var(--error)] font-bold", text: "HOLDOUT" }
+        ]}
+      ],
+      ANCHORED: [
+        { label: "Fold 1", cells: [
+          { span: 1, cls: "bg-[var(--warning)]/20 border-[var(--warning)]/50", text: "Warmup" },
+          { span: 3, cls: "bg-[var(--chart-1)]/25 border-[var(--chart-1)]/60", text: "IS 1 (12m)" },
+          { span: 2, cls: "bg-[var(--chart-2)]/25 border-[var(--chart-2)]/60 font-semibold", text: "OOS 1 (6m)" },
+          { span: 4, cls: "opacity-20 border-dashed border-[var(--border)]", text: "" },
+          { span: 2, cls: "bg-[var(--error)]/15 border-[var(--error)]/50 text-[var(--error)] font-bold", text: "HOLDOUT" }
+        ]},
+        { label: "Fold 2", cells: [
+          { span: 1, cls: "bg-[var(--warning)]/20 border-[var(--warning)]/50", text: "Warmup" },
+          { span: 5, cls: "bg-[var(--chart-1)]/25 border-[var(--chart-1)]/60", text: "IS 2 (18m desde el origen)" },
+          { span: 2, cls: "bg-[var(--chart-2)]/25 border-[var(--chart-2)]/60 font-semibold", text: "OOS 2 (6m)" },
+          { span: 2, cls: "opacity-20 border-dashed border-[var(--border)]", text: "" },
+          { span: 2, cls: "bg-[var(--error)]/15 border-[var(--error)]/50 text-[var(--error)] font-bold", text: "HOLDOUT" }
+        ]},
+        { label: "Fold 3", cells: [
+          { span: 1, cls: "bg-[var(--warning)]/20 border-[var(--warning)]/50", text: "Warmup" },
+          { span: 7, cls: "bg-[var(--chart-1)]/25 border-[var(--chart-1)]/60", text: "IS 3 (24m desde el origen)" },
+          { span: 2, cls: "bg-[var(--chart-2)]/25 border-[var(--chart-2)]/60 font-semibold", text: "OOS 3 (6m)" },
+          { span: 2, cls: "bg-[var(--error)]/15 border-[var(--error)]/50 text-[var(--error)] font-bold", text: "HOLDOUT" }
+        ]}
+      ]
+    };
+
+    const NOTES = {
+      FIXED_SPLIT: "Ideal para un primer barrido rápido (como exploratorio.yaml legacy): buscás en IS, elegís meseta y verificás una vez en OOS antes de tocar Holdout.",
+      ROLLING: "Evalúa si la estrategia se adapta a cambios de régimen (ej. bull 2021 vs bear 2022) usando siempre la historia reciente de ancho fijo.",
+      ANCHORED: "Aprovecha toda la historia acumulada desde el inicio para entrenar, evaluando tramo a tramo si el desempeño OOS se degrada con el tiempo."
+    };
+
+    function setWFO(mode) {
+      ['FIXED_SPLIT', 'ROLLING', 'ANCHORED'].forEach(m => {
+        const b = document.getElementById('btn-' + m);
+        b.className = m === mode
+          ? 'p-3 rounded-lg border-2 border-[var(--primary)] bg-[var(--primary)]/10 text-left transition'
+          : 'p-3 rounded-lg border border-[var(--border)] bg-[var(--content)] text-left transition';
+      });
+
+      const rows = FOLDS[mode].map(f => `
+        <div class="grid grid-cols-12 gap-1.5 items-center text-[11px] font-mono">
+          <div class="col-span-2 md:col-span-1 font-bold text-[var(--muted-foreground)]">${f.label}</div>
+          <div class="col-span-10 md:col-span-11 grid grid-cols-12 gap-1">
+            ${f.cells.map(c => `<div class="col-span-${c.span} rounded border px-1.5 py-2 text-center truncate ${c.cls}" title="${c.text}">${c.text || '&nbsp;'}</div>`).join('')}
+          </div>
+        </div>
+      `).join('');
+
+      document.getElementById('wfo-diagram').innerHTML = `
+        <div class="flex flex-wrap items-center justify-between gap-2 text-xs pb-2 border-b border-[var(--border)]">
+          <span class="font-bold">Timeline visual — Modo ${mode}</span>
+          <span class="text-[var(--muted-foreground)]">Corte Holdout: <code>2023-10-01T00:00:00Z</code></span>
+        </div>
+        <div class="space-y-2">${rows}</div>
+        <div class="text-xs text-[var(--muted-foreground)] pt-1">${NOTES[mode]}</div>
+      `;
+    }
+
+    setWFO('ROLLING');
+  </script>
+</body>
+</html>

@@ -1,0 +1,2296 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Plan Visual Fase 3 + Revisión Crítica (R1..R7) — Sweeper &amp; Research (sr-aurum)</title>
+  <style>
+    :root {
+      --bg-base: #090d16;
+      --bg-card: #0f172a;
+      --bg-content: #162033;
+      --bg-code: #070b12;
+      --border: #1e293b;
+      --border-light: #334155;
+      --text-main: #f1f5f9;
+      --text-muted: #94a3b8;
+      --text-dim: #64748b;
+      --primary: #6366f1;
+      --primary-hover: #4f46e5;
+      --primary-soft: rgba(99, 102, 241, 0.14);
+      --emerald: #10b981;
+      --emerald-soft: rgba(16, 185, 129, 0.14);
+      --amber: #f59e0b;
+      --amber-soft: rgba(245, 158, 11, 0.14);
+      --rose: #f43f5e;
+      --rose-soft: rgba(244, 63, 94, 0.14);
+      --purple: #a855f7;
+      --purple-soft: rgba(168, 85, 247, 0.14);
+      --teal: #14b8a6;
+      --teal-soft: rgba(20, 184, 166, 0.14);
+      --sky: #38bdf8;
+      --sky-soft: rgba(56, 189, 248, 0.12);
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      background-color: var(--bg-base);
+      color: var(--text-main);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      line-height: 1.55;
+      padding-bottom: 60px;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    code, pre, .mono {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+    }
+
+    code {
+      background: rgba(15, 23, 42, 0.9);
+      border: 1px solid var(--border-light);
+      padding: 1px 5px;
+      border-radius: 4px;
+      font-size: 0.86em;
+      color: #e2e8f0;
+    }
+
+    pre {
+      background: var(--bg-code);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px 14px;
+      font-size: 12px;
+      line-height: 1.5;
+      overflow-x: auto;
+      color: #e2e8f0;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+
+    /* Sticky Topbar */
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      background: rgba(15, 23, 42, 0.96);
+      backdrop-filter: blur(8px);
+      border-bottom: 1px solid var(--border);
+      padding: 11px 20px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      box-shadow: 0 4px 20px rgba(0, 0, 0, 0.45);
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .brand-icon {
+      width: 36px;
+      height: 36px;
+      border-radius: 9px;
+      background: linear-gradient(135deg, var(--emerald), var(--primary), var(--rose));
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 800;
+      font-size: 13px;
+      color: #fff;
+      box-shadow: 0 2px 8px rgba(99, 102, 241, 0.35);
+      flex-shrink: 0;
+    }
+
+    .brand-title {
+      font-size: 15px;
+      font-weight: 700;
+      color: #fff;
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .brand-sub {
+      font-size: 11.5px;
+      color: var(--text-muted);
+    }
+
+    .topbar-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .pill-stat {
+      background: var(--bg-content);
+      border: 1px solid var(--border-light);
+      border-radius: 8px;
+      padding: 6px 11px;
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+
+    .btn {
+      cursor: pointer;
+      border-radius: 8px;
+      padding: 7px 12px;
+      font-size: 12px;
+      font-weight: 600;
+      border: 1px solid var(--border-light);
+      background: var(--bg-content);
+      color: var(--text-main);
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: all 0.15s ease;
+    }
+
+    .btn:hover {
+      background: #1e293b;
+      border-color: #475569;
+    }
+
+    .btn:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+
+    .btn-primary {
+      background: var(--primary);
+      border-color: var(--primary);
+      color: #fff;
+      box-shadow: 0 2px 10px rgba(99, 102, 241, 0.35);
+    }
+
+    .btn-primary:hover {
+      background: var(--primary-hover);
+      border-color: var(--primary-hover);
+    }
+
+    .btn-emerald {
+      background: rgba(16, 185, 129, 0.16);
+      border-color: rgba(16, 185, 129, 0.5);
+      color: #34d399;
+    }
+
+    .btn-emerald:hover {
+      background: rgba(16, 185, 129, 0.25);
+    }
+
+    .btn-amber {
+      background: rgba(245, 158, 11, 0.15);
+      border-color: rgba(245, 158, 11, 0.5);
+      color: #fbbf24;
+    }
+
+    .btn-amber:hover {
+      background: rgba(245, 158, 11, 0.25);
+    }
+
+    .btn-sm {
+      padding: 5px 10px;
+      font-size: 11.5px;
+      border-radius: 7px;
+    }
+
+    /* App Shell: Left Sidebar + Main Content */
+    .app-shell {
+      max-width: 1460px;
+      margin: 18px auto 0;
+      padding: 0 18px;
+      display: grid;
+      grid-template-columns: 274px minmax(0, 1fr);
+      gap: 18px;
+      align-items: start;
+    }
+
+    @media (max-width: 1024px) {
+      .app-shell {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    /* Left Navigation Sidebar */
+    .sidebar {
+      position: sticky;
+      top: 78px;
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      max-height: calc(100vh - 96px);
+      overflow-y: auto;
+      box-shadow: 0 6px 24px rgba(0, 0, 0, 0.25);
+    }
+
+    @media (max-width: 1024px) {
+      .sidebar {
+        position: static;
+        max-height: none;
+      }
+    }
+
+    .nav-group-label {
+      font-size: 10.5px;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--text-dim);
+      padding: 0 4px;
+      margin-bottom: 5px;
+    }
+
+    .nav-list {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    @media (max-width: 1024px) {
+      .nav-list {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+      }
+    }
+
+    .nav-btn {
+      width: 100%;
+      cursor: pointer;
+      text-align: left;
+      background: var(--bg-content);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 8px 10px;
+      color: var(--text-main);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12px;
+      transition: all 0.15s ease;
+    }
+
+    .nav-btn:hover {
+      border-color: #475569;
+      background: #1c283e;
+    }
+
+    .nav-btn.active {
+      background: rgba(99, 102, 241, 0.18);
+      border-color: var(--primary);
+      box-shadow: inset 3px 0 0 var(--primary);
+    }
+
+    .nav-btn-left {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      min-width: 0;
+    }
+
+    .nav-id {
+      font-weight: 800;
+      font-size: 11px;
+      padding: 2px 6px;
+      border-radius: 5px;
+      flex-shrink: 0;
+    }
+
+    .nav-id-crit { background: var(--rose-soft); color: #fb7185; border: 1px solid rgba(244, 63, 94, 0.35); }
+    .nav-id-imp  { background: var(--amber-soft); color: #fbbf24; border: 1px solid rgba(245, 158, 11, 0.35); }
+    .nav-id-min  { background: var(--purple-soft); color: #c084fc; border: 1px solid rgba(168, 85, 247, 0.35); }
+
+    .nav-title {
+      font-size: 11.5px;
+      color: #e2e8f0;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .nav-status-dot {
+      font-size: 11px;
+      flex-shrink: 0;
+      font-weight: 700;
+    }
+
+    /* Main Content Area */
+    .main-area {
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+      min-width: 0;
+    }
+
+    .card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 20px;
+      box-shadow: 0 6px 24px rgba(0, 0, 0, 0.25);
+    }
+
+    .section-header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding-bottom: 14px;
+      margin-bottom: 16px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .section-title {
+      font-size: 17px;
+      font-weight: 700;
+      color: #fff;
+    }
+
+    .section-subtitle {
+      font-size: 12.5px;
+      color: var(--text-muted);
+      margin-top: 2px;
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 8px;
+      border-radius: 6px;
+      font-size: 10.5px;
+      font-weight: 700;
+      letter-spacing: 0.03em;
+      text-transform: uppercase;
+    }
+
+    .badge-crit { background: var(--rose-soft); color: #fb7185; border: 1px solid rgba(244, 63, 94, 0.45); }
+    .badge-imp  { background: var(--amber-soft); color: #fbbf24; border: 1px solid rgba(245, 158, 11, 0.45); }
+    .badge-min  { background: var(--purple-soft); color: #c084fc; border: 1px solid rgba(168, 85, 247, 0.45); }
+    .badge-ok   { background: var(--emerald-soft); color: #34d399; border: 1px solid rgba(16, 185, 129, 0.45); }
+    .badge-axis { background: var(--primary-soft); color: #818cf8; border: 1px solid rgba(99, 102, 241, 0.4); }
+    .badge-doubt { background: var(--amber-soft); color: #fbbf24; border: 1px solid rgba(245, 158, 11, 0.5); }
+    .badge-pending { background: rgba(100, 116, 139, 0.18); color: #cbd5e1; border: 1px solid rgba(148, 163, 184, 0.35); }
+    .badge-sky { background: var(--sky-soft); color: var(--sky); border: 1px solid rgba(56, 189, 248, 0.4); }
+
+    /* D1..D5 Grid */
+    .d-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 12px;
+    }
+
+    .d-box {
+      background: var(--bg-content);
+      border: 1px solid var(--border-light);
+      border-radius: 10px;
+      padding: 13px;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+
+    .d-box-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12.5px;
+      font-weight: 700;
+    }
+
+    .d-box-body {
+      font-size: 11.5px;
+      color: var(--text-muted);
+      line-height: 1.45;
+    }
+
+    .d-box-note {
+      margin-top: auto;
+      padding-top: 7px;
+      border-top: 1px dashed var(--border-light);
+      font-size: 11px;
+      color: #34d399;
+    }
+
+    /* Filter Bar */
+    .filter-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 12px 16px;
+    }
+
+    .filter-group {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .filter-btn {
+      cursor: pointer;
+      padding: 6px 11px;
+      border-radius: 7px;
+      font-size: 12px;
+      font-weight: 600;
+      border: 1px solid var(--border);
+      background: var(--bg-content);
+      color: var(--text-muted);
+      transition: all 0.15s ease;
+    }
+
+    .filter-btn:hover { color: #fff; border-color: var(--border-light); }
+    .filter-btn.active { background: var(--primary); color: #fff; border-color: var(--primary); }
+
+    /* Executive Table */
+    .exec-table-wrap { overflow-x: auto; }
+
+    table.exec-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12.5px;
+    }
+
+    table.exec-table th {
+      text-align: left;
+      padding: 10px 12px;
+      background: var(--bg-content);
+      color: var(--text-muted);
+      font-weight: 700;
+      text-transform: uppercase;
+      font-size: 11px;
+      letter-spacing: 0.04em;
+      border-bottom: 1px solid var(--border-light);
+    }
+
+    table.exec-table td {
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: middle;
+    }
+
+    table.exec-table tr:hover td {
+      background: rgba(30, 41, 59, 0.45);
+    }
+
+    /* Decision Detail View (Pestaña Individual) */
+    .tab-pager {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 10px 14px;
+    }
+
+    /* En Criollo Section */
+    .criollo-panel {
+      background: linear-gradient(180deg, rgba(20, 184, 166, 0.07) 0%, rgba(15, 23, 42, 0.6) 100%);
+      border: 1px solid rgba(20, 184, 166, 0.35);
+      border-radius: 12px;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .criollo-header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      border-bottom: 1px solid rgba(20, 184, 166, 0.22);
+      padding-bottom: 10px;
+    }
+
+    .criollo-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 12px;
+    }
+
+    @media (max-width: 820px) {
+      .criollo-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .criollo-box {
+      background: var(--bg-content);
+      border: 1px solid var(--border-light);
+      border-radius: 10px;
+      padding: 13px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .criollo-box.c-prob   { border-left: 3px solid var(--rose); }
+    .criollo-box.c-impact { border-left: 3px solid var(--amber); }
+    .criollo-box.c-sol    { border-left: 3px solid var(--emerald); }
+    .criollo-box.c-why    { border-left: 3px solid var(--sky); }
+
+    .criollo-q {
+      font-size: 11.5px;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+
+    .criollo-a {
+      font-size: 13.5px;
+      color: #f8fafc;
+      line-height: 1.55;
+    }
+
+    .example-box {
+      background: rgba(56, 189, 248, 0.07);
+      border: 1px solid rgba(56, 189, 248, 0.35);
+      border-radius: 10px;
+      padding: 13px 15px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .example-title {
+      font-size: 11.5px;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--sky);
+    }
+
+    .example-text {
+      font-size: 13px;
+      color: #e2e8f0;
+      line-height: 1.55;
+      white-space: pre-line;
+    }
+
+    .tech-divider {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      color: var(--text-muted);
+      font-size: 11.5px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      margin-top: 2px;
+    }
+
+    .tech-divider::before,
+    .tech-divider::after {
+      content: "";
+      flex: 1;
+      height: 1px;
+      background: var(--border-light);
+    }
+
+    /* Finding Cards */
+    .finding-card {
+      background: var(--bg-card);
+      border: 1px solid var(--border-light);
+      border-radius: 14px;
+      overflow: hidden;
+    }
+
+    .finding-card.crit { border-left: 4px solid var(--rose); }
+    .finding-card.imp  { border-left: 4px solid var(--amber); }
+    .finding-card.min  { border-left: 4px solid var(--purple); }
+
+    .finding-head {
+      padding: 16px 20px;
+      background: rgba(22, 32, 51, 0.65);
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .finding-title-wrap {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+
+    .finding-badges {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .finding-title {
+      font-size: 16px;
+      font-weight: 700;
+      color: #fff;
+    }
+
+    .finding-body {
+      padding: 18px 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .grid-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 14px;
+    }
+
+    .grid-3 {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 14px;
+    }
+
+    @media (max-width: 920px) {
+      .grid-2, .grid-3 {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .subbox {
+      background: var(--bg-content);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .subbox-danger  { background: rgba(244, 63, 94, 0.05); border-color: rgba(244, 63, 94, 0.3); }
+    .subbox-success { background: rgba(16, 185, 129, 0.05); border-color: rgba(16, 185, 129, 0.3); }
+    .subbox-info    { background: rgba(56, 189, 248, 0.05); border-color: rgba(56, 189, 248, 0.3); }
+    .subbox-warn    { background: rgba(245, 158, 11, 0.05); border-color: rgba(245, 158, 11, 0.3); }
+
+    .subbox-label {
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+
+    .text-rose    { color: #fb7185; }
+    .text-emerald { color: #34d399; }
+    .text-amber   { color: #fbbf24; }
+    .text-indigo  { color: #818cf8; }
+    .text-purple  { color: #c084fc; }
+    .text-sky     { color: #38bdf8; }
+
+    /* Decision Selector Strip */
+    .decision-strip {
+      background: rgba(7, 11, 18, 0.75);
+      border: 1px solid var(--border-light);
+      border-radius: 10px;
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .decision-options {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+      gap: 10px;
+    }
+
+    .opt-card {
+      cursor: pointer;
+      text-align: left;
+      padding: 10px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border-light);
+      background: var(--bg-content);
+      color: var(--text-main);
+      transition: all 0.15s ease;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .opt-card:hover { border-color: #64748b; }
+    .opt-card.selected { border: 2px solid var(--emerald); background: rgba(16, 185, 129, 0.12); }
+    .opt-card.selected-doubt { border: 2px solid var(--amber); background: rgba(245, 158, 11, 0.14); }
+    .opt-card.opt-doubt:hover { border-color: var(--amber); }
+
+    .opt-card-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      font-weight: 700;
+      gap: 6px;
+    }
+
+    .opt-card-desc {
+      font-size: 11.5px;
+      color: var(--text-muted);
+      line-height: 1.4;
+    }
+
+    .check-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 10px;
+      border-radius: 7px;
+      border: 1px solid var(--border-light);
+      background: var(--bg-content);
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--text-muted);
+      cursor: pointer;
+      user-select: none;
+      transition: all 0.15s ease;
+    }
+
+    .check-pill:hover { color: #fff; border-color: #64748b; }
+    .check-pill.checked { border-color: rgba(99, 102, 241, 0.7); background: var(--primary-soft); color: #c7d2fe; }
+    .check-pill input[type="checkbox"] { accent-color: var(--primary); cursor: pointer; width: 14px; height: 14px; }
+
+    .card-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .note-input {
+      width: 100%;
+      background: var(--bg-card);
+      border: 1px solid var(--border-light);
+      border-radius: 7px;
+      padding: 8px 10px;
+      color: var(--text-main);
+      font-size: 12px;
+    }
+
+    .note-input:focus {
+      outline: none;
+      border-color: var(--primary);
+    }
+
+    /* Block Cards inside Plan View */
+    .block-card {
+      background: var(--bg-content);
+      border: 1px solid var(--border-light);
+      border-radius: 12px;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .block-card-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 10px;
+    }
+
+    /* Modal Summary */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(9, 13, 22, 0.82);
+      backdrop-filter: blur(4px);
+      z-index: 60;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+
+    .modal-backdrop.open { display: flex; }
+
+    .modal-box {
+      background: var(--bg-card);
+      border: 1px solid var(--border-light);
+      border-radius: 14px;
+      max-width: 820px;
+      width: 100%;
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.65);
+    }
+  </style>
+</head>
+<body>
+
+  <!-- TOPBAR -->
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-icon">F3</div>
+      <div>
+        <div class="brand-title">
+          Plan Visual Fase 3 + Crítica Sincera (<code>R1..R7</code>)
+          <span class="badge badge-ok">13/13 Decisiones Previas OK</span>
+          <span class="badge badge-crit">4 Críticos Nuevos</span>
+          <span class="badge badge-imp">3 Refuerzos</span>
+        </div>
+        <div class="brand-sub">
+          Visualización de <code>FASE_3_RESEARCH_DISENO.md</code> · Contraste contra <code>veredicto_auditoria_fase_3.md</code> y código real Go 1.23
+        </div>
+      </div>
+    </div>
+
+    <div class="topbar-actions">
+      <div class="pill-stat mono">
+        Refuerzos Decididos: <strong id="decided-count" class="text-emerald">0</strong>/7
+        <span style="color:var(--text-dim); margin:0 4px;">|</span>
+        Dudas: <strong id="doubt-count" class="text-amber">0</strong>
+        <span style="color:var(--text-dim); margin:0 4px;">|</span>
+        Sel: <strong id="selected-count" class="text-indigo">0</strong>
+      </div>
+      <button class="btn btn-emerald" onclick="applyAllRecommended()" title="Marca la opción recomendada en los 7 refuerzos R1..R7">
+        ✓ Marcar Recomendadas
+      </button>
+      <button class="btn" onclick="resetAllToPending()" title="Vuelve todos los refuerzos R1..R7 a estado Pendiente">
+        ↺ Reiniciar
+      </button>
+      <button class="btn btn-amber" id="btn-copy-doubts" onclick="copyDoubtsToClipboard()" title="Copia únicamente los puntos marcados como 'No entiendo'">
+        ❓ Copiar Dudas (<span id="btn-doubt-num">0</span>)
+      </button>
+      <button class="btn" onclick="openSummaryModal('BATCH')">
+        👁 Ver Resumen
+      </button>
+      <button id="btn-copy" class="btn btn-primary" onclick="copySelectedToClipboard()">
+        📋 Copiar Veredicto (<span id="btn-copy-num">0</span>)
+      </button>
+    </div>
+  </header>
+
+  <div class="app-shell">
+    <!-- MENÚ LATERAL ÚNICO -->
+    <aside class="sidebar">
+      <div>
+        <div class="nav-group-label">Plan y Verificación</div>
+        <div class="nav-list" id="nav-main-list"></div>
+      </div>
+      <div>
+        <div class="nav-group-label">Puntos Débiles Críticos (R1..R4)</div>
+        <div class="nav-list" id="nav-crit-list"></div>
+      </div>
+      <div>
+        <div class="nav-group-label">Refuerzos de Diseño (R5..R7)</div>
+        <div class="nav-list" id="nav-min-list"></div>
+      </div>
+    </aside>
+
+    <!-- ÁREA PRINCIPAL -->
+    <main class="main-area">
+      <div id="tab-viewport" style="display:flex; flex-direction:column; gap:18px;"></div>
+    </main>
+  </div>
+
+  <!-- MODAL DE RESUMEN PARA EL CHAT -->
+  <div id="summary-modal" class="modal-backdrop">
+    <div class="modal-box">
+      <div style="display:flex; align-items:center; justify-content:space-between; border-bottom:1px solid var(--border); padding-bottom:10px;">
+        <h3 id="summary-modal-title" style="font-size:16px; font-weight:700;">Veredicto sobre los 7 Refuerzos de Fase 3 (R1..R7)</h3>
+        <button class="btn" onclick="closeSummaryModal()">✕ Cerrar</button>
+      </div>
+      <div style="display:flex; flex-wrap:wrap; gap:6px;">
+        <button class="filter-btn" id="mode-btn-BATCH" onclick="setModalScope('BATCH')">Solo Tildadas</button>
+        <button class="filter-btn" id="mode-btn-NON_PENDING" onclick="setModalScope('NON_PENDING')">Decididas + Dudas</button>
+        <button class="filter-btn" id="mode-btn-DOUBTS" onclick="setModalScope('DOUBTS')">Solo Dudas (❓)</button>
+        <button class="filter-btn" id="mode-btn-ALL" onclick="setModalScope('ALL')">Todas (7)</button>
+      </div>
+      <p style="font-size:12px; color:var(--text-muted);">
+        Copiá este bloque y pegalo en el chat para aplicar los refuerzos seleccionados a <code>docs/fases/FASE_3_RESEARCH_DISENO.md</code> antes de pasar a Chat 2:
+      </p>
+      <pre id="summary-text" style="max-height:360px; overflow-y:auto;"></pre>
+      <div style="display:flex; justify-content:flex-end; gap:10px;">
+        <button id="btn-modal-copy" class="btn btn-primary" onclick="copyModalSummary()">📋 Copiar al Portapapeles</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const PREVIOUS_DECISIONS_CHECK = [
+      { id: "C1", title: "Worker Scratch privado + Unión de TFs en SharedDataset + Singleflight Multi-Salida", status: "100% Incorporado", where: "§1 D3 (lín. 18), §3.2 (AllRequiredTFs, lín. 244), §3.4 (WorkerScratch + familias compuestas, lín. 317-371), §5 B2" },
+      { id: "C2", title: "Reset() exhaustivo en TradingLoop + HistoricalClock.Reset() en Bloque B2", status: "100% Incorporado", where: "§2 árbol (lín. 66), §3.3 (HistoricalClock.Reset, Ledger.Reset, TradingLoop.Reset, lín. 284-297), §4 B2" },
+      { id: "C3", title: "WindowSlice-Outer (Período afuera / Celdas adentro) + cache.Clear() + FloorToCoarsestBucket", status: "100% Incorporado", where: "§1 D2/D3 (lín. 17-18), §3.3 (BuildWindows, lín. 276), §3.4 (Clear, lín. 364), §3.8 (RunSweep, lín. 618-621)" },
+      { id: "C4", title: "Pasar [minLoadStartMs, window.End.Ms] a LoadAndResolveProfile (Acuerdo D5)", status: "100% Incorporado", where: "§1 D1 (lín. 16), §3.1 punto 5 (lín. 170-172), §4 B1, §5 B1" },
+      { id: "C5", title: "Actualizar prevLocked = e.LockedMargin en cada asiento + soporte DCA + Snapshot al cierre", status: "100% Incorporado", where: "§1 D4 (lín. 19), §3.6 punto 1 (ExtractTradeCycles + Close-At-Fold-End, lín. 498-516), §5 B3" },
+      { id: "C6", title: "Regularización Bayesiana 6B (Acuerdo_C6_v3) + MaxMetricRatio 999.9999 + DDTracker neto + (ts-1)/DayInMs", status: "100% Incorporado", where: "§1 D4 (lín. 19), §3.3 punto 4 (lín. 298-299), §3.6 (constantes 6B + 5 perfiles + bucket UTC, lín. 406-527)" },
+      { id: "C7", title: "Períodos IS_PERIODS categorizados Bull/Bear/Lateral + Selección de Meseta en IS + OOS ciego", status: "100% Incorporado", where: "§1 D2/D5 (lín. 17, 20), §3.3 (WFOMode IS_PERIODS, lín. 254-281), §3.8 (CellSweepResult, lín. 592-614)" },
+      { id: "C8", title: "Cero descarte in-run + Vecindad Opción 8B + TradesHash sobre asientos reales + SQLite research.db", status: "100% Incorporado", where: "§1 D5 (lín. 20), §3.6 punto 2 (ComputeTradesHash, lín. 518), §3.7 (Opción 8B, lín. 556-586), §3.8 (research.db)" },
+      { id: "M1", title: "Sincronizar paquetes stdlib de Fase 3 en .ai/rules/human/dependencias.md en Bloque B1", status: "100% Incorporado", where: "§2 (lín. 46), §4 B1 (lín. 640)" },
+      { id: "M2", title: "Ordenamiento canónico y deduplicación de listas explícitas (!!seq) + results[LinearIndex] sin locks", status: "100% Incorporado", where: "§1 D1/D5, §3.2 punto 1 (lín. 235-237), §3.8 (lín. 616-621)" },
+      { id: "M3", title: "Mantener JournalEntry en 64B y derivar GrossFeeUSDT por MulDiv post-corrida en ExtractFeeRecords", status: "100% Incorporado", where: "§3.6 punto 5 (lín. 528-529)" },
+      { id: "M4", title: "Cálculo en 2 pasos de DeflatedSharpe (ApplyDeflatedSharpe) en post-procesamiento O(M) con math.Erfc", status: "100% Incorporado", where: "§3.6 punto 6 (lín. 530-531)" },
+      { id: "M5", title: "Incluir explícitamente --all cmd en check_docstrings.py del último bloque (B5)", status: "100% Incorporado", where: "§4 B5 (lín. 644)" }
+    ];
+
+    const FINDINGS = [
+      {
+        id: "R1",
+        severity: "CRITICAL",
+        severityLabel: "CRÍTICO · BUG EN WARMUP CAUSAL",
+        axis: "WFO",
+        axisLabel: "1. Causalidad WFO / Loop",
+        title: "R1. Cobro Fantasma de Funding a las 00:00:00Z en el Borde de EvalStartMs y Desfasaje de la 1ª Muestra de EquitySampler",
+        files: "internal/engine/loop/loop.go:107,259 · FASE_3_RESEARCH_DISENO.md (§3.3 lín. 300-305)",
+        simpleProblem: "En §3.3 pusiste que durante el calentamiento (warmup) el cursor de funding avance solo si `FundingTimeMs < EvalStartMs`. Pero en Binance Perp el funding se cobra exactamente a las 00:00:00Z, y `EvalStartMs` casi siempre arranca a las 00:00:00Z (ej. 2018-01-01T00:00:00Z).\nAdemás, como durante el warmup no se muestrea equity, la primera muestra de `EquitySampler` recién se toma en `00:01:00Z` (con la posición ya abierta y comisiones descontadas) en vez de en `00:00:00Z` con `InitialCapital`.",
+        simpleImpact: "Si en la última vela del warmup (`23:59Z -> 00:00:00Z`) se dispara una señal de compra, la posición abre en el Open de `00:00:00Z` e INMEDIATAMENTE el Paso 1 le cobra o paga el funding de las `00:00:00Z` (que pertenecía a las 8 horas previas del warmup cuando NO estabas adentro). Y tu curva de equity arranca en `00:01Z` sin punto base limpio en `00:00Z`.",
+        simpleSolution: "1) Durante el warmup (`c1m.Timestamp < tl.Cfg.EvalStartMs`), avanzar `tl.fundingCursor` con `FundingTimeMs <= currentMinuteEndTs` (sin `< tl.Cfg.EvalStartMs`), para que el funding de las `00:00:00Z` se consuma al cerrar la vela de las `23:59Z`.\n2) En ese mismo instante (`currentMinuteEndTs == tl.Cfg.EvalStartMs`), registrar la muestra inicial ancla `tl.Sampler.ObserveWithFees(tl.Cfg.EvalStartMs, tl.Cfg.InitialCapital, 0)`.",
+        simpleWhy: "Porque un trade que abre en `00:00:00Z` Open jamás estuvo abierto durante el intervalo `[16:00Z..00:00Z)` y no debe pagar el funding de las `00:00:00Z`; y anclar el sampler en `EvalStartMs` garantiza que el retorno del Día 1 se mida exactamente contra `InitialCapital`.",
+        simpleExample: "Período P1_IS en usdm_perp/BTCUSDT con EvalStartMs = 2020-01-01T00:00:00Z ($1.000 USDT):\n• Vela 23:59Z (última de warmup) cierra en 00:00:00Z y da señal de compra.\n• Con el texto actual (`< EvalStartMs`): el funding de las 00:00:00Z queda sin consumir; en la vela 00:00Z comprás en el Open y a mitad del mismo minuto te cobran el funding de las 00:00:00Z.\n• Con R1 (`<= currentMinuteEndTs`): el funding de las 00:00:00Z se descarta en el cierre de 23:59Z, el sampler ancla $1.000 en 00:00:00Z, y en 00:00:00Z Open entrás limpio.",
+        problem: `Mirá la línea 302 de FASE_3_RESEARCH_DISENO.md (§3.3 punto 4):
+"Si tl.Cfg.EvalStartMs > 0 && c1m.Timestamp < tl.Cfg.EvalStartMs:
+ - Avanzar tl.fundingCursor mientras FundingTimeMs <= currentMinuteEndTs && FundingTimeMs < tl.Cfg.EvalStartMs sin tocar Ledger."
+
+En la última vela de 1m del warmup (c1m.Timestamp = EvalStartMs - 60000, ej. 23:59Z), currentMinuteEndTs == EvalStartMs (00:00:00Z).
+1) Si hay un FundingEvent con FundingTimeMs == EvalStartMs (00:00:00Z), la condición FundingTimeMs < tl.Cfg.EvalStartMs da FALSE y NO avanza el cursor.
+2) Cuando entra la primera vela evaluable (c1m.Timestamp == EvalStartMs, 00:00Z), el Paso 0 ejecuta pendingEntry (abriendo posición en c1m.Open de 00:00:00Z) y enseguida el Paso 1 (loop.go:107, FundingTimeMs <= 00:01:00Z) ¡ejecuta SettleFunding del evento de las 00:00:00Z sobre la posición recién abierta!
+3) Asimismo, como s.nextSampleTs == 0 tras Sampler.Reset, la primera llamada a Sampler.Observe ocurre recién al cierre de la vela 00:00Z (en currentMinuteEndTs = 00:01:00Z), después de haber descontado fees de apertura y 1m de MTM.`,
+        badCode: `// En §3.3 línea 302 actual:
+if tl.Cfg.EvalStartMs > 0 && c1m.Timestamp < tl.Cfg.EvalStartMs {
+    // BUG: Si FundingTimeMs == EvalStartMs (00:00:00Z), NO lo saltea en la vela 23:59Z,
+    // y se lo cobra a la posición que abre en 00:00:00Z Open!
+    for tl.fundingCursor < len(tl.FundingEvents) &&
+        tl.FundingEvents[tl.fundingCursor].FundingTimeMs <= currentMinuteEndTs &&
+        tl.FundingEvents[tl.fundingCursor].FundingTimeMs < tl.Cfg.EvalStartMs {
+        tl.fundingCursor++
+    }
+}`,
+        solution: `En OnMinuteCandle (internal/engine/loop/loop.go):
+1) Durante el warmup (c1m.Timestamp < tl.Cfg.EvalStartMs), avanzar tl.fundingCursor para todo evento con FundingTimeMs <= currentMinuteEndTs (incluyendo currentMinuteEndTs == EvalStartMs).
+2) Cuando currentMinuteEndTs == tl.Cfg.EvalStartMs, tomar la muestra ancla inicial en el Sampler (ObserveWithFees(tl.Cfg.EvalStartMs, tl.Cfg.InitialCapital, 0)) y evaluar EntryRule si anyClosed == true.`,
+        goodCode: `if tl.Cfg.EvalStartMs > 0 && c1m.Timestamp < tl.Cfg.EvalStartMs {
+    for tl.fundingCursor < len(tl.FundingEvents) &&
+        tl.FundingEvents[tl.fundingCursor].FundingTimeMs <= currentMinuteEndTs {
+        tl.fundingCursor++
+    }
+    anyClosed := tl.Clock.Advance1m(c1m.Timestamp)
+    if currentMinuteEndTs == tl.Cfg.EvalStartMs {
+        tl.Sampler.ObserveWithFees(tl.Cfg.EvalStartMs, tl.Cfg.InitialCapital, 0)
+        if anyClosed && tl.Cfg.EntryRule != nil && tl.Cfg.EntryRule.Eval(tl.Clock.ClosedBarIndices()) {
+            tl.pendingEntry = true
+        }
+    }
+    return
+}`,
+        options: [
+          { key: "REC", label: "Aplicar Recomendada (Consumir funding <= currentMinuteEndTs en warmup + muestra ancla en EvalStartMs)", desc: "Elimina el cobro fantasma de funding a las 00:00:00Z y ancla el Sampler exactamente en InitialCapital." },
+          { key: "ALT", label: "Solo corregir el cursor de funding (<= currentMinuteEndTs) sin muestra ancla en Sampler", desc: "Corrige el bug de funding pero deja la primera muestra del Sampler en EvalStartMs + 1m." }
+        ]
+      },
+      {
+        id: "R2",
+        severity: "CRITICAL",
+        severityLabel: "CRÍTICO · EXPLOSIÓN DE RAM EN LOOP",
+        axis: "CONCURRENCY",
+        axisLabel: "2. Memoria y Concurrencia",
+        title: "R2. NewTradingLoop Ignora LoopConfig.InitialLedgerCap y Aloca minutes/4 (~33 MiB por Worker = 400 MiB en 12 Hilos)",
+        files: "internal/engine/loop/loop.go:30-37 · FASE_3_RESEARCH_DISENO.md (§3.1 lín. 124, §3.3 lín. 295)",
+        simpleProblem: "El plan agrega `InitialLedgerCap: 2048` en `LoopConfig` pensando que con eso cada worker va a reservar solo 128 KiB para el Ledger. Pero al mirar el código real de `NewTradingLoop` en `internal/engine/loop/loop.go` (líneas 30–37), esa función calcula `minutes := len(tfCandles[0])` y fuerza `ledgerCap = minutes / 4`.",
+        simpleImpact: "En una ventana de 4 años (`2.102.400` minutos), `minutes / 4` son `525.600` asientos de 64 bytes = **33,6 MiB por worker** (¡403 MiB en los 12 workers!) en lugar de los 1,5 MiB planeados. El parámetro `initial_ledger_cap: 2048` del YAML quedaría totalmente decorativo.",
+        simpleSolution: "Especificar en el Bloque B2 (`internal/engine/loop/loop.go`) que `NewTradingLoop` verifique primero `if cfg.InitialLedgerCap > 0 { ledgerCap = cfg.InitialLedgerCap }` y solo use la heurística `minutes / 4` cuando `cfg.InitialLedgerCap <= 0`.",
+        simpleWhy: "Porque conecta efectivamente el campo `LoopConfig.InitialLedgerCap` con `ledger.NewLedger(...)`, manteniendo el consumo real de los 12 workers en `12 * 128 KiB = 1.5 MiB`.",
+        simpleExample: "Worker Pool de 12 hilos sobre 4 años de velas 1m:\n• Código actual de loop.go: 12 workers * 525.600 * 64B = 403 MiB de RAM desperdiciados en slices vacíos.\n• Con R2 (`if cfg.InitialLedgerCap > 0`): 12 workers * 2.048 * 64B = 1,5 MiB de RAM total.",
+        problem: `En §3.3 punto 4 (línea 295) se dice: "LoopConfig agrega InitialLedgerCap int y EvalStartMs domain.Timestamp".
+Pero no se indica modificar NewTradingLoop en internal/engine/loop/loop.go (líneas 30-37), que hoy hace:
+  ledgerCap := 256
+  if len(tfCandles) > 0 && len(tfCandles[0]) > 0 {
+      minutes := len(tfCandles[0])
+      if minutes/4 > ledgerCap {
+          ledgerCap = minutes / 4
+      }
+  }
+Si no se cambia ese bloque en NewTradingLoop, aunque le pases InitialLedgerCap = 2048, minutes/4 (ej. 525.000 en 4 años) es mayor que 2048 y lo sobreescribe alocando ~33 MiB por worker.`,
+        badCode: `// Hoy en internal/engine/loop/loop.go líneas 30-37:
+ledgerCap := 256
+if len(tfCandles) > 0 && len(tfCandles[0]) > 0 {
+    minutes := len(tfCandles[0])
+    if minutes/4 > ledgerCap {
+        ledgerCap = minutes / 4 // <- ¡Sobreescribe cualquier cap chico y aloca 33 MiB por worker!
+    }
+}`,
+        solution: `Explicitar en §3.3 punto 4 (Bloque B2) que NewTradingLoop en internal/engine/loop/loop.go respeta cfg.InitialLedgerCap > 0 con prioridad sobre la heurística minutes/4.`,
+        goodCode: `ledgerCap := 256
+if cfg.InitialLedgerCap > 0 {
+    ledgerCap = cfg.InitialLedgerCap
+} else if len(tfCandles) > 0 && len(tfCandles[0]) > 0 {
+    minutes := len(tfCandles[0])
+    if minutes/4 > ledgerCap {
+        ledgerCap = minutes / 4
+    }
+}`,
+        options: [
+          { key: "REC", label: "Aplicar Recomendada (Priorizar cfg.InitialLedgerCap > 0 en NewTradingLoop)", desc: "Respeta el presupuesto de 128 KiB por worker definido en el YAML del sweep." },
+          { key: "SKIP", label: "Dejar la heurística minutes/4 actual", desc: "Consume hasta ~33 MiB por worker en ventanas largas." }
+        ]
+      },
+      {
+        id: "R3",
+        severity: "CRITICAL",
+        severityLabel: "CRÍTICO · SUB-SLICING MTF ZERO-COPY",
+        axis: "WFO",
+        axisLabel: "1. Causalidad WFO / Datos",
+        title: "R3. Sub-Slicing de Timeframes Superiores en SharedDataset: Exigir CloseTime <= win.EndMs y Corte Sincronizado [lo:hi]",
+        files: "internal/sweeper/pool.go (§3.8 lín. 620) · internal/storage/resample.go:159",
+        simpleProblem: "El plan dice que `SharedDataset` carga y resamplea todas las velas 1 sola vez, y que luego cada período toma un sub-slice en memoria `[win.LoadStartMs, win.EndMs)`. Pero en timeframes grandes (como `4h` o `1d`), una vela puede abrir ANTES de `win.EndMs` y cerrar DESPUÉS de `win.EndMs`.",
+        simpleImpact: "Si cortás el sub-slice de `4h` o `1d` mirando solo que la hora de apertura sea `< win.EndMs` (en vez de que la hora de CIERRE `CloseTime <= win.EndMs`), metés en el slice del período una última vela incompleta formada con precios del futuro (posteriores a `win.EndMs`). Y si `Candles` y `High/Low/Close []float64` no se cortan con el mismo `[lo:hi]`, se desfasan los índices del reloj contra los indicadores.",
+        simpleSolution: "Definir explícitamente el método `SharedTFData.Slice(loadStartMs, endMs domain.Timestamp, tfDurMs int64) SharedTFData` usando búsqueda binaria (`sort.Search`) donde `lo` es la primera vela con `Timestamp >= loadStartMs` y `hi` es la primera vela con **`CloseTime(tfDurMs) > endMs`**, recortando `Candles[lo:hi]`, `High[lo:hi]`, `Low[lo:hi]` y `Close[lo:hi]` con los mismos índices.",
+        simpleWhy: "Porque equivale exactamente al Tail-Drop de `storage.Resample` (Invariante 1: ninguna vela que cierre después de `win.EndMs` existe en ese período), mantiene sincronía 1:1 entre `HistoricalClock` y `FeatureCache`, y cuesta 0 bytes de RAM (`O(log N)`).",
+        simpleExample: "Período P1_IS termina en win.EndMs = 2018-06-30T02:00:00Z y usa velas de 4h:\n• La vela de 4h que abre a las 00:00Z cierra recién a las 04:00Z (2 horas después de win.EndMs).\n• Si cortás por `Timestamp < 02:00Z`: incluís la vela 00:00Z..04:00Z que espía precios hasta las 04:00Z.\n• Con R3 (`CloseTime <= 02:00Z`): `hi` excluye esa vela en formación, cumpliendo Invariante 1 con Zero-Copy.",
+        problem: `En §1 D3 (línea 18) y §3.8 (línea 620) se dice:
+"cada período toma un sub-slice en memoria [LoadStartMs, EndMs)".
+Para velas de 1m, Timestamp < EndMs implica CloseTime <= EndMs (porque EndMs es múltiplo de 1m).
+Pero para un timeframe superior tf (ej. 4h o 1d) pre-resampleado en SharedDataset sobre todo el horizonte del sweep:
+1) Una barra de 4h o 1d puede tener Timestamp < win.EndMs pero CloseTime(tfDurMs) > win.EndMs (si win.EndMs cae a mitad de una barra de 4h o 1d). Incluirla en el sub-slice del período viola Tail-Drop (resample.go:159) e introduce precios futuros en High/Low/Close.
+2) El índice k que expone HistoricalClock.ClosedBarIndices() es relativo a tfCandles[slot][0]. Por tanto, los slices High, Low y Close que recibe FeatureCache DEBEN cortarse con exactamente el mismo rango de índices [lo:hi] que Candles[lo:hi].`,
+        badCode: `// PELIGRO si se corta por Timestamp < win.EndMs en un TF de 4h o 1d:
+// Si win.EndMs = 2018-06-30T02:00:00Z, la vela 4h de las 00:00:00Z tiene Timestamp < EndMs,
+// ¡pero su Close contiene el precio de las 04:00:00Z (2 horas en el futuro)!`,
+        solution: `Especificar en §3.4 / §3.8 la función exacta SharedTFData.Slice(loadStartMs, endMs domain.Timestamp, tfDurMs int64) SharedTFData:
+- lo = primer índice i donde Candles[i].Timestamp >= loadStartMs.
+- hi = primer índice i >= lo donde Candles[i].CloseTime(tfDurMs) > endMs.
+- Retornar SharedTFData{Candles: Candles[lo:hi], High: High[lo:hi], Low: Low[lo:hi], Close: Close[lo:hi]}.`,
+        goodCode: `func (d SharedTFData) Slice(loadStartMs, endMs domain.Timestamp, tfDurMs int64) SharedTFData {
+    lo := sort.Search(len(d.Candles), func(i int) bool {
+        return d.Candles[i].Timestamp >= loadStartMs
+    })
+    hi := lo + sort.Search(len(d.Candles)-lo, func(i int) bool {
+        return d.Candles[lo+i].CloseTime(tfDurMs) > endMs
+    })
+    return SharedTFData{
+        Candles: d.Candles[lo:hi],
+        High:    d.High[lo:hi],
+        Low:     d.Low[lo:hi],
+        Close:   d.Close[lo:hi],
+    }
+}`,
+        options: [
+          { key: "REC", label: "Aplicar Recomendada (Corte binario [lo:hi] con CloseTime(tfDurMs) <= endMs en SharedTFData.Slice)", desc: "Garantiza 0 look-ahead en bordes de período, sincronía de índices con HistoricalClock y Zero-Copy." },
+          { key: "ALT", label: "Re-ejecutar storage.Resample sobre base1m[lo:hi] al inicio de cada período", desc: "También evita el look-ahead pero hace 1 copia de velas resampleadas por cada período." }
+        ]
+      },
+      {
+        id: "R4",
+        severity: "CRITICAL",
+        severityLabel: "CRÍTICO · DRIVER SQLITE & DAG EN B5",
+        axis: "DAG",
+        axisLabel: "3. DAG de Paquetes y SQLite",
+        title: "R4. Error 'sql: unknown driver \"sqlite\"' en store_sqlite_test.go y Desactualización de Driver en dependencias.md",
+        files: "internal/storage/sqlite/conn.go:10 · .ai/rules/human/dependencias.md:30 · FASE_3_RESEARCH_DISENO.md (§2 lín. 35, §3.8 lín. 623)",
+        simpleProblem: "En Go, abrir una base SQLite con `sql.Open(\"sqlite\", ...)` requiere que algún paquete importado haya registrado el driver `_ \"modernc.org/sqlite\"`. Hoy ese import existe ÚNICAMENTE dentro de `internal/storage/sqlite/conn.go`. Pero el diagrama DAG de §2 dice que `internal/sweeper` importa `internal/storage` (que NO importa `internal/storage/sqlite`).\nAdemás, `.ai/rules/human/dependencias.md` en la línea 30 todavía dice `_ \"github.com/mattn/go-sqlite3\" (CGO)` cuando el proyecto usa `modernc.org/sqlite` (Pure Go).",
+        simpleImpact: "Cuando en el Bloque B4 o B5 corras `go test ./internal/sweeper/...`, cualquier test de `store_sqlite_test.go` que llame a `sql.Open(\"sqlite\", ...)` va a fallar inmediatamente con el error fatal: `sql: unknown driver \"sqlite\" (forgotten import?)`.",
+        simpleSolution: "1) En `internal/storage/sqlite/conn.go`, agregar el helper `OpenSQLiteReadWrite(dbPath string) (*sql.DB, error)` (con `PRAGMA journal_mode=WAL; synchronous=NORMAL; busy_timeout=5000;`, sin ejecutar `SchemaDDL` de `market.db`) y que `internal/sweeper` importe `internal/storage/sqlite`.\n2) En B1, actualizar también la línea 30 de `.ai/rules/human/dependencias.md` para que figure `_ \"modernc.org/sqlite\"` (Pure Go, 0 CGO, solo en `conn.go`).",
+        simpleWhy: "Porque cumple la regla de `dependencias.md` ('importar el driver SQLite SÓLO en `conn.go`'), reutiliza la configuración WAL/pragmas probada en Fase 1 y evita el crash por driver no registrado al testear `internal/sweeper`.",
+        simpleExample: "En Bloque B5 corrés `go test -race -count=1 ./internal/sweeper/...`:\n• Sin R4: `store_sqlite.go` llama a `sql.Open(\"sqlite\", path)` -> falla con `unknown driver \"sqlite\"` porque nadie importó `internal/storage/sqlite`.\n• Con R4: `store_sqlite.go` llama a `sqlite.OpenSQLiteReadWrite(path)` -> el driver queda registrado y abre `research.db` con WAL activo.",
+        problem: `Dos detalles concretos al cruzar §2 y §3.8 contra internal/storage/sqlite/conn.go y .ai/rules/human/dependencias.md:
+1) En internal/storage/sqlite/conn.go:10 está el único import _ "modernc.org/sqlite" de todo el repositorio (y OpenMarketReadWrite ejecuta InitSchema con las tablas candles_1m/funding de market.db).
+Si internal/sweeper/store_sqlite.go abre data/research.db llamando directamente a sql.Open("sqlite", dbPath) sin importar internal/storage/sqlite (y sin importar _ "modernc.org/sqlite", que está prohibido fuera de conn.go por dependencias.md línea 30), 'go test ./internal/sweeper/...' falla con:
+   sql: unknown driver "sqlite" (forgotten import?)
+2) En .ai/rules/human/dependencias.md línea 30 todavía figura '_ "github.com/mattn/go-sqlite3" | Registro CGO del driver (SÓLO en conn.go)', desalineado de 'modernc.org/sqlite' (Pure Go, CGO_ENABLED=0) que usa realmente conn.go.`,
+        badCode: `// En internal/sweeper/store_sqlite.go si solo se importa "database/sql":
+db, err := sql.Open("sqlite", dbPath)
+// -> Al correr 'go test ./internal/sweeper/...':
+// FAIL: sql: unknown driver "sqlite" (forgotten import?)`,
+        solution: `1) En internal/storage/sqlite/conn.go exponer func OpenSQLiteReadWrite(dbPath string) (*sql.DB, error) que crea el directorio, abre sql.Open("sqlite", dbPath) y aplica los PRAGMAs WAL/NORMAL/busy_timeout (y que OpenMarketReadWrite lo invoque antes de InitSchema).
+2) En §2 (DAG), explicitar que internal/sweeper importa internal/storage y internal/storage/sqlite.
+3) En B1, corregir la línea 30 de .ai/rules/human/dependencias.md a _ "modernc.org/sqlite" (Pure Go, 0 CGO).`,
+        goodCode: `// En internal/storage/sqlite/conn.go:
+// OpenSQLiteReadWrite abre o crea una base SQLite en modo WAL sin aplicar el DDL de market.db.
+func OpenSQLiteReadWrite(dbPath string) (*sql.DB, error) {
+    if err := os.MkdirAll(filepath.Dir(dbPath), 0755); err != nil {
+        return nil, fmt.Errorf("no se pudo crear directorio: %w", err)
+    }
+    db, err := sql.Open("sqlite", dbPath)
+    // ... aplica PRAGMA journal_mode=WAL; synchronous=NORMAL; busy_timeout=5000;
+    return db, nil
+}`,
+        options: [
+          { key: "REC", label: "Aplicar Recomendada (Reutilizar sqlite.OpenSQLiteReadWrite desde conn.go + actualizar dependencias.md)", desc: "Respeta la regla de driver único en conn.go y garantiza que go test ./internal/sweeper/... funcione a la primera." },
+          { key: "ALT", label: "Importar _ \"modernc.org/sqlite\" también dentro de internal/sweeper/store_sqlite.go", desc: "Funciona en tests, pero duplica el import del driver fuera de conn.go." }
+        ]
+      },
+      {
+        id: "R5",
+        severity: "IMPORTANT",
+        severityLabel: "IMPORTANTE · PERFILES EN MULTI-PERÍODO",
+        axis: "METRICS",
+        axisLabel: "4. Perfiles y Mesetas Multi-Fold",
+        title: "R5. Clasificación de ProfileTag Global en IS_PERIODS (Suma vs Promedio de Trades por Período) y Inputs de EvaluatePlateau",
+        files: "internal/research/metrics/regime.go (§3.6) · internal/sweeper/pool.go (§3.8 lín. 603-614)",
+        simpleProblem: "La regla de los perfiles `LOW_FREQ_HOLDING` y `SNIPER_LOW_FREQ` mira si `TotalTrades < 10`. Eso funciona bárbaro dentro de 1 período individual (ej. un semestre de 180 días en `folds.csv`). Pero si en `IS_PERIODS` partís 2018–2022 en 9 semestres, un Francotirador (`SNIPER_LOW_FREQ`) que hace solo 2 trades por semestre suma `9 * 2 = 18 trades` en todo el sweep.",
+        simpleImpact: "Si para llenar la columna `profile_tag` de la Tabla 1 (`sweep_cells` / `cells.csv`) usás la SUMA total de trades de los 9 períodos (`18 >= 10`), ¡la Tabla 1 jamás va a etiquetar a ninguna estrategia como `SNIPER_LOW_FREQ` ni `LOW_FREQ_HOLDING` cuando haya varios períodos! Además, conviene dejar escrito qué campos exactos de `ISGlobal` alimentan `EvaluatePlateau`.",
+        simpleSolution: "Especificar en §3.8:\n1) En la Tabla 2 (`sweep_cell_periods` / `folds.csv`), `ProfileTag` se evalúa con los `TotalTrades` y `ExposurePct` de ese período individual.\n2) En la Tabla 1 (`sweep_cells` / `cells.csv`), el `ProfileTag` global de la celda se evalúa sobre el **promedio por período IS** (`avgTradesPerISPeriod < 10` y `avgExposurePctIS`).\n3) `EvaluatePlateau` se alimenta con `CenterScore = ISGlobal.MedianScore`, `EffectiveMaxDD = ISGlobal.WorstMaxDD` y `TotalTrades = sum(IS TotalTrades)`.",
+        simpleWhy: "Porque mantiene el significado real de 'menos de 10 trades por ventana/período' sin importar si dividiste tu historia en 2, 5 o 10 períodos, y conecta sin ambigüedad `ISGlobal` con `EvaluatePlateau`.",
+        simpleExample: "Sweep 2018–2022 dividido en 9 semestres (IS_PERIODS de 180 días):\n• Estrategia Sniper hace 2 trades por semestre (18 trades en los 9 semestres) con ExposurePct = 12%.\n• Si sumás (18 >= 10): en `cells.csv` aparece como `BALANCED` (perdés de vista que es un Sniper).\n• Con R5 (promedio 2 trades/período < 10 y Exposure 12% < 50%): aparece correctamente como `SNIPER_LOW_FREQ` tanto en `folds.csv` como en `cells.csv`.",
+        problem: `En §3.8 (líneas 604-614), CellSweepResult tiene un único ProfileTag global (que va a la tabla sweep_cells y cells.csv) y un Plateau (CellPlateauStats), mientras que ByWindow tiene []metrics.RunMetrics (1 por período P1..Pk).
+Faltan dos reglas de agregación entre ByWindow (N períodos IS) y el resumen de la celda:
+1) Si ClassifyStrategyProfile global se invoca con la suma de TotalTrades de todos los períodos IS, cualquier estrategia de 2 trades por semestre en un sweep de 8 semestres suma 16 trades (>= 10) y pierde su etiqueta LOW_FREQ_HOLDING / SNIPER_LOW_FREQ en la Tabla 1.
+2) En §3.7 línea 585, EvaluatePlateau verifica CenterScore > 0, TotalTrades >= MinTrades y MaxDD <= MaxDDLimit, pero no dice explícitamente que en multi-período toma CenterScore = ISGlobal.MedianScore, MaxDD = ISGlobal.WorstMaxDD y TotalTrades = suma de TotalTrades en períodos IS.`,
+        badCode: `// Si en multi-período (9 semestres IS) se suma TotalTrades antes de ClassifyStrategyProfile:
+totalISTrades := 18 // (2 trades por semestre * 9 semestres)
+// 18 >= 10 -> ClassifyStrategyProfile devuelve BALANCED en vez de SNIPER_LOW_FREQ!`,
+        solution: `Dejar explícito en §3.8:
+1) Para el ProfileTag global de CellSweepResult (Tabla 1): usar el promedio de trades por período IS (int(math.Round(float64(sumISTrades) / float64(numISPeriods)))) y las medias de ExposurePct, WinRate y Payoff en IS (si sumISTrades == 0 y ningún período IS quedó OpenAtEnd -> INACTIVE).
+2) Para EvaluatePlateau: cada celda se evalúa con CenterScore = ISGlobal.MedianScore, EffectiveMaxDD = ISGlobal.WorstMaxDD y TotalTrades = sumISTrades.`,
+        goodCode: `// En agregación IS de CellSweepResult (pool.go):
+// 1. Alimentación de EvaluatePlateau (100% desde períodos IS):
+//    centerScore = cell.ISGlobal.MedianScore
+//    worstDD     = cell.ISGlobal.WorstMaxDD
+//    totalTrades = sumISTrades
+// 2. ProfileTag global normalizado por período IS:
+avgTradesPerPeriod := int(math.Round(float64(sumISTrades) / float64(isPeriodsCount)))`,
+        options: [
+          { key: "REC", label: "Aplicar Recomendada (Normalizar ProfileTag global por promedio de período IS + fijar inputs de EvaluatePlateau)", desc: "Preserva las etiquetas SNIPER_LOW_FREQ y LOW_FREQ_HOLDING en sweeps multi-período y blinda EvaluatePlateau." },
+          { key: "ALT", label: "Usar la suma total de trades de todos los períodos IS para ProfileTag global", desc: "Más simple, pero en sweeps con muchos períodos casi ninguna celda quedará bajo 10 trades totales." }
+        ]
+      },
+      {
+        id: "R6",
+        severity: "MINOR",
+        severityLabel: "MENOR · PRECISIÓN EN TESTS B3",
+        axis: "METRICS",
+        axisLabel: "5. Identidad Contable y ExposurePct",
+        title: "R6. Aclarar Diferencia de estNetFee en Snapshot OpenAtEnd vs FinalNetEquityUSDT y Fórmula Exacta de ExposurePct",
+        files: "internal/research/metrics/trades.go (§3.6 lín. 512-516) · internal/research/metrics/metrics.go (§3.6 lín. 464, 468)",
+        simpleProblem: "Dos detalles de fórmulas en §3.6 que pueden hacer tropezar a los tests del Bloque B3:\n1) Cuando queda una posición abierta al final (`OpenAtEnd == true`), el snapshot en `ExtractTradeCycles` le resta la comisión estimada de cierre (`estNetFee`), pero la última muestra de `EquitySampler` (`FinalNetEquityUSDT`) mide el equity a `lastCandle.Close` SIN restar esa comisión futura de cierre.\n2) `ExposurePct` se usa tanto para `TimingExcess` como para separar `HOLDING` de `SNIPER`, pero su ecuación exacta con `evalStartMs` y `evalEndMs` no está escrita en §3.6.",
+        simpleImpact: "Si en B3 el test de aceptación verifica `sum(TradeCycle.NetPnL) == FinalNetEquityUSDT - InitialCapitalUSDT` sobre una corrida con `OpenAtEnd == true`, el test va a fallar por el valor de `estNetFee` (ej. $0.75 USDT).",
+        simpleSolution: "Dejar escritas en §3.6 ambas ecuaciones:\n1) Si `!OpenAtEnd`: `sum(TradeCycle.NetPnL) == Ledger.NetPnL() == FinalNetEquity - InitialCapital`.\n   Si `OpenAtEnd`: `sum(TradeCycle.NetPnL) == (FinalNetEquity - InitialCapital) - estCloseNetFee` (o descontar también `estCloseNetFee` en `FinalNetEquityUSDT` cuando `OpenAtEnd == true`).\n2) `ExposurePct = clamp(float64(sumHoldDurationMs) / float64(evalEndMs - evalStartMs), 0.0, 1.0)`.",
+        simpleWhy: "Porque elimina cualquier contradicción entre el test de ciclo de trades y el test de curva de equity en posiciones abiertas al cierre.",
+        simpleExample: "Cuenta de $1.000 compra BTC y al terminar el período sigue abierta con +$100 de ganancia flotante, -$0.75 de fee de entrada y -$0.82 de fee estimado de salida (`estNetFee`):\n• `FinalNetEquityUSDT` en el Sampler = $1.099,25 (+$99,25).\n• `TradeCycle[0].NetPnL` con snapshot de salida = +$98,43 (+$99,25 - $0,82 de salida).",
+        problem: `En §3.6 punto 1 (líneas 512-516), el ciclo snapshot de cierre virtual suma estNetFee (comisión Taker estimada de salida al precio lastCandle.Close) a cur.NetFeesBNB.
+En cambio, en loop.go líneas 255-259, EquitySampler registra mtmEquity al cierre del último minuto sin simular una orden de venta ni su fee de salida.
+Si no se aclara esa diferencia de estNetFee (o si no se unifica descontando estNetFee), un test en B3 que compare sum(TradeCycle.NetPnL) contra FinalNetEquityUSDT - InitialCapitalUSDT cuando OpenAtEnd == true fallará por estNetFee.
+Además, conviene explicitar la fórmula de ExposurePct acotada a [evalStartMs, evalEndMs].`,
+        badCode: `// Si un test en B3 asume para OpenAtEnd == true:
+// sum(cycles.NetPnL) == FinalNetEquityUSDT - InitialCapitalUSDT
+// -> Falla por estNetFee (la comisión de cierre virtual incluida en el snapshot de TradeCycle)!`,
+        solution: `Explicitar en §3.6:
+1) Identidad contable de ExtractTradeCycles:
+   - Cuando !OpenAtEnd: sum(c.NetPnL) == Ledger.NetPnL() == FinalNetEquity - InitialCapital.
+   - Cuando OpenAtEnd:  sum(c.NetPnL) == (FinalNetEquity - InitialCapital) - estCloseNetFee.
+2) Fórmula de ExposurePct: sum(c.HoldDurationMs) / float64(evalEndMs - evalStartMs), acotado a [0.0, 1.0].`,
+        goodCode: `// Fórmula exacta de ExposurePct en [evalStartMs, evalEndMs]:
+var heldMs int64
+for _, c := range cycles {
+    heldMs += c.HoldDurationMs
+}
+exposurePct := math.Min(1.0, math.Max(0.0, float64(heldMs)/float64(evalEndMs.Sub(evalStartMs))))`,
+        options: [
+          { key: "REC", label: "Aplicar Recomendada (Explicitar relación con estCloseNetFee y ecuación de ExposurePct en §3.6)", desc: "Evita tests contradictorios en B3 y deja ExposurePct 100% determinista." },
+          { key: "ALT", label: "Descontar estCloseNetFee también de FinalNetEquityUSDT cuando OpenAtEnd == true", desc: "Hace que FinalNetEquityUSDT - InitialCapital coincida exactamente con el snapshot de TradeCycle." }
+        ]
+      },
+      {
+        id: "R7",
+        severity: "MINOR",
+        severityLabel: "MENOR · ALCANCE DE PARÁMETROS EN YAML",
+        axis: "DAG",
+        axisLabel: "6. Esquema YAML del Sweep",
+        title: "R7. Aclarar si params: del Sweep Barre Solo Parámetros de Plantilla o También Leverage / Sizing del Sleeve",
+        files: "internal/runtime/compiler.go:100,231 · config/profiles/usr_00000001/prof_00000001.yaml:17-20",
+        simpleProblem: "Hoy en `CompileSleeve(sleeve, memOverrides)` (`internal/runtime/compiler.go:100`), los `memOverrides` se validan estrictamente contra la sección `params:` de la plantilla (`strat_00000001@v1.yaml`). Si un parámetro no existe en la plantilla, `ResolveTemplateParams` devuelve error.\nEso significa que parámetros que viven en el perfil/sleeve (como `leverage: 1` o `sizing_rate: \"1.00\"`) no se pueden poner dentro de `params:` del sweep a menos que se aclare o se soporte.",
+        simpleImpact: "No rompe el diseño actual (porque el ejemplo `swp_00000001.yaml` solo barre parámetros de la plantilla: `tf_fast`, `rsi_period`, `ema_fast`, `ema_slow`, `sl_pct`, `tp_pct`), pero si en un sweep futuro ponés `leverage: [1, 2, 3]` dentro de `params:`, `ResolveTemplateParams` lo va a rechazar diciendo que `leverage` no está declarado en la plantilla.",
+        simpleSolution: "Dejar explícito en §3.1 que todas las claves de `params:` en `swp_*.yaml` deben existir en `StrategyTemplate.Params` (que se valida en `PlanSweep` antes de correr), o bien reservar claves opcionales de sleeve si más adelante querés barrer `leverage`.",
+        simpleWhy: "Porque alinear el contrato de `PlanSweep` con lo que ya hace `config.ResolveTemplateParams` (`compiler.go:244`) evita sorpresas al armar nuevos archivos YAML de sweep.",
+        simpleExample: "En `swp_00000001.yaml`:\n• `ema_fast`, `sl_pct`, `tp_pct` están en `strat_00000001@v1.yaml` -> `PlanSweep` los acepta.\n• Si alguien escribe una clave mal tipeada (`ema_fst: 9`), `PlanSweep` la rechaza en el Dry-Run en <1 ms antes de abrir `market.db`.",
+        problem: `En internal/config/resolver.go:244, ResolveTemplateParams verifica:
+  spec, exists := tpl.Params[name]
+  if !exists {
+      return nil, fmt.Errorf("param_override '%s' no está declarado en plantilla...", name)
+  }
+Conviene dejar explícito en §3.1 punto 4 que PlanSweep / LoadSweepConfig valida que cada clave en sweep.Params exista en tpl.Params (y que leverage / sizing_mode / sizing_rate se toman del sleeve referenciado en profile_ref).`,
+        badCode: `// Si en params: del sweep se incluye una clave que no está en StrategyTemplate.Params:
+// ResolveTemplateParams retorna error: "param_override 'xyz' no está declarado en plantilla"`,
+        solution: `Aclarar en §3.1 punto 4 que cada clave de params: en el sweep YAML se valida contra tpl.Params en load-time (rechazando claves inexistentes antes de expandir la grilla).`,
+        goodCode: `for paramName := range sweepCfg.Params {
+    if _, ok := tpl.Params[paramName]; !ok {
+        return fmt.Errorf("param '%s' en sweep '%s' no existe en plantilla '%s'", paramName, sweepCfg.SweepID.Value, tpl.TemplateID.Value)
+    }
+}`,
+        options: [
+          { key: "REC", label: "Aplicar Recomendada (Explicitar que params: valida existencia en StrategyTemplate.Params en load-time)", desc: "100% consistente con CompileSleeve y ResolveTemplateParams de Fase 2.B." },
+          { key: "ALT", label: "Permitir además overrides opcionales de leverage y sizing_rate en el YAML del sweep", desc: "Agrega soporte por si querés barrer leverage (ej. 1x, 2x, 3x) dentro de un mismo sweep." }
+        ]
+      }
+    ];
+
+    const STORAGE_KEY = 'sr_aurum_plan_y_revision_fase3_v1';
+    const DOUBT_KEY = 'DONT_UNDERSTAND';
+    const PENDING_KEY = 'PENDING';
+    const TAB_PLAN_VISUAL = 'PLAN_VISUAL';
+    const TAB_VEREDICTO_CHECK = 'VEREDICTO_CHECK';
+    const TAB_SUMMARY_R = 'SUMMARY_R';
+
+    const state = {
+      activeTab: TAB_PLAN_VISUAL,
+      severityFilter: 'ALL',
+      statusFilter: 'ALL',
+      axisFilter: 'ALL',
+      modalScope: 'BATCH',
+      decisions: {},
+      checked: {},
+      notes: {}
+    };
+
+    // Estado inicial: todo en PENDING (para avanzar al ritmo propio, según blueprint)
+    function initDefaultState() {
+      FINDINGS.forEach(f => {
+        state.decisions[f.id] = PENDING_KEY;
+        state.checked[f.id] = false;
+        state.notes[f.id] = "";
+      });
+    }
+
+    function loadSavedState() {
+      initDefaultState();
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (!raw) return;
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') {
+          if (typeof parsed.activeTab === 'string') {
+            const validTab = parsed.activeTab === TAB_PLAN_VISUAL ||
+                             parsed.activeTab === TAB_VEREDICTO_CHECK ||
+                             parsed.activeTab === TAB_SUMMARY_R ||
+                             FINDINGS.some(f => f.id === parsed.activeTab);
+            state.activeTab = validTab ? parsed.activeTab : TAB_PLAN_VISUAL;
+          }
+          FINDINGS.forEach(f => {
+            if (parsed.decisions && typeof parsed.decisions[f.id] === 'string') {
+              state.decisions[f.id] = parsed.decisions[f.id];
+            }
+            if (parsed.checked && typeof parsed.checked[f.id] === 'boolean') {
+              state.checked[f.id] = parsed.checked[f.id];
+            }
+            if (parsed.notes && typeof parsed.notes[f.id] === 'string') {
+              state.notes[f.id] = parsed.notes[f.id];
+            }
+          });
+        }
+      } catch (_) {}
+    }
+
+    function saveState() {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify({
+          activeTab: state.activeTab,
+          decisions: state.decisions,
+          checked: state.checked,
+          notes: state.notes
+        }));
+      } catch (_) {}
+    }
+
+    loadSavedState();
+
+    function escapeHtml(s) {
+      if (!s) return "";
+      return String(s)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    function getBadgeClass(sev) {
+      if (sev === "CRITICAL") return "badge-crit";
+      if (sev === "IMPORTANT") return "badge-imp";
+      return "badge-min";
+    }
+
+    function getNavIdClass(sev) {
+      if (sev === "CRITICAL") return "nav-id-crit";
+      if (sev === "IMPORTANT") return "nav-id-imp";
+      return "nav-id-min";
+    }
+
+    function getCardClass(sev) {
+      if (sev === "CRITICAL") return "crit";
+      if (sev === "IMPORTANT") return "imp";
+      return "min";
+    }
+
+    function getShortTitle(f) {
+      return f.title.replace(/^R\d+\./, '').trim();
+    }
+
+    function getStatusInfo(f) {
+      const key = state.decisions[f.id] || PENDING_KEY;
+      if (key === PENDING_KEY) {
+        return { key, isPending: true, isDoubt: false, badgeCls: 'badge-pending', badgeText: '⏳ Pendiente', dot: '⏳', dotCls: 'text-muted' };
+      }
+      if (key === DOUBT_KEY) {
+        return { key, isPending: false, isDoubt: true, badgeCls: 'badge-doubt', badgeText: '❓ No entiendo', dot: '❓', dotCls: 'text-amber' };
+      }
+      const opt = f.options.find(o => o.key === key) || f.options[0];
+      return {
+        key: opt.key,
+        opt,
+        isPending: false,
+        isDoubt: false,
+        badgeCls: 'badge-ok',
+        badgeText: `${opt.key}: ${opt.label.split('(')[0].trim()}`,
+        dot: `✓ ${opt.key}`,
+        dotCls: 'text-emerald'
+      };
+    }
+
+    function switchTab(tabId, scrollId) {
+      state.activeTab = tabId;
+      saveState();
+      renderAll();
+      if (scrollId) {
+        setTimeout(() => {
+          const el = document.getElementById(scrollId);
+          if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }, 30);
+      } else {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+    }
+
+    function setSeverityFilter(sev) {
+      state.severityFilter = sev;
+      renderTabViewport();
+    }
+
+    function setStatusFilter(st) {
+      state.statusFilter = st;
+      renderTabViewport();
+    }
+
+    function setAxisFilter(axis) {
+      state.axisFilter = axis;
+      renderTabViewport();
+    }
+
+    function selectFindingOption(findingId, optKey) {
+      state.decisions[findingId] = optKey;
+      state.checked[findingId] = (optKey !== PENDING_KEY);
+      saveState();
+      renderAll();
+    }
+
+    function toggleChecked(findingId, ev) {
+      if (ev) ev.stopPropagation();
+      state.checked[findingId] = !state.checked[findingId];
+      saveState();
+      renderAll();
+    }
+
+    function selectCheckedByFilter(mode) {
+      FINDINGS.forEach(f => {
+        const key = state.decisions[f.id] || PENDING_KEY;
+        if (mode === 'ALL') state.checked[f.id] = true;
+        else if (mode === 'NONE') state.checked[f.id] = false;
+        else if (mode === 'NON_PENDING') state.checked[f.id] = (key !== PENDING_KEY);
+      });
+      saveState();
+      renderAll();
+    }
+
+    function updateFindingNote(findingId, val) {
+      state.notes[findingId] = val;
+      saveState();
+    }
+
+    function applyAllRecommended() {
+      FINDINGS.forEach(f => {
+        state.decisions[f.id] = f.options[0].key;
+        state.checked[f.id] = true;
+      });
+      saveState();
+      renderAll();
+    }
+
+    function resetAllToPending() {
+      initDefaultState();
+      saveState();
+      renderAll();
+    }
+
+    function copyTextWithFeedback(text, btn, okLabel) {
+      const finish = () => {
+        if (!btn) return;
+        const old = btn.innerHTML;
+        btn.innerHTML = okLabel || "✅ ¡Copiado!";
+        setTimeout(() => { btn.innerHTML = old; }, 2000);
+      };
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(finish).catch(() => {
+          fallbackCopyText(text);
+          finish();
+        });
+      } else {
+        fallbackCopyText(text);
+        finish();
+      }
+    }
+
+    function fallbackCopyText(text) {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.left = '-9999px';
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand('copy'); } catch (_) {}
+      document.body.removeChild(ta);
+    }
+
+    function formatSingleFindingText(f) {
+      const info = getStatusInfo(f);
+      const shortTitle = getShortTitle(f);
+      const note = (state.notes[f.id] || "").trim();
+      const noteSuffix = note ? `\n- **Mi consulta / nota:** ${note}` : '';
+
+      if (info.isDoubt) {
+        return `Sobre **${f.id}** (*${shortTitle}*) de la Revisión Crítica de \`docs/fases/FASE_3_RESEARCH_DISENO.md\`:\n- **Estado:** ❓ **No entiendo este punto.** Por favor explicamelo de forma simple (qué pasa exactamente si no se cambia, un ejemplo concreto y por qué conviene la solución propuesta) antes de decidir si aplicarlo.${noteSuffix}`;
+      }
+      if (info.isPending) {
+        return `Sobre **${f.id}** (*${shortTitle}*) de la Revisión Crítica de \`docs/fases/FASE_3_RESEARCH_DISENO.md\`:\n- **Estado:** ⏳ Todavía no decidí; quiero consultarte puntualmente sobre este punto.${noteSuffix}`;
+      }
+      return `Sobre **${f.id}** (*${shortTitle}*) de la Revisión Crítica de \`docs/fases/FASE_3_RESEARCH_DISENO.md\`:\n- **Decisión:** **[${info.opt.key}]** ${info.opt.label}${noteSuffix}`;
+    }
+
+    function copySingleFinding(findingId, btn, ev) {
+      if (ev) ev.stopPropagation();
+      const f = FINDINGS.find(item => item.id === findingId);
+      if (!f) return;
+      copyTextWithFeedback(formatSingleFindingText(f), btn, "✅ ¡Copiado!");
+    }
+
+    function getScopedFindings(scope) {
+      if (scope === 'ALL') return FINDINGS;
+      if (scope === 'DOUBTS') return FINDINGS.filter(f => state.decisions[f.id] === DOUBT_KEY);
+      if (scope === 'NON_PENDING') return FINDINGS.filter(f => state.decisions[f.id] !== PENDING_KEY);
+      return FINDINGS.filter(f => !!state.checked[f.id]);
+    }
+
+    function buildSummaryMarkdown(scope) {
+      const items = getScopedFindings(scope);
+      if (items.length === 0) {
+        if (scope === 'DOUBTS') {
+          return "No hay refuerzos marcados con '❓ No entiendo' en este momento.";
+        }
+        return "No hay refuerzos tildados. Tildá al menos un punto (o hacé clic en '✓ Marcar Recomendadas') o usá '📋 Copiar solo [ID]' en la pestaña que quieras consultar.";
+      }
+
+      const decided = items.filter(f => {
+        const k = state.decisions[f.id];
+        return k !== PENDING_KEY && k !== DOUBT_KEY;
+      });
+      const doubts = items.filter(f => state.decisions[f.id] === DOUBT_KEY);
+      const pending = items.filter(f => state.decisions[f.id] === PENDING_KEY);
+
+      const lines = [];
+      lines.push(`Veredicto sobre los Refuerzos de \`docs/fases/FASE_3_RESEARCH_DISENO.md\` (${items.length} punto(s) seleccionado(s)):`);
+
+      if (decided.length > 0) {
+        lines.push("");
+        lines.push("### Decisiones tomadas (aplicar al diseño antes de Chat 2)");
+        decided.forEach(f => {
+          const info = getStatusInfo(f);
+          const note = (state.notes[f.id] || "").trim();
+          lines.push(`- **${f.id}** (${getShortTitle(f)}): **[${info.opt.key}]** ${info.opt.label}${note ? ` — *Nota: ${note}*` : ''}`);
+        });
+      }
+
+      if (doubts.length > 0) {
+        lines.push("");
+        lines.push("### Dudas (❓ No entiendo — necesito explicación antes de decidir)");
+        doubts.forEach(f => {
+          const note = (state.notes[f.id] || "").trim();
+          lines.push(`- **${f.id}** (${getShortTitle(f)}): Explicame en términos simples qué problema hay, qué pasa si no se cambia y por qué conviene la solución propuesta.${note ? ` — *Mi duda puntual: ${note}*` : ''}`);
+        });
+      }
+
+      if (pending.length > 0) {
+        lines.push("");
+        lines.push("### En consulta (⏳ Pendientes de decisión)");
+        pending.forEach(f => {
+          const note = (state.notes[f.id] || "").trim();
+          lines.push(`- **${f.id}** (${getShortTitle(f)}): Quiero revisar este punto.${note ? ` — *Nota: ${note}*` : ''}`);
+        });
+      }
+
+      return lines.join("\n");
+    }
+
+    function openSummaryModal(scope) {
+      state.modalScope = scope || 'BATCH';
+      refreshModalContent();
+      document.getElementById('summary-modal').classList.add('open');
+    }
+
+    function setModalScope(scope) {
+      state.modalScope = scope;
+      refreshModalContent();
+    }
+
+    function refreshModalContent() {
+      ['BATCH', 'NON_PENDING', 'DOUBTS', 'ALL'].forEach(s => {
+        const b = document.getElementById('mode-btn-' + s);
+        if (b) b.classList.toggle('active', s === state.modalScope);
+      });
+      document.getElementById('summary-text').textContent = buildSummaryMarkdown(state.modalScope);
+    }
+
+    function closeSummaryModal() {
+      document.getElementById('summary-modal').classList.remove('open');
+    }
+
+    function copyModalSummary() {
+      const txt = buildSummaryMarkdown(state.modalScope);
+      copyTextWithFeedback(txt, document.getElementById('btn-modal-copy'), "✅ ¡Copiado al Portapapeles!");
+    }
+
+    function copySelectedToClipboard() {
+      const btn = document.getElementById('btn-copy');
+      const items = getScopedFindings('BATCH');
+      if (items.length === 0) {
+        const old = btn.innerHTML;
+        btn.innerHTML = "⚠ Tildá al menos 1 decisión";
+        setTimeout(() => { btn.innerHTML = old; }, 2200);
+        return;
+      }
+      copyTextWithFeedback(buildSummaryMarkdown('BATCH'), btn, "✅ ¡Veredicto Copiado!");
+    }
+
+    function copyDoubtsToClipboard() {
+      const btn = document.getElementById('btn-copy-doubts');
+      const items = getScopedFindings('DOUBTS');
+      if (items.length === 0) {
+        const old = btn.innerHTML;
+        btn.innerHTML = "⚠ Sin dudas marcadas";
+        setTimeout(() => { btn.innerHTML = old; }, 2200);
+        return;
+      }
+      copyTextWithFeedback(buildSummaryMarkdown('DOUBTS'), btn, "✅ ¡Dudas Copiadas!");
+    }
+
+    function renderSidebar() {
+      document.getElementById('nav-main-list').innerHTML = `
+        <button type="button" class="nav-btn ${state.activeTab === TAB_PLAN_VISUAL ? 'active' : ''}" onclick="switchTab('${TAB_PLAN_VISUAL}')">
+          <div class="nav-btn-left">
+            <span class="nav-id" style="background:var(--emerald-soft); color:var(--emerald); border:1px solid rgba(16,185,129,0.4);">PLAN</span>
+            <span class="nav-title" style="font-weight:700;">Plan Fase 3 (B1..B5)</span>
+          </div>
+          <span class="nav-status-dot text-emerald">★</span>
+        </button>
+        <button type="button" class="nav-btn ${state.activeTab === TAB_VEREDICTO_CHECK ? 'active' : ''}" onclick="switchTab('${TAB_VEREDICTO_CHECK}')">
+          <div class="nav-btn-left">
+            <span class="nav-id" style="background:var(--sky-soft); color:var(--sky); border:1px solid rgba(56,189,248,0.4);">13/13</span>
+            <span class="nav-title" style="font-weight:700;">Check C1..C8 + M1..M5</span>
+          </div>
+          <span class="nav-status-dot text-emerald">✓</span>
+        </button>
+        <button type="button" class="nav-btn ${state.activeTab === TAB_SUMMARY_R ? 'active' : ''}" onclick="switchTab('${TAB_SUMMARY_R}')">
+          <div class="nav-btn-left">
+            <span class="nav-id" style="background:var(--rose-soft); color:#fb7185; border:1px solid rgba(244,63,94,0.4);">CRÍT</span>
+            <span class="nav-title" style="font-weight:700;">7 Puntos Débiles (R1..R7)</span>
+          </div>
+          <span class="nav-status-dot text-amber">!</span>
+        </button>
+      `;
+
+      const renderNavItems = (list) => list.map(f => {
+        const info = getStatusInfo(f);
+        return `
+          <button type="button" class="nav-btn ${state.activeTab === f.id ? 'active' : ''}" onclick="switchTab('${f.id}')" title="${escapeHtml(f.title)}">
+            <div class="nav-btn-left">
+              <span class="nav-id ${getNavIdClass(f.severity)}">${f.id}</span>
+              <span class="nav-title">${escapeHtml(getShortTitle(f))}</span>
+            </div>
+            <span class="nav-status-dot ${info.dotCls}">${escapeHtml(info.dot)}</span>
+          </button>
+        `;
+      }).join('');
+
+      document.getElementById('nav-crit-list').innerHTML = renderNavItems(FINDINGS.filter(f => f.severity === 'CRITICAL'));
+      document.getElementById('nav-min-list').innerHTML = renderNavItems(FINDINGS.filter(f => f.severity !== 'CRITICAL'));
+    }
+
+    function renderPlanVisualView() {
+      return `
+        <!-- RESUMEN EJECUTIVO Y FEEDBACK SINCERO -->
+        <section class="card" style="border-color: rgba(99, 102, 241, 0.45);">
+          <div class="section-header">
+            <div>
+              <span class="badge badge-axis">Vista 1 · Plan Consolidado &amp; Crítica Constructiva Real</span>
+              <h2 class="section-title" style="margin-top:6px;">Estado Real de <code>FASE_3_RESEARCH_DISENO.md</code></h2>
+              <p class="section-subtitle">
+                Visualización completa de la arquitectura del Sweeper, los acuerdos <code>D1..D5</code>, el esquema SQLite de <code>data/research.db</code>, los bloques <code>B1..B5</code> y el diagnóstico sincero contra el código real del repositorio.
+              </p>
+            </div>
+            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+              <button class="btn btn-sm btn-emerald" onclick="switchTab('${TAB_VEREDICTO_CHECK}')">✓ Ver Confirmación 13/13 (C1..M5)</button>
+              <button class="btn btn-sm btn-primary" onclick="switchTab('${TAB_SUMMARY_R}')">🔍 Ir a los 7 Puntos Débiles Nuevos (R1..R7) →</button>
+            </div>
+          </div>
+
+          <div class="grid-2" style="margin-bottom:16px;">
+            <div class="subbox subbox-success">
+              <div class="subbox-label text-emerald">✓ Lo que está genuinamente sólido (y ya contiene el 100% del veredicto previo)</div>
+              <p style="font-size:13px; line-height:1.55;">
+                1. <strong>Las 13 decisiones de <code>veredicto_auditoria_fase_3.md</code> (<code>C1..C8</code> y <code>M1..M5</code>) están todas plasmadas</strong> en el documento con sus estructuras y firmas.<br>
+                2. <strong>Arquitectura estadística sin sesgo de supervivencia:</strong> persistir el 100% de las celdas válidas en <code>data/research.db</code> (4 tablas SQLite) + <code>cells.csv</code> y <code>folds.csv</code> habilita Regresión, KNN y filtros SQL por clima (<code>BULL / BEAR / LATERAL</code>) sin perder las combinaciones que fallaron.<br>
+                3. <strong>Regularización Bayesiana (<code>Acuerdo_C6_v3</code> / Variante 6B) y Vecindad 8B:</strong> elimina <code>+Inf/NaN</code>, desempata por magnitud real y separa <code>LOW_FREQ_HOLDING</code> de <code>SNIPER_LOW_FREQ</code>.
+              </p>
+            </div>
+
+            <div class="subbox subbox-danger">
+              <div class="subbox-label text-rose">⚠ Crítica sincera: qué puntos débiles te quedaron sin ver al cruzar con el código real</div>
+              <p style="font-size:13px; line-height:1.55;">
+                Al contrastar línea por línea el documento contra <code>loop.go</code>, <code>conn.go</code>, <code>resample.go</code> y <code>compiler.go</code>, aparecieron <strong>4 bugs de ejecución/causalidad (<code>R1..R4</code>)</strong> y <strong>3 grises de diseño (<code>R5..R7</code>)</strong>:<br>
+                • <strong><code>R1</code> (Warmup <code>EvalStartMs</code>):</strong> la condición <code>FundingTimeMs &lt; EvalStartMs</code> deja vivo el funding de las <code>00:00:00Z</code> y se lo cobra a cualquier trade que abra en el minuto 0.<br>
+                • <strong><code>R2</code> (RAM en <code>NewTradingLoop</code>):</strong> <code>loop.go:35</code> fuerza <code>ledgerCap = minutes / 4</code> (~33 MiB/worker) e ignora tu <code>InitialLedgerCap = 2048</code>.<br>
+                • <strong><code>R3</code> (Sub-slice MTF):</strong> cortar TFs &gt; 1m sin exigir <code>CloseTime &lt;= win.EndMs</code> mete una última vela incompleta con precios futuros.<br>
+                • <strong><code>R4</code> (SQLite en B5):</strong> <code>store_sqlite.go</code> va a crashear con <code>sql: unknown driver "sqlite"</code> en <code>go test ./internal/sweeper/...</code> porque el driver solo se registra en <code>internal/storage/sqlite/conn.go</code>.
+              </p>
+            </div>
+          </div>
+
+          <!-- ACUERDOS D1..D5 -->
+          <div class="d-grid">
+            <div class="d-box">
+              <div class="d-box-top">
+                <span>D1 · Grilla YAML, Filtros 1e-8 &amp; Dry-Run</span>
+                <span class="badge badge-ok">Consolidado</span>
+              </div>
+              <div class="d-box-body">
+                YAML dedicado en <code>config/research/sweeps/&lt;sweep_id&gt;.yaml</code>. Tres formatos (fijo, lista ordenada/deduplicada <code>M2</code>, rango struct). Comillas <code>!!str</code> (D2). Filtros <code>ratio_gte</code> / <code>diff_gte</code> en $10^{-8}$. Valida ventana histórica en <code>instruments.yaml</code> (<code>C4</code>).
+              </div>
+              <div class="d-box-note">✓ Ver R7 para el contrato de claves de params vs plantilla.</div>
+            </div>
+
+            <div class="d-box">
+              <div class="d-box-top">
+                <span>D2 · Períodos IS (2017–2022) + OOS + Holdout</span>
+                <span class="badge badge-ok">Consolidado</span>
+              </div>
+              <div class="d-box-body">
+                Sello <code>holdout.yaml</code> validado antes de abrir SQLite. Modo <code>IS_PERIODS</code> divide el historial en períodos consecutivos <code>P1_IS..Pk_IS</code> alineados con <code>FloorToCoarsestBucket</code> (<code>C3</code>), con <code>Ledger</code> limpio en <code>EvalStartMs</code> y etiqueta <code>BULL | BEAR | LATERAL</code> (<code>C7</code>).
+              </div>
+              <div class="d-box-note">⚠ Reforzar borde de EvalStartMs con R1 y sub-slice MTF con R3.</div>
+            </div>
+
+            <div class="d-box">
+              <div class="d-box-top">
+                <span>D3 · Pool 12 Hilos, Scratch &amp; LRU</span>
+                <span class="badge badge-ok">Consolidado</span>
+              </div>
+              <div class="d-box-body">
+                Carga única en <code>SharedDataset</code> (unión de TFs <code>C1</code>). Bucle <strong>Período Afuera / Celdas Adentro</strong> con <code>FeatureCache.Clear()</code> entre períodos (<code>C3</code>). Singleflight multi-salida + LRU en bytes + <code>WorkerScratch</code> privado + <code>Reset()</code> exhaustivo en Clock/Ledger/Loop (<code>C2</code>).
+              </div>
+              <div class="d-box-note">⚠ Reforzar cap de NewTradingLoop en loop.go con R2.</div>
+            </div>
+
+            <div class="d-box">
+              <div class="d-box-top">
+                <span>D4 · Métricas 6B, Snapshot &amp; 5 Perfiles</span>
+                <span class="badge badge-ok">Consolidado</span>
+              </div>
+              <div class="d-box-body">
+                <code>NetEquity</code> y <code>DDTracker</code> neto de fees BNB (<code>C6</code>). <code>ExtractTradeCycles</code> sincroniza <code>prevLocked</code> en cada asiento + Snapshot <code>Close-At-Fold-End</code> (<code>C5</code>). Regularización Bayesiana 6B + cota <code>999.9999</code>. 5 perfiles (<code>HOLDING</code> vs <code>SNIPER</code>) y DSR en 2 pasos (<code>M4</code>).
+              </div>
+              <div class="d-box-note">⚠ Reforzar ProfileTag multi-período con R5 e identidad OpenAtEnd con R6.</div>
+            </div>
+
+            <div class="d-box">
+              <div class="d-box-top">
+                <span>D5 · Cero Descarte, Vecindad 8B &amp; research.db</span>
+                <span class="badge badge-ok">Consolidado</span>
+              </div>
+              <div class="d-box-body">
+                Se persiste el 100% de las celdas en <code>results[LinearIndex]</code> sin locks (<code>M2</code>). Vecindad 8B (<code>NeighborCoverage</code> y <code>PenalizedPlateauScore</code>, <code>C8</code>). <code>TradesHash</code> sobre asientos reales (<code>SequenceID &gt; 1</code>). Persistencia en <code>data/research.db</code> (4 tablas) + <code>cells.csv</code> + <code>folds.csv</code> + <code>report.json</code>.
+              </div>
+              <div class="d-box-note">⚠ Reforzar conexión SQLite con R4 para evitar unknown driver.</div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ARQUITECTURA, FLUJO DE EJECUCIÓN Y ESQUEMA SQLITE -->
+        <section class="card">
+          <div class="section-header">
+            <div>
+              <span class="badge badge-sky">Arquitectura &amp; Flujo de Datos</span>
+              <h2 class="section-title" style="margin-top:6px;">DAG de Paquetes, Pipeline del Pool y Esquema de <code>data/research.db</code></h2>
+              <p class="section-subtitle">
+                Cómo fluyen los datos desde el YAML y <code>market.db</code> (solo lectura) hasta los 12 workers, la caché LRU y las 4 tablas de <code>data/research.db</code>.
+              </p>
+            </div>
+          </div>
+
+          <div class="grid-2" style="margin-bottom:14px;">
+            <div class="subbox subbox-info">
+              <div class="subbox-label text-sky">1. DAG de Paquetes (Cero Ciclos) y Flujo en Memoria</div>
+              <pre>[ cmd/sweep ] (CLI: plan | run)
+   │
+   ├──► [ internal/sweeper ]
+   │       ├── grid.go / dryrun.go (Expansión ordenada, filtros 1e-8, AllRequiredTFs, PlanSweep)
+   │       ├── split.go            (IS_PERIODS / FIXED_SPLIT / ROLLING / ANCHORED + FloorToCoarsestBucket)
+   │       ├── cache.go            (FeatureCache: Singleflight Multi-Salida + LRU bytes + Clear())
+   │       ├── pool.go             (Período-Outer / Celdas-Inner, 12 workers con WorkerScratch privado)
+   │       └── store_sqlite.go     (Transacción única en data/research.db + cells.csv + folds.csv)
+   │
+   ├──► [ internal/research/metrics ] (TradeCycles + Snapshot cierre, Ratios 6B, 5 Perfiles, DSR)
+   ├──► [ internal/research/plateau ] (Vecindad ortogonal 8B, DetectInertAxes, Cero descarte)
+   ├──► [ internal/runtime ]          (CompileSleeve, AssembleConfigOnly)
+   ├──► [ internal/config ]           (Holdout, SweepConfigYAML, ResolveInstrumentSpecForWindow)
+   ├──► [ internal/storage/sqlite ]   (OpenMarketReadOnly, OpenSQLiteReadWrite)
+   └──► [ internal/engine/{loop,ledger,clock,venue,treasury} ]</pre>
+            </div>
+
+            <div class="subbox subbox-success">
+              <div class="subbox-label text-emerald">2. Las 4 Tablas Relacionales de <code>data/research.db</code> (100% de las Celdas)</div>
+              <pre>1. sweep_runs (1 fila por corrida de sweep)
+   PK: (sweep_id) · run_ts_ms, label, profile_ref, sleeve_id, venue, symbol,
+       template_ref, template_sha256, window_mode, start_ms, end_ms,
+       warmup_days, target_metric, valid_combinations, inert_axes_json
+
+2. sweep_periods (Catálogo de períodos P1_IS..Pk_IS / OOS y su clima)
+   PK: (sweep_id, window_id) · fold_index, kind ('IS'|'OOS'), load_start_ms,
+       eval_start_ms, end_ms, regime ('BULL'|'BEAR'|'LATERAL'), bh_cagr, bh_max_dd
+
+3. sweep_cells (Tabla 1 = espejo de cells.csv · 100% de las celdas sin descartes)
+   PK: (sweep_id, cell_id) · params_json (consultable con json_extract),
+       profile_tag, center_score, neighborhood_median, existing_neighbors,
+       max_ortho_neighbors, valid_neighbors, neighbor_coverage,
+       penalized_plateau_score, is_corner, passed_plateau,
+       is_global_*, is_bull_*, is_bear_*, is_lat_*, oos_global_*
+
+4. sweep_cell_periods (Tabla 2 = espejo de folds.csv · Detalle Celda × Período)
+   PK: (sweep_id, cell_id, window_id) · regime, profile_tag, total_trades,
+       closed_trades, open_at_end, win_rate, profit_factor, expectancy_usdt,
+       expectancy_pct, payoff, cagr, effective_max_dd, sharpe, sortino,
+       calmar, excess_cagr, timing_excess, deflated_sharpe, trades_hash</pre>
+            </div>
+          </div>
+
+          <div class="grid-3">
+            <div class="subbox">
+              <div class="subbox-label text-indigo">Fórmulas Regularizadas (Acuerdo_C6_v3)</div>
+              <p style="font-size:12.5px; color:var(--text-muted); line-height:1.5;">
+                • <code>MaxMetricRatio = 999.9999</code> (0 <code>NaN</code>, 0 <code>Inf</code>)<br>
+                • <code>Calmar = CAGR / max(EffectiveMaxDD, 0.01)</code><br>
+                • <code>ProfitFactor = GrossWin / max(GrossLoss, 0.005 * InitCap)</code><br>
+                • <code>Payoff = AvgWin / max(AvgLoss, 0.005 * InitCap)</code><br>
+                • <code>Sharpe/Sortino</code> con piso <code>sigma_floor = 0.002</code> diario<br>
+                • Día UTC exacto: <code>(ts.Raw() - 1) / DayInMs</code>
+              </p>
+            </div>
+
+            <div class="subbox">
+              <div class="subbox-label text-amber">5 Perfiles Operativos (&lt; 10 Trades)</div>
+              <p style="font-size:12.5px; color:var(--text-muted); line-height:1.5;">
+                • <code>INACTIVE</code>: <code>TotalTrades == 0 &amp;&amp; !OpenAtEnd</code><br>
+                • <code>LOW_FREQ_HOLDING</code>: <code>Trades &lt; 10 &amp;&amp; ExposurePct &gt;= 0.50</code><br>
+                • <code>SNIPER_LOW_FREQ</code>: <code>Trades &lt; 10 &amp;&amp; ExposurePct &lt; 0.50</code><br>
+                • <code>ASYMMETRIC_TREND</code>: <code>Trades &gt;= 10 &amp;&amp; WR &lt; 0.45 &amp;&amp; Payoff &gt;= 2.0</code><br>
+                • <code>BALANCED</code>: resto de estrategias activas (<code>Trades &gt;= 10</code>)
+              </p>
+            </div>
+
+            <div class="subbox">
+              <div class="subbox-label text-sky">Vecindad Ortogonal Opción 8B</div>
+              <p style="font-size:12.5px; color:var(--text-muted); line-height:1.5;">
+                • Celdas <code>[X]</code> podadas por filtros NO cuentan como vecinas fallidas.<br>
+                • <code>NeighborCoverage = ExistingNeighbors / MaxOrthoNeighbors</code><br>
+                • <code>PenalizedPlateauScore = NeighborhoodMedian * (0.5 + 0.5 * NeighborCoverage)</code><br>
+                • Ejes <code>bool</code> = partición categórica; ejes inertes detectados por <code>TradesHash</code> sobre asientos reales (<code>SequenceID &gt; 1</code>).
+              </p>
+            </div>
+          </div>
+        </section>
+
+        <!-- PLAN DE EJECUCIÓN POR BLOQUES B1..B5 -->
+        <section class="card">
+          <div class="section-header">
+            <div>
+              <span class="badge badge-ok">Ejecución Chat 2 · 5 Commits Atómicos</span>
+              <h2 class="section-title" style="margin-top:6px;">Plan Detallado por Bloques Cohesivos (<code>B1..B5</code>)</h2>
+              <p class="section-subtitle">
+                Desglose de qué construye cada bloque, qué archivos crea o modifica, qué casos borde valida y el comando exacto de consola en PowerShell 5.1.
+              </p>
+            </div>
+          </div>
+
+          <div style="display:flex; flex-direction:column; gap:12px;">
+            <div class="block-card">
+              <div class="block-card-head">
+                <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                  <span class="badge badge-sky">Bloque B1</span>
+                  <strong style="font-size:14.5px; color:#fff;">Reglas de Dependencias (M1), Config de Research, Holdout, Grilla Ordenada (M2), Validación D5 (C4) y Dry-Run</strong>
+                </div>
+                <span class="mono" style="font-size:11.5px; color:var(--text-muted);">Commit: <code>feat(sweeper): B1 config research, grilla y dry-run</code></span>
+              </div>
+              <div style="font-size:12.5px; color:var(--text-muted);">
+                <strong>Archivos:</strong> <code>.ai/rules/human/dependencias.md</code>, <code>.ai/rules/compiled/dependencias.json</code>, <code>internal/config/{paths.go,paths_test.go,schema.go,research.go,research_test.go}</code>, <code>config/research/{holdout.yaml,sweeps/swp_00000001.yaml}</code>, <code>internal/sweeper/{grid.go,dryrun.go,grid_test.go}</code>
+              </div>
+              <div style="font-size:12.5px; color:#e2e8f0;">
+                <strong>Casos borde obligatorios:</strong> rechazo de <code>window.end &gt; holdout.cutoff</code> sin abrir <code>market.db</code>; validación de ventana histórica <code>[minLoadStartMs, EndMs)</code> en <code>instruments.yaml</code> (Acuerdo D5); rechazo de decimales sin comillas <code>!!str</code>; ordenamiento ascendente y deduplicación de listas explícitas (<code>[100, 21, 50] -&gt; [21, 50, 100]</code>); filtros <code>ratio_gte</code> y <code>diff_gte</code> en $10^{-8}$; recolección de <code>AllRequiredTFs</code>.
+              </div>
+              <pre>gofmt -w pkg internal cmd ; go vet ./pkg/... ./internal/... ; go test -count=1 ./internal/config/... ./internal/sweeper/... ; z_legacy_python\.venv\Scripts\python.exe .agents\skills\skill-go-docstrings\scripts\check_docstrings.py --changed</pre>
+            </div>
+
+            <div class="block-card">
+              <div class="block-card-head">
+                <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                  <span class="badge badge-sky">Bloque B2</span>
+                  <strong style="font-size:14.5px; color:#fff;">Períodos WFO (C3, C7), Reset() Exhaustivo en Clock/Ledger/Loop (C2), DDTracker Neto (C6) y FeatureCache Multi-Salida + LRU (C1)</strong>
+                </div>
+                <span class="mono" style="font-size:11.5px; color:var(--text-muted);">Commit: <code>feat(sweeper): B2 periodos WFO, reset zero-alloc y feature cache LRU</code></span>
+              </div>
+              <div style="font-size:12.5px; color:var(--text-muted);">
+                <strong>Archivos:</strong> <code>internal/engine/clock/{clock.go,clock_test.go}</code>, <code>internal/engine/ledger/{journal.go,journal_test.go,sampler.go,sampler_test.go}</code>, <code>internal/engine/loop/{loop_sizing.go,loop.go,loop_test.go}</code>, <code>internal/runtime/{assembler.go,assembler_test.go}</code>, <code>internal/sweeper/{split.go,cache.go,split_cache_test.go}</code>
+              </div>
+              <div style="font-size:12.5px; color:#e2e8f0;">
+                <strong>Casos borde obligatorios:</strong> <code>IS_PERIODS</code>, <code>FIXED_SPLIT</code>, <code>ROLLING</code> y <code>ANCHORED</code> alineados con <code>FloorToCoarsestBucket</code>; paridad bit a bit de <code>TradingLoop.Reset</code> + <code>HistoricalClock.Reset</code> tras posición abierta al cierre (<code>0 allocs/op</code>); <code>DrawdownTracker</code> en 24 bytes descontando fees BNB; <code>FeatureCache</code> bajo <code>go test -race</code> con 12 goroutines calculando MACD/BB/Stoch/ADX una sola vez por parámetro con <code>WorkerScratch</code> privado.
+              </div>
+              <pre>gofmt -w pkg internal cmd ; go vet ./pkg/... ./internal/... ; go test -race -count=1 ./internal/engine/clock/... ./internal/engine/ledger/... ./internal/engine/loop/... ./internal/runtime/... ./internal/sweeper/... ; z_legacy_python\.venv\Scripts\python.exe .agents\skills\skill-go-docstrings\scripts\check_docstrings.py --changed</pre>
+            </div>
+
+            <div class="block-card">
+              <div class="block-card-head">
+                <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                  <span class="badge badge-sky">Bloque B3</span>
+                  <strong style="font-size:14.5px; color:#fff;">Métricas Regularizadas (Acuerdo_C6_v3), Snapshot Cierre (C5), 5 Perfiles y Mesetas 8B Sin Descarte (C8)</strong>
+                </div>
+                <span class="mono" style="font-size:11.5px; color:var(--text-muted);">Commit: <code>feat(research): B3 metricas regularizadas 6B, perfiles y mesetas 8B</code></span>
+              </div>
+              <div style="font-size:12.5px; color:var(--text-muted);">
+                <strong>Archivos:</strong> <code>internal/research/metrics/{trades.go,metrics.go,regime.go,metrics_test.go}</code>, <code>internal/research/plateau/{plateau.go,plateau_test.go}</code>
+              </div>
+              <div style="font-size:12.5px; color:#e2e8f0;">
+                <strong>Casos borde obligatorios:</strong> <code>ExtractTradeCycles</code> con 3 parciales <code>StagedTP</code> + recompra DCA + funding en cascada (<code>AvailableCash == 0</code>) + snapshot <code>ClosedAtWindow</code> cuando queda posición abierta; 0 pérdidas produce ratios regularizados finitos JSON-safe donde +$500 rankea arriba de +$10; clasificación de los 5 perfiles; <code>EvaluatePlateau</code> retorna el 100% de las celdas con vecindad 8B y <code>TradesHash</code> distingue dos estrategias <code>OpenAtEnd</code> con distinta fecha de entrada.
+              </div>
+              <pre>gofmt -w pkg internal cmd ; go vet ./pkg/... ./internal/... ; go test -count=1 ./internal/research/... ; z_legacy_python\.venv\Scripts\python.exe .agents\skills\skill-go-docstrings\scripts\check_docstrings.py --changed</pre>
+            </div>
+
+            <div class="block-card">
+              <div class="block-card-head">
+                <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                  <span class="badge badge-sky">Bloque B4</span>
+                  <strong style="font-size:14.5px; color:#fff;">Worker Pool Concurrente (12 hilos), Recolección Determinista por Período/Régimen y Benchmarks</strong>
+                </div>
+                <span class="mono" style="font-size:11.5px; color:var(--text-muted);">Commit: <code>feat(sweeper): B4 worker pool concurrente y agregacion por regimen</code></span>
+              </div>
+              <div style="font-size:12.5px; color:var(--text-muted);">
+                <strong>Archivos:</strong> <code>internal/sweeper/{pool.go,pool_test.go,benchmark_test.go}</code>
+              </div>
+              <div style="font-size:12.5px; color:#e2e8f0;">
+                <strong>Casos borde obligatorios:</strong> paridad bit a bit entre 1 worker y 12 workers bajo <code>go test -race</code> (mismos <code>TradesHash</code>, mismos rankings <code>Bull/Bear/Lateral/Global</code> y escritura directa en <code>cells[cell.LinearIndex]</code>); <code>BenchmarkSweeper_1000Runs</code> validando throughput y memoria.
+              </div>
+              <pre>gofmt -w pkg internal cmd ; go vet ./pkg/... ./internal/... ; go test -race -count=1 ./internal/sweeper/... ; go test -run=NONE -bench=Benchmark -benchmem ./internal/runtime ./internal/engine/loop ./internal/sweeper ; z_legacy_python\.venv\Scripts\python.exe .agents\skills\skill-go-docstrings\scripts\check_docstrings.py --changed</pre>
+            </div>
+
+            <div class="block-card" style="border-color: rgba(16, 185, 129, 0.45);">
+              <div class="block-card-head">
+                <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                  <span class="badge badge-ok">Bloque B5</span>
+                  <strong style="font-size:14.5px; color:#fff;">Persistencia SQLite (data/research.db), Exportación 2 Tablas CSV + JSON, CLI cmd/sweep y Cierre (M5)</strong>
+                </div>
+                <span class="mono" style="font-size:11.5px; color:var(--text-muted);">Commit: <code>feat(sweeper): B5 persistencia research.db, exportacion CSV/JSON y CLI cmd/sweep</code></span>
+              </div>
+              <div style="font-size:12.5px; color:var(--text-muted);">
+                <strong>Archivos:</strong> <code>internal/sweeper/{store_sqlite.go,store_sqlite_test.go}</code>, <code>cmd/sweep/{main.go,main_test.go}</code>, <code>.MEMORY/active_tasks.md</code>
+              </div>
+              <div style="font-size:12.5px; color:#e2e8f0;">
+                <strong>Casos borde obligatorios:</strong> <code>SaveSweepToSQLite</code> inserta en una sola transacción (<code>BEGIN IMMEDIATE / COMMIT</code>) las 4 tablas en <code>research.db</code> sin tocar <code>market.db</code>, permitiendo queries SQL por clima y <code>json_extract(params_json, ...)</code>; CLI <code>cmd/sweep plan | run</code> generando <code>research.db</code> + <code>cells.csv</code> + <code>folds.csv</code> + <code>report.json</code>; auditoría completa de docstrings incluyendo <code>--all cmd</code>.
+              </div>
+              <pre>gofmt -w pkg internal cmd ; go vet ./pkg/... ./internal/... ./cmd/... ; go test -race -count=1 ./internal/sweeper/... ./cmd/... ; go test -count=1 ./pkg/... ./internal/... ./cmd/... ; z_legacy_python\.venv\Scripts\python.exe .agents\skills\skill-go-docstrings\scripts\check_docstrings.py --all cmd</pre>
+            </div>
+          </div>
+        </section>
+      `;
+    }
+
+    function renderVeredictoCheckView() {
+      const rows = PREVIOUS_DECISIONS_CHECK.map(item => `
+        <tr>
+          <td class="mono" style="font-weight:800; color:#fff;">${escapeHtml(item.id)}</td>
+          <td style="font-weight:600; color:#e2e8f0;">${escapeHtml(item.title)}</td>
+          <td><span class="badge badge-ok">✓ ${escapeHtml(item.status)}</span></td>
+          <td style="font-size:12px; color:var(--text-muted);"><code>${escapeHtml(item.where)}</code></td>
+        </tr>
+      `).join('');
+
+      return `
+        <section class="card" style="border-color: rgba(16, 185, 129, 0.45);">
+          <div class="section-header">
+            <div>
+              <span class="badge badge-ok">Verificación Completa · 13 de 13 Confirmadas</span>
+              <h2 class="section-title" style="margin-top:6px;">Confirmación: ¿Contiene <code>FASE_3_RESEARCH_DISENO.md</code> todo lo decidido en <code>veredicto_auditoria_fase_3.md</code>?</h2>
+              <p class="section-subtitle">
+                <strong>Sí, el 100% de las 13 decisiones (<code>C1..C8</code> y <code>M1..M5</code>) más los acuerdos de <code>Acuerdo_C6_v3</code>, Opción 8B y <code>data/research.db</code> están incorporados en el documento.</strong> Acá tenés el mapeo exacto sección por sección.
+              </p>
+            </div>
+            <div>
+              <button class="btn btn-sm btn-primary" onclick="switchTab('${TAB_SUMMARY_R}')">Ver los 7 Refuerzos Nuevos (R1..R7) →</button>
+            </div>
+          </div>
+
+          <div class="exec-table-wrap">
+            <table class="exec-table">
+              <thead>
+                <tr>
+                  <th style="width:60px;">ID</th>
+                  <th>Decisión Tomada en <code>veredicto_auditoria_fase_3.md</code></th>
+                  <th style="width:160px;">Estado en el Plan</th>
+                  <th>Dónde está plasmado en <code>FASE_3_RESEARCH_DISENO.md</code></th>
+                </tr>
+              </thead>
+              <tbody>${rows}</tbody>
+            </table>
+          </div>
+        </section>
+      `;
+    }
+
+    function getFilteredFindings() {
+      return FINDINGS.filter(f => {
+        if (state.severityFilter === 'CRITICAL' && f.severity !== 'CRITICAL') return false;
+        if (state.severityFilter === 'OTHER' && f.severity === 'CRITICAL') return false;
+        if (state.axisFilter !== 'ALL' && f.axis !== state.axisFilter) return false;
+        const key = state.decisions[f.id] || PENDING_KEY;
+        if (state.statusFilter === 'PENDING' && key !== PENDING_KEY) return false;
+        if (state.statusFilter === 'DOUBT' && key !== DOUBT_KEY) return false;
+        if (state.statusFilter === 'DECIDED' && (key === PENDING_KEY || key === DOUBT_KEY)) return false;
+        if (state.statusFilter === 'CHECKED' && !state.checked[f.id]) return false;
+        return true;
+      });
+    }
+
+    function renderFilterBar() {
+      return `
+        <div class="filter-bar">
+          <div class="filter-group">
+            <span style="font-size:12px; font-weight:700; color:var(--text-muted); margin-right:4px;">SEVERIDAD:</span>
+            <button class="filter-btn ${state.severityFilter === 'ALL' ? 'active' : ''}" onclick="setSeverityFilter('ALL')">Todos (7)</button>
+            <button class="filter-btn ${state.severityFilter === 'CRITICAL' ? 'active' : ''}" onclick="setSeverityFilter('CRITICAL')">🔴 Críticos (4)</button>
+            <button class="filter-btn ${state.severityFilter === 'OTHER' ? 'active' : ''}" onclick="setSeverityFilter('OTHER')">🟡 Importantes / Menores (3)</button>
+          </div>
+          <div class="filter-group">
+            <span style="font-size:12px; font-weight:700; color:var(--text-muted); margin-right:4px;">ESTADO:</span>
+            <button class="filter-btn ${state.statusFilter === 'ALL' ? 'active' : ''}" onclick="setStatusFilter('ALL')">Todos</button>
+            <button class="filter-btn ${state.statusFilter === 'PENDING' ? 'active' : ''}" onclick="setStatusFilter('PENDING')">⏳ Pendientes</button>
+            <button class="filter-btn ${state.statusFilter === 'DECIDED' ? 'active' : ''}" onclick="setStatusFilter('DECIDED')">✅ Decididas</button>
+            <button class="filter-btn ${state.statusFilter === 'DOUBT' ? 'active' : ''}" onclick="setStatusFilter('DOUBT')">❓ No entiendo</button>
+            <button class="filter-btn ${state.statusFilter === 'CHECKED' ? 'active' : ''}" onclick="setStatusFilter('CHECKED')">☑ Tildadas</button>
+          </div>
+          <div class="filter-group">
+            <span style="font-size:12px; font-weight:700; color:var(--text-muted); margin-right:4px;">EJE:</span>
+            <button class="filter-btn ${state.axisFilter === 'ALL' ? 'active' : ''}" onclick="setAxisFilter('ALL')">Todos</button>
+            <button class="filter-btn ${state.axisFilter === 'WFO' ? 'active' : ''}" onclick="setAxisFilter('WFO')">Causalidad WFO / Loop</button>
+            <button class="filter-btn ${state.axisFilter === 'CONCURRENCY' ? 'active' : ''}" onclick="setAxisFilter('CONCURRENCY')">Memoria / Pool</button>
+            <button class="filter-btn ${state.axisFilter === 'DAG' ? 'active' : ''}" onclick="setAxisFilter('DAG')">SQLite / DAG / Config</button>
+            <button class="filter-btn ${state.axisFilter === 'METRICS' ? 'active' : ''}" onclick="setAxisFilter('METRICS')">Métricas / Perfiles</button>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderExecTable(list) {
+      const rows = list.length === 0
+        ? `<tr><td colspan="8" style="text-align:center; padding:26px; color:var(--text-muted);">No hay puntos que coincidan con los filtros activos.</td></tr>`
+        : list.map(f => {
+          const info = getStatusInfo(f);
+          const isChecked = !!state.checked[f.id];
+
+          return `
+            <tr style="cursor:pointer;" onclick="switchTab('${f.id}')">
+              <td onclick="event.stopPropagation()" style="text-align:center;">
+                <input type="checkbox" ${isChecked ? 'checked' : ''} onchange="toggleChecked('${f.id}', event)" title="Incluir ${f.id} en copia parcial" style="accent-color:var(--primary); width:15px; height:15px; cursor:pointer;" />
+              </td>
+              <td class="mono" style="font-weight:700; color:#fff;">${f.id}</td>
+              <td><span class="badge ${getBadgeClass(f.severity)}">${f.severity === 'CRITICAL' ? 'Crítico' : (f.severity === 'IMPORTANT' ? 'Importante' : 'Menor')}</span></td>
+              <td><span class="badge badge-axis">${escapeHtml(f.axisLabel)}</span></td>
+              <td style="font-weight:600; color:#e2e8f0;">${escapeHtml(getShortTitle(f))}</td>
+              <td style="color:var(--text-muted); font-size:11.5px;"><code>${escapeHtml(f.files.split('·')[0].trim())}</code></td>
+              <td><span class="badge ${info.badgeCls}">${escapeHtml(info.badgeText)}</span></td>
+              <td onclick="event.stopPropagation()">
+                <div style="display:flex; gap:5px;">
+                  <button type="button" class="btn btn-sm btn-primary" onclick="switchTab('${f.id}')" title="Abrir pestaña ${f.id}">Abrir →</button>
+                  <button type="button" class="btn btn-sm" onclick="copySingleFinding('${f.id}', this, event)" title="Copiar únicamente ${f.id}">📋</button>
+                </div>
+              </td>
+            </tr>
+          `;
+        }).join('');
+
+      return `
+        <section class="card">
+          <div class="section-header">
+            <div>
+              <span class="badge badge-crit">Crítica Constructiva Real · 7 Puntos Detectados</span>
+              <h2 class="section-title" style="margin-top:6px;">Puntos Débiles y Refuerzos Detectados al Cruzar contra el Código Real (<code>R1..R7</code>)</h2>
+              <p class="section-subtitle">
+                Hacé clic en cualquier fila (o en <strong>Abrir →</strong>) para ver la explicación en criollo, el ejemplo con números reales y el código exacto de Go que lo soluciona.
+              </p>
+            </div>
+            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+              <button class="btn btn-sm" onclick="selectCheckedByFilter('NON_PENDING')">☑ Tildar Decididas + Dudas</button>
+              <button class="btn btn-sm" onclick="selectCheckedByFilter('ALL')">☑ Tildar Todas</button>
+              <button class="btn btn-sm" onclick="selectCheckedByFilter('NONE')">☐ Limpiar Tildes</button>
+            </div>
+          </div>
+
+          <div class="exec-table-wrap">
+            <table class="exec-table">
+              <thead>
+                <tr>
+                  <th style="width:38px;">Sel</th>
+                  <th>#</th>
+                  <th>Severidad</th>
+                  <th>Eje Auditado</th>
+                  <th>Punto Débil / Refuerzo Detectado</th>
+                  <th>Archivo Clave</th>
+                  <th>Estado / Decisión</th>
+                  <th style="width:125px;">Acción</th>
+                </tr>
+              </thead>
+              <tbody>${rows}</tbody>
+            </table>
+          </div>
+        </section>
+      `;
+    }
+
+    function renderDecisionCard(f, includeCriollo) {
+      const info = getStatusInfo(f);
+      const chosenKey = info.key;
+      const isChecked = !!state.checked[f.id];
+      const notePlaceholder = info.isDoubt
+        ? `¿Qué parte de ${f.id} te genera duda o querés que te explique? (opcional)...`
+        : `Nota opcional para ${f.id} (ej. ajuste adicional o comentario)...`;
+
+      const criolloHtml = includeCriollo ? `
+        <div class="criollo-panel">
+          <div class="criollo-header">
+            <div style="display:flex; align-items:center; gap:8px;">
+              <span class="badge badge-sky">Explicación en Criollo</span>
+              <span style="font-size:13px; font-weight:700; color:#fff;">Lo esencial en 1 minuto antes de entrar al código</span>
+            </div>
+          </div>
+
+          <div class="criollo-grid">
+            <div class="criollo-box c-prob">
+              <div class="criollo-q text-rose">1. ¿Cuál es el problema?</div>
+              <div class="criollo-a" style="white-space:pre-line;">${escapeHtml(f.simpleProblem)}</div>
+            </div>
+            <div class="criollo-box c-impact">
+              <div class="criollo-q text-amber">2. ¿Cómo afecta a tus resultados / al bot?</div>
+              <div class="criollo-a" style="white-space:pre-line;">${escapeHtml(f.simpleImpact)}</div>
+            </div>
+            <div class="criollo-box c-sol">
+              <div class="criollo-q text-emerald">3. ¿Cuál es la solución propuesta?</div>
+              <div class="criollo-a" style="white-space:pre-line;">${escapeHtml(f.simpleSolution)}</div>
+            </div>
+            <div class="criollo-box c-why">
+              <div class="criollo-q text-sky">4. ¿Por qué funciona esa solución?</div>
+              <div class="criollo-a" style="white-space:pre-line;">${escapeHtml(f.simpleWhy)}</div>
+            </div>
+          </div>
+
+          <div class="example-box">
+            <div class="example-title">💡 Ejemplo Concreto (Cuenta / Escenario Real)</div>
+            <div class="example-text">${escapeHtml(f.simpleExample)}</div>
+          </div>
+        </div>
+
+        <div class="tech-divider">Detalle Técnico — Qué genera el problema y Cómo se soluciona</div>
+      ` : '';
+
+      return `
+        <article id="card-${f.id}" class="finding-card ${getCardClass(f.severity)}">
+          <div class="finding-head">
+            <div class="finding-title-wrap">
+              <div class="finding-badges">
+                <span class="badge ${getBadgeClass(f.severity)}">${escapeHtml(f.severityLabel)}</span>
+                <span class="badge badge-axis">${escapeHtml(f.axisLabel)}</span>
+                <span class="badge ${info.badgeCls}">${escapeHtml(info.badgeText)}</span>
+                <span class="mono" style="font-size:11.5px; color:var(--text-muted);">${escapeHtml(f.files)}</span>
+              </div>
+              <h3 class="finding-title">${escapeHtml(f.title)}</h3>
+            </div>
+
+            <div class="card-actions">
+              <label class="check-pill ${isChecked ? 'checked' : ''}" title="Incluir en el botón superior 'Copiar Veredicto'">
+                <input type="checkbox" ${isChecked ? 'checked' : ''} onchange="toggleChecked('${f.id}', event)" />
+                <span>Incluir en lote</span>
+              </label>
+              <button type="button" class="btn btn-sm btn-primary" onclick="copySingleFinding('${f.id}', this, event)" title="Copiar veredicto o consulta únicamente de ${f.id}">
+                📋 Copiar solo ${f.id}
+              </button>
+            </div>
+          </div>
+
+          <div class="finding-body">
+            ${criolloHtml}
+
+            <div class="grid-2">
+              <div class="subbox subbox-danger">
+                <div class="subbox-label text-rose">🔍 Qué genera el problema (Detalle Técnico)</div>
+                <p style="font-size:13px; white-space:pre-line;">${escapeHtml(f.problem)}</p>
+                <pre>${escapeHtml(f.badCode)}</pre>
+              </div>
+
+              <div class="subbox subbox-success">
+                <div class="subbox-label text-emerald">🛠 Cómo se soluciona (Implementación Go)</div>
+                <p style="font-size:13px; white-space:pre-line;">${escapeHtml(f.solution)}</p>
+                <pre>${escapeHtml(f.goodCode)}</pre>
+              </div>
+            </div>
+
+            <div class="decision-strip">
+              <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px;">
+                <span class="subbox-label text-indigo">⚡ Tu Decisión para ${f.id} (elegí una opción, marcá duda, o dejalo pendiente):</span>
+                ${chosenKey !== PENDING_KEY ? `<button type="button" class="btn btn-sm" onclick="selectFindingOption('${f.id}', '${PENDING_KEY}')">↺ Dejar Pendiente</button>` : ''}
+              </div>
+              <div class="decision-options">
+                ${f.options.map(o => `
+                  <button type="button" class="opt-card ${chosenKey === o.key ? 'selected' : ''}" onclick="selectFindingOption('${f.id}', '${o.key}')">
+                    <div class="opt-card-head">
+                      <span>${escapeHtml(o.label)}</span>
+                      ${chosenKey === o.key ? '<span class="text-emerald">● Elegida</span>' : ''}
+                    </div>
+                    <div class="opt-card-desc">${escapeHtml(o.desc)}</div>
+                  </button>
+                `).join('')}
+                <button type="button" class="opt-card opt-doubt ${chosenKey === DOUBT_KEY ? 'selected-doubt' : ''}" onclick="selectFindingOption('${f.id}', '${DOUBT_KEY}')">
+                  <div class="opt-card-head">
+                    <span>❓ No entiendo esta decisión / Explicame mejor</span>
+                    ${chosenKey === DOUBT_KEY ? '<span class="text-amber">● Marcada</span>' : ''}
+                  </div>
+                  <div class="opt-card-desc">Pedir aclaración en el chat con un ejemplo simple antes de decidir si aplicarla.</div>
+                </button>
+              </div>
+              <input
+                type="text"
+                class="note-input"
+                placeholder="${escapeHtml(notePlaceholder)}"
+                value="${escapeHtml(state.notes[f.id] || '')}"
+                oninput="updateFindingNote('${f.id}', this.value)"
+              />
+            </div>
+          </div>
+        </article>
+      `;
+    }
+
+    function renderTabViewport() {
+      const viewport = document.getElementById('tab-viewport');
+
+      if (state.activeTab === TAB_PLAN_VISUAL) {
+        viewport.innerHTML = renderPlanVisualView();
+        return;
+      }
+
+      if (state.activeTab === TAB_VEREDICTO_CHECK) {
+        viewport.innerHTML = renderVeredictoCheckView();
+        return;
+      }
+
+      if (state.activeTab === TAB_SUMMARY_R) {
+        const filtered = getFilteredFindings();
+        viewport.innerHTML =
+          renderFilterBar() +
+          renderExecTable(filtered);
+        return;
+      }
+
+      const idx = FINDINGS.findIndex(f => f.id === state.activeTab);
+      const f = idx >= 0 ? FINDINGS[idx] : FINDINGS[0];
+      const prev = idx > 0 ? FINDINGS[idx - 1] : null;
+      const next = idx < FINDINGS.length - 1 ? FINDINGS[idx + 1] : null;
+
+      const pager = `
+        <div class="tab-pager">
+          <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+            <button type="button" class="btn btn-sm" ${prev ? `onclick="switchTab('${prev.id}')"` : 'disabled'}>
+              ← ${prev ? `Anterior: ${prev.id}` : 'Inicio'}
+            </button>
+            <button type="button" class="btn btn-sm" onclick="switchTab('${TAB_SUMMARY_R}')">
+              📋 Volver a Tabla R1..R7
+            </button>
+            <button type="button" class="btn btn-sm" onclick="switchTab('${TAB_PLAN_VISUAL}')">
+              ★ Ver Plan B1..B5
+            </button>
+          </div>
+          <div class="mono" style="font-size:12px; color:var(--text-muted);">
+            Refuerzo <strong style="color:#fff;">${idx + 1}</strong> de ${FINDINGS.length} (<strong>${f.id}</strong>)
+          </div>
+          <div>
+            <button type="button" class="btn btn-sm btn-primary" ${next ? `onclick="switchTab('${next.id}')"` : 'disabled'}>
+              ${next ? `Siguiente: ${next.id}` : 'Fin'} →
+            </button>
+          </div>
+        </div>
+      `;
+
+      viewport.innerHTML = pager + renderDecisionCard(f, true) + pager;
+    }
+
+    function renderCounters() {
+      let decided = 0;
+      let doubts = 0;
+      let checked = 0;
+      FINDINGS.forEach(f => {
+        const k = state.decisions[f.id] || PENDING_KEY;
+        if (k === DOUBT_KEY) doubts++;
+        else if (k !== PENDING_KEY) decided++;
+        if (state.checked[f.id]) checked++;
+      });
+      document.getElementById('decided-count').textContent = decided;
+      document.getElementById('doubt-count').textContent = doubts;
+      document.getElementById('selected-count').textContent = checked;
+      document.getElementById('btn-copy-num').textContent = checked;
+      document.getElementById('btn-doubt-num').textContent = doubts;
+    }
+
+    function renderAll() {
+      renderCounters();
+      renderSidebar();
+      renderTabViewport();
+    }
+
+    renderAll();
+  </script>
+</body>
+</html>
