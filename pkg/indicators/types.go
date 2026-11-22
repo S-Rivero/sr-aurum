@@ -44,6 +44,12 @@ type DonchianResult struct {
 	Lower  IndicatorResult
 }
 
+// SupertrendResult agrupa la línea de precio del Supertrend y su serie direccional (+1 alcista, -1 bajista).
+type SupertrendResult struct {
+	Line      IndicatorResult
+	Direction IndicatorResult
+}
+
 // PrepareBuffer reutiliza dst si cap(dst) >= n (0 allocs en hot-path) o aloca uno nuevo,
 // inicializando el tramo de warmup [0..offset-1] en math.NaN().
 func PrepareBuffer(dst []float64, n int, offset int) []float64 {

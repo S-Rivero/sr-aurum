@@ -33,6 +33,8 @@ const (
 	KindDonchianUpper IndicatorKind = "DONCHIAN_UPPER"
 	KindDonchianMid   IndicatorKind = "DONCHIAN_MID"
 	KindDonchianLower IndicatorKind = "DONCHIAN_LOWER"
+	KindSupertrend    IndicatorKind = "SUPERTREND"
+	KindSupertrendDir IndicatorKind = "SUPERTREND_DIR"
 )
 
 // FeatureSpec define la configuración de una feature nombrada sobre un timeframe específico.
@@ -338,6 +340,12 @@ func (fs *FeatureStore) computeSpec(spec FeatureSpec, buf *tfBuffers) {
 	case KindDonchianLower:
 		dc := DonchianChannelInto(buf.scratch1, buf.scratch2, dst, buf.high, buf.low, spec.Period)
 		result = dc.Lower
+	case KindSupertrend:
+		st := SupertrendInto(dst, buf.scratch1, buf.high, buf.low, buf.close, spec.Period, spec.Mult)
+		result = st.Line
+	case KindSupertrendDir:
+		st := SupertrendInto(buf.scratch1, dst, buf.high, buf.low, buf.close, spec.Period, spec.Mult)
+		result = st.Direction
 	default:
 		result = IndicatorResult{Values: dst[:0], Offset: 0}
 	}

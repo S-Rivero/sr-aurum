@@ -62,6 +62,8 @@ var supportedKinds = map[indicators.IndicatorKind]struct{}{
 	indicators.KindDonchianUpper: {},
 	indicators.KindDonchianMid:   {},
 	indicators.KindDonchianLower: {},
+	indicators.KindSupertrend:    {},
+	indicators.KindSupertrendDir: {},
 }
 
 // CompiledOperand representa un operando compilado previo al enlace de series calculadas en FeatureStore.
@@ -493,9 +495,10 @@ func validateFeatureSpecParams(idx int, spec indicators.FeatureSpec) error {
 			return fmt.Errorf("features[%d] (%s): PSAR exige 0 < step < max_step", idx, spec.Name)
 		}
 		return nil
-	case indicators.KindBBUpper, indicators.KindBBMiddle, indicators.KindBBLower:
+	case indicators.KindBBUpper, indicators.KindBBMiddle, indicators.KindBBLower,
+		indicators.KindSupertrend, indicators.KindSupertrendDir:
 		if spec.Period < 1 || spec.Mult <= 0 {
-			return fmt.Errorf("features[%d] (%s): Bollinger requiere period >= 1 y mult > 0", idx, spec.Name)
+			return fmt.Errorf("features[%d] (%s): %s requiere period >= 1 y mult > 0", idx, spec.Name, spec.Kind)
 		}
 		return nil
 	default:

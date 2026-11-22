@@ -357,6 +357,8 @@ func compositeFamilyKinds(kind indicators.IndicatorKind) []indicators.IndicatorK
 		return []indicators.IndicatorKind{indicators.KindPlusDI, indicators.KindMinusDI, indicators.KindADX}
 	case indicators.KindDonchianUpper, indicators.KindDonchianMid, indicators.KindDonchianLower:
 		return []indicators.IndicatorKind{indicators.KindDonchianUpper, indicators.KindDonchianMid, indicators.KindDonchianLower}
+	case indicators.KindSupertrend, indicators.KindSupertrendDir:
+		return []indicators.IndicatorKind{indicators.KindSupertrend, indicators.KindSupertrendDir}
 	default:
 		return []indicators.IndicatorKind{kind}
 	}
@@ -478,6 +480,13 @@ func computeFamily(
 		out[indicators.KindDonchianUpper] = res.Upper
 		out[indicators.KindDonchianMid] = res.Middle
 		out[indicators.KindDonchianLower] = res.Lower
+
+	case indicators.KindSupertrend, indicators.KindSupertrendDir:
+		dstLine := allocOrScratch(indicators.KindSupertrend, &scratch.S1)
+		dstDir := allocOrScratch(indicators.KindSupertrendDir, &scratch.S2)
+		res := indicators.SupertrendInto(dstLine, dstDir, tfData.High, tfData.Low, tfData.Close, spec.Period, spec.Mult)
+		out[indicators.KindSupertrend] = res.Line
+		out[indicators.KindSupertrendDir] = res.Direction
 
 	default:
 		return nil, fmt.Errorf("indicador no soportado en FeatureCache: '%s'", spec.Kind)
