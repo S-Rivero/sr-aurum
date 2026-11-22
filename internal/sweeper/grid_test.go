@@ -131,7 +131,13 @@ func TestPlanSweep_WindowD5InstrumentValidation(t *testing.T) {
 			t.Fatalf("error leyendo sweep: %v", err)
 		}
 		// BTCUSDT spot valid_from es 2017-08-17T00:00:00Z; con start=2017-09-01 y warmup=60d cae antes.
-		mutated := strings.Replace(string(raw), `start: "2018-01-01T00:00:00Z"`, `start: "2017-09-01T00:00:00Z"`, 1)
+		mutated := strings.Replace(string(raw), `start: "2018-11-01T00:00:00Z"`, `start: "2017-09-01T00:00:00Z"`, 1)
+		if mutated == string(raw) {
+			mutated = strings.Replace(string(raw), `start: "2018-01-01T00:00:00Z"`, `start: "2017-09-01T00:00:00Z"`, 1)
+		}
+		if mutated == string(raw) {
+			t.Fatal("no se pudo mutar window.start en swp_00000001.yaml")
+		}
 		if err := os.WriteFile(sPath, []byte(mutated), 0o644); err != nil {
 			t.Fatalf("error escribiendo sweep: %v", err)
 		}

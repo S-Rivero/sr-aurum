@@ -13,7 +13,7 @@ execution:
 
 window:
   mode: "IS_PERIODS"            # "IS_PERIODS" | "FIXED_SPLIT" | "ROLLING" | "ANCHORED"
-  start: "2018-01-01T00:00:00Z"
+  start: "2018-11-01T00:00:00Z"
   end: "2022-07-01T00:00:00Z"   # validado <= holdout.cutoff antes de leer SQLite
   warmup_days: 60               # mínimo previo a eval_start; alineado con FloorToCoarsestBucket
   period_days: 180              # para IS_PERIODS: divide [eval0, end) en períodos IS consecutivos P1..Pk
