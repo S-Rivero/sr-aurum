@@ -39,6 +39,9 @@ const (
 	KindVolumeSMA     IndicatorKind = "VOLUME_SMA"
 	KindVolumeRatio   IndicatorKind = "VOLUME_RATIO"
 	KindATRPct        IndicatorKind = "ATR_PCT"
+	KindKeltnerUpper  IndicatorKind = "KELTNER_UPPER"
+	KindKeltnerMid    IndicatorKind = "KELTNER_MID"
+	KindKeltnerLower  IndicatorKind = "KELTNER_LOWER"
 )
 
 // FeatureSpec define la configuración de una feature nombrada sobre un timeframe específico.
@@ -369,6 +372,15 @@ func (fs *FeatureStore) computeSpec(spec FeatureSpec, buf *tfBuffers) {
 		result = VolumeRatioInto(dst, buf.volume, spec.Period)
 	case KindATRPct:
 		result = ATRPctInto(dst, buf.high, buf.low, buf.close, spec.Period)
+	case KindKeltnerUpper:
+		kc := KeltnerChannelInto(dst, buf.scratch1, buf.scratch2, buf.high, buf.low, buf.close, spec.Period, spec.Mult)
+		result = kc.Upper
+	case KindKeltnerMid:
+		kc := KeltnerChannelInto(buf.scratch1, dst, buf.scratch2, buf.high, buf.low, buf.close, spec.Period, spec.Mult)
+		result = kc.Middle
+	case KindKeltnerLower:
+		kc := KeltnerChannelInto(buf.scratch1, buf.scratch2, dst, buf.high, buf.low, buf.close, spec.Period, spec.Mult)
+		result = kc.Lower
 	default:
 		result = IndicatorResult{Values: dst[:0], Offset: 0}
 	}

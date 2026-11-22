@@ -368,6 +368,8 @@ func compositeFamilyKinds(kind indicators.IndicatorKind) []indicators.IndicatorK
 		return []indicators.IndicatorKind{indicators.KindDonchianUpper, indicators.KindDonchianMid, indicators.KindDonchianLower}
 	case indicators.KindSupertrend, indicators.KindSupertrendDir:
 		return []indicators.IndicatorKind{indicators.KindSupertrend, indicators.KindSupertrendDir}
+	case indicators.KindKeltnerUpper, indicators.KindKeltnerMid, indicators.KindKeltnerLower:
+		return []indicators.IndicatorKind{indicators.KindKeltnerUpper, indicators.KindKeltnerMid, indicators.KindKeltnerLower}
 	default:
 		return []indicators.IndicatorKind{kind}
 	}
@@ -504,6 +506,22 @@ func computeFamily(
 		res := indicators.SupertrendInto(dstLine, dstDir, tfData.High, tfData.Low, tfData.Close, spec.Period, spec.Mult)
 		out[indicators.KindSupertrend] = res.Line
 		out[indicators.KindSupertrendDir] = res.Direction
+
+	case indicators.KindKeltnerUpper, indicators.KindKeltnerMid, indicators.KindKeltnerLower:
+		dstUp := allocOrScratch(indicators.KindKeltnerUpper, &scratch.S1)
+		dstMid := allocOrScratch(indicators.KindKeltnerMid, &scratch.S2)
+		var dstLow []float64
+		if _, ok := needed[indicators.KindKeltnerLower]; ok {
+			dstLow = make([]float64, n)
+		} else if _, ok := needed[indicators.KindKeltnerUpper]; ok {
+			dstLow = ensureScratchBuf(&scratch.S1, n)
+		} else {
+			dstLow = ensureScratchBuf(&scratch.S2, n)
+		}
+		res := indicators.KeltnerChannelInto(dstUp, dstMid, dstLow, tfData.High, tfData.Low, tfData.Close, spec.Period, spec.Mult)
+		out[indicators.KindKeltnerUpper] = res.Upper
+		out[indicators.KindKeltnerMid] = res.Middle
+		out[indicators.KindKeltnerLower] = res.Lower
 
 	default:
 		return nil, fmt.Errorf("indicador no soportado en FeatureCache: '%s'", spec.Kind)
