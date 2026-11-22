@@ -355,6 +355,8 @@ func compositeFamilyKinds(kind indicators.IndicatorKind) []indicators.IndicatorK
 		return []indicators.IndicatorKind{indicators.KindStochK, indicators.KindStochD}
 	case indicators.KindPlusDI, indicators.KindMinusDI, indicators.KindADX:
 		return []indicators.IndicatorKind{indicators.KindPlusDI, indicators.KindMinusDI, indicators.KindADX}
+	case indicators.KindDonchianUpper, indicators.KindDonchianMid, indicators.KindDonchianLower:
+		return []indicators.IndicatorKind{indicators.KindDonchianUpper, indicators.KindDonchianMid, indicators.KindDonchianLower}
 	default:
 		return []indicators.IndicatorKind{kind}
 	}
@@ -460,6 +462,22 @@ func computeFamily(
 		out[indicators.KindPlusDI] = res.PlusDI
 		out[indicators.KindMinusDI] = res.MinusDI
 		out[indicators.KindADX] = res.ADX
+
+	case indicators.KindDonchianUpper, indicators.KindDonchianMid, indicators.KindDonchianLower:
+		dstUp := allocOrScratch(indicators.KindDonchianUpper, &scratch.S1)
+		dstMid := allocOrScratch(indicators.KindDonchianMid, &scratch.S2)
+		var dstLow []float64
+		if _, ok := needed[indicators.KindDonchianLower]; ok {
+			dstLow = make([]float64, n)
+		} else if _, ok := needed[indicators.KindDonchianUpper]; ok {
+			dstLow = ensureScratchBuf(&scratch.S1, n)
+		} else {
+			dstLow = ensureScratchBuf(&scratch.S2, n)
+		}
+		res := indicators.DonchianChannelInto(dstUp, dstMid, dstLow, tfData.High, tfData.Low, spec.Period)
+		out[indicators.KindDonchianUpper] = res.Upper
+		out[indicators.KindDonchianMid] = res.Middle
+		out[indicators.KindDonchianLower] = res.Lower
 
 	default:
 		return nil, fmt.Errorf("indicador no soportado en FeatureCache: '%s'", spec.Kind)

@@ -37,6 +37,13 @@ type ADXResult struct {
 	ADX     IndicatorResult
 }
 
+// DonchianResult agrupa las tres bandas del Canal de Donchian (Upper, Middle y Lower).
+type DonchianResult struct {
+	Upper  IndicatorResult
+	Middle IndicatorResult
+	Lower  IndicatorResult
+}
+
 // PrepareBuffer reutiliza dst si cap(dst) >= n (0 allocs en hot-path) o aloca uno nuevo,
 // inicializando el tramo de warmup [0..offset-1] en math.NaN().
 func PrepareBuffer(dst []float64, n int, offset int) []float64 {

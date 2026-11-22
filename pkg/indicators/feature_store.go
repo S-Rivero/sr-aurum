@@ -9,27 +9,30 @@ type IndicatorKind string
 
 // Catálogo de indicadores y series base soportados por FeatureStore.
 const (
-	KindClose      IndicatorKind = "CLOSE"
-	KindHigh       IndicatorKind = "HIGH"
-	KindLow        IndicatorKind = "LOW"
-	KindSMA        IndicatorKind = "SMA"
-	KindWMA        IndicatorKind = "WMA"
-	KindEMA        IndicatorKind = "EMA"
-	KindRSI        IndicatorKind = "RSI"
-	KindMACDLine   IndicatorKind = "MACD_LINE"
-	KindMACDSignal IndicatorKind = "MACD_SIGNAL"
-	KindMACDHist   IndicatorKind = "MACD_HIST"
-	KindStochK     IndicatorKind = "STOCH_K"
-	KindStochD     IndicatorKind = "STOCH_D"
-	KindWillR      IndicatorKind = "WILLR"
-	KindATR        IndicatorKind = "ATR"
-	KindBBUpper    IndicatorKind = "BB_UPPER"
-	KindBBMiddle   IndicatorKind = "BB_MIDDLE"
-	KindBBLower    IndicatorKind = "BB_LOWER"
-	KindPlusDI     IndicatorKind = "PLUS_DI"
-	KindMinusDI    IndicatorKind = "MINUS_DI"
-	KindADX        IndicatorKind = "ADX"
-	KindPSAR       IndicatorKind = "PSAR"
+	KindClose         IndicatorKind = "CLOSE"
+	KindHigh          IndicatorKind = "HIGH"
+	KindLow           IndicatorKind = "LOW"
+	KindSMA           IndicatorKind = "SMA"
+	KindWMA           IndicatorKind = "WMA"
+	KindEMA           IndicatorKind = "EMA"
+	KindRSI           IndicatorKind = "RSI"
+	KindMACDLine      IndicatorKind = "MACD_LINE"
+	KindMACDSignal    IndicatorKind = "MACD_SIGNAL"
+	KindMACDHist      IndicatorKind = "MACD_HIST"
+	KindStochK        IndicatorKind = "STOCH_K"
+	KindStochD        IndicatorKind = "STOCH_D"
+	KindWillR         IndicatorKind = "WILLR"
+	KindATR           IndicatorKind = "ATR"
+	KindBBUpper       IndicatorKind = "BB_UPPER"
+	KindBBMiddle      IndicatorKind = "BB_MIDDLE"
+	KindBBLower       IndicatorKind = "BB_LOWER"
+	KindPlusDI        IndicatorKind = "PLUS_DI"
+	KindMinusDI       IndicatorKind = "MINUS_DI"
+	KindADX           IndicatorKind = "ADX"
+	KindPSAR          IndicatorKind = "PSAR"
+	KindDonchianUpper IndicatorKind = "DONCHIAN_UPPER"
+	KindDonchianMid   IndicatorKind = "DONCHIAN_MID"
+	KindDonchianLower IndicatorKind = "DONCHIAN_LOWER"
 )
 
 // FeatureSpec define la configuración de una feature nombrada sobre un timeframe específico.
@@ -326,6 +329,15 @@ func (fs *FeatureStore) computeSpec(spec FeatureSpec, buf *tfBuffers) {
 		result = adx.ADX
 	case KindPSAR:
 		result = ParabolicSARInto(dst, buf.high, buf.low, spec.Step, spec.MaxStep)
+	case KindDonchianUpper:
+		dc := DonchianChannelInto(dst, buf.scratch1, buf.scratch2, buf.high, buf.low, spec.Period)
+		result = dc.Upper
+	case KindDonchianMid:
+		dc := DonchianChannelInto(buf.scratch1, dst, buf.scratch2, buf.high, buf.low, spec.Period)
+		result = dc.Middle
+	case KindDonchianLower:
+		dc := DonchianChannelInto(buf.scratch1, buf.scratch2, dst, buf.high, buf.low, spec.Period)
+		result = dc.Lower
 	default:
 		result = IndicatorResult{Values: dst[:0], Offset: 0}
 	}
