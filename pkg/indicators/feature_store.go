@@ -38,6 +38,7 @@ const (
 	KindVolume        IndicatorKind = "VOLUME"
 	KindVolumeSMA     IndicatorKind = "VOLUME_SMA"
 	KindVolumeRatio   IndicatorKind = "VOLUME_RATIO"
+	KindATRPct        IndicatorKind = "ATR_PCT"
 )
 
 // FeatureSpec define la configuración de una feature nombrada sobre un timeframe específico.
@@ -366,6 +367,8 @@ func (fs *FeatureStore) computeSpec(spec FeatureSpec, buf *tfBuffers) {
 		result = SMAInto(dst, buf.volume, spec.Period)
 	case KindVolumeRatio:
 		result = VolumeRatioInto(dst, buf.volume, spec.Period)
+	case KindATRPct:
+		result = ATRPctInto(dst, buf.high, buf.low, buf.close, spec.Period)
 	default:
 		result = IndicatorResult{Values: dst[:0], Offset: 0}
 	}

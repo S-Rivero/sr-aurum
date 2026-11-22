@@ -40,3 +40,39 @@ func TestATR(t *testing.T) {
 		t.Fatalf("ATRInto debe tener 0 allocs/op, obtenido %v", allocs)
 	}
 }
+
+func TestATRPct(t *testing.T) {
+	high := []float64{102, 104, 106, 108, 110}
+	low := []float64{98, 100, 102, 104, 106}
+	cls := []float64{100, 102, 104, 106, 108}
+	period := 2
+
+	atr := ATR(high, low, cls, period)
+	atrPct := ATRPct(high, low, cls, period)
+	if atrPct.Offset != period {
+		t.Fatalf("offset esperado=%d, obtenido=%d", period, atrPct.Offset)
+	}
+	for i := period; i < len(cls); i++ {
+		want := (atr.Values[i] / cls[i]) * 100.0
+		if !almostEqual(atrPct.Values[i], want, 1e-12) {
+			t.Fatalf("i=%d esperado %v, obtenido %v", i, want, atrPct.Values[i])
+		}
+	}
+
+	// Invariante 1: invariancia por truncamiento
+	trunc := ATRPct(high[:4], low[:4], cls[:4], period)
+	for i := 0; i < 4; i++ {
+		if !(math.IsNaN(trunc.Values[i]) && math.IsNaN(atrPct.Values[i])) && trunc.Values[i] != atrPct.Values[i] {
+			t.Fatalf("look-ahead detectado en ATRPct índice %d", i)
+		}
+	}
+
+	// Invariante 2: 0 allocs/op en ATRPctInto
+	dst := make([]float64, len(cls))
+	allocs := testing.AllocsPerRun(50, func() {
+		_ = ATRPctInto(dst, high, low, cls, period)
+	})
+	if allocs != 0 {
+		t.Fatalf("ATRPctInto debe tener 0 allocs/op, obtenido %v", allocs)
+	}
+}

@@ -414,6 +414,8 @@ func computeFamily(
 		out[indicators.KindWillR] = indicators.WilliamsRInto(make([]float64, n), tfData.High, tfData.Low, tfData.Close, spec.Period)
 	case indicators.KindATR:
 		out[indicators.KindATR] = indicators.ATRInto(make([]float64, n), tfData.High, tfData.Low, tfData.Close, spec.Period)
+	case indicators.KindATRPct:
+		out[indicators.KindATRPct] = indicators.ATRPctInto(make([]float64, n), tfData.High, tfData.Low, tfData.Close, spec.Period)
 	case indicators.KindPSAR:
 		out[indicators.KindPSAR] = indicators.ParabolicSARInto(make([]float64, n), tfData.High, tfData.Low, spec.Step, spec.MaxStep)
 

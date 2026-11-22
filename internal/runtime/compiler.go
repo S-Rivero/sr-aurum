@@ -67,6 +67,7 @@ var supportedKinds = map[indicators.IndicatorKind]struct{}{
 	indicators.KindVolume:        {},
 	indicators.KindVolumeSMA:     {},
 	indicators.KindVolumeRatio:   {},
+	indicators.KindATRPct:        {},
 }
 
 // CompiledOperand representa un operando compilado previo al enlace de series calculadas en FeatureStore.
