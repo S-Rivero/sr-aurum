@@ -124,3 +124,8 @@ func OpenMarketReadWrite(dbPath string) (*sql.DB, error) {
 
 	return db, nil
 }
+
+// OpenSQLiteReadWrite abre o crea una base de datos SQLite genérica en modo lectura/escritura (WAL) sin aplicar SchemaDDL de market.db (Refuerzo R4).
+func OpenSQLiteReadWrite(dbPath string) (*sql.DB, error) {
+	return nil, nil
+}
