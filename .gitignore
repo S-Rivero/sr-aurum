@@ -65,3 +65,13 @@ Thumbs.db
 /atomic_local_kit/
 /docs/CIERRE_FASE_1.md
 temp/
+
+# Perfiles, estrategias y sweeps experimentales (solo queda versionado el set 00000001)
+config/profiles/*
+!config/profiles/usr_00000001/
+config/profiles/usr_00000001/*
+!config/profiles/usr_00000001/prof_00000001.yaml
+config/research/sweeps/*.yaml
+!config/research/sweeps/swp_00000001.yaml
+config/strategies/**/*.yaml
+!config/strategies/shared/strat_00000001@v*.yaml
