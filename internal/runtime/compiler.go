@@ -64,6 +64,9 @@ var supportedKinds = map[indicators.IndicatorKind]struct{}{
 	indicators.KindDonchianLower: {},
 	indicators.KindSupertrend:    {},
 	indicators.KindSupertrendDir: {},
+	indicators.KindVolume:        {},
+	indicators.KindVolumeSMA:     {},
+	indicators.KindVolumeRatio:   {},
 }
 
 // CompiledOperand representa un operando compilado previo al enlace de series calculadas en FeatureStore.
@@ -480,7 +483,7 @@ func compileFeatures(rawFeats []config.FeatureSpecYAML, params map[string]config
 
 func validateFeatureSpecParams(idx int, spec indicators.FeatureSpec) error {
 	switch spec.Kind {
-	case indicators.KindClose, indicators.KindHigh, indicators.KindLow:
+	case indicators.KindClose, indicators.KindHigh, indicators.KindLow, indicators.KindVolume:
 		return nil
 	case indicators.KindMACDLine, indicators.KindMACDSignal, indicators.KindMACDHist:
 		if spec.FastPeriod < 1 || spec.SlowPeriod < 2 || spec.SigPeriod < 1 {

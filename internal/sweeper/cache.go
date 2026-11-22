@@ -13,16 +13,17 @@ import (
 
 const defaultFeatureCacheMB = 1024
 
-// SharedTFData almacena de forma 100% Read-Only las velas y vectores H/L/C preextraídos de un timeframe
+// SharedTFData almacena de forma 100% Read-Only las velas y vectores H/L/C/V preextraídos de un timeframe
 // para compartirse Zero-Copy entre todos los workers del pool concurrente.
 type SharedTFData struct {
 	Candles []domain.Candle
 	High    []float64
 	Low     []float64
 	Close   []float64
+	Volume  []float64
 }
 
-// NewSharedTFData construye un SharedTFData preextrayendo los vectores float64 High, Low y Close en 1 sola pasada.
+// NewSharedTFData construye un SharedTFData preextrayendo los vectores float64 High, Low, Close y Volume en 1 sola pasada.
 func NewSharedTFData(candles []domain.Candle) SharedTFData {
 	n := len(candles)
 	if n == 0 {
@@ -31,16 +32,19 @@ func NewSharedTFData(candles []domain.Candle) SharedTFData {
 	high := make([]float64, n)
 	low := make([]float64, n)
 	cls := make([]float64, n)
+	vol := make([]float64, n)
 	for i, c := range candles {
 		high[i] = c.HighPrice().ToFloat()
 		low[i] = c.LowPrice().ToFloat()
 		cls[i] = c.ClosePrice().ToFloat()
+		vol[i] = c.Volume.ToFloat()
 	}
 	return SharedTFData{
 		Candles: candles,
 		High:    high,
 		Low:     low,
 		Close:   cls,
+		Volume:  vol,
 	}
 }
 
@@ -60,11 +64,16 @@ func (d SharedTFData) Slice(loadStartMs, endMs domain.Timestamp, tfDurMs int64) 
 	if lo >= hi {
 		return SharedTFData{}
 	}
+	var volSlice []float64
+	if len(d.Volume) >= hi {
+		volSlice = d.Volume[lo:hi]
+	}
 	return SharedTFData{
 		Candles: d.Candles[lo:hi],
 		High:    d.High[lo:hi],
 		Low:     d.Low[lo:hi],
 		Close:   d.Close[lo:hi],
+		Volume:  volSlice,
 	}
 }
 
@@ -387,6 +396,12 @@ func computeFamily(
 		out[indicators.KindHigh] = indicators.IndicatorResult{Values: tfData.High, Offset: 0}
 	case indicators.KindLow:
 		out[indicators.KindLow] = indicators.IndicatorResult{Values: tfData.Low, Offset: 0}
+	case indicators.KindVolume:
+		out[indicators.KindVolume] = indicators.IndicatorResult{Values: tfData.Volume, Offset: 0}
+	case indicators.KindVolumeSMA:
+		out[indicators.KindVolumeSMA] = indicators.SMAInto(make([]float64, n), tfData.Volume, spec.Period)
+	case indicators.KindVolumeRatio:
+		out[indicators.KindVolumeRatio] = indicators.VolumeRatioInto(make([]float64, n), tfData.Volume, spec.Period)
 	case indicators.KindSMA:
 		out[indicators.KindSMA] = indicators.SMAInto(make([]float64, n), tfData.Close, spec.Period)
 	case indicators.KindWMA:

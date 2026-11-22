@@ -35,6 +35,9 @@ const (
 	KindDonchianLower IndicatorKind = "DONCHIAN_LOWER"
 	KindSupertrend    IndicatorKind = "SUPERTREND"
 	KindSupertrendDir IndicatorKind = "SUPERTREND_DIR"
+	KindVolume        IndicatorKind = "VOLUME"
+	KindVolumeSMA     IndicatorKind = "VOLUME_SMA"
+	KindVolumeRatio   IndicatorKind = "VOLUME_RATIO"
 )
 
 // FeatureSpec define la configuración de una feature nombrada sobre un timeframe específico.
@@ -57,6 +60,7 @@ type tfBuffers struct {
 	high     []float64
 	low      []float64
 	close    []float64
+	volume   []float64
 	scratch1 []float64
 	scratch2 []float64
 }
@@ -133,6 +137,11 @@ func (fs *FeatureStore) Reserve(tf domain.Timeframe, capacity int) {
 		copy(nc, buf.close)
 		buf.close = nc
 	}
+	if cap(buf.volume) < capacity {
+		nv := make([]float64, len(buf.volume), capacity)
+		copy(nv, buf.volume)
+		buf.volume = nv
+	}
 	if cap(buf.scratch1) < capacity {
 		buf.scratch1 = make([]float64, len(buf.scratch1), capacity)
 	}
@@ -173,12 +182,14 @@ func (fs *FeatureStore) syncTimeframeOHLC(tf domain.Timeframe) *tfBuffers {
 	buf.high = ensureFloatBuf(buf.high, n, 0)
 	buf.low = ensureFloatBuf(buf.low, n, 0)
 	buf.close = ensureFloatBuf(buf.close, n, 0)
+	buf.volume = ensureFloatBuf(buf.volume, n, 0)
 	buf.scratch1 = ensureFloatBuf(buf.scratch1, n, 0)
 	buf.scratch2 = ensureFloatBuf(buf.scratch2, n, 0)
 	for i, c := range candles {
 		buf.high[i] = c.HighPrice().ToFloat()
 		buf.low[i] = c.LowPrice().ToFloat()
 		buf.close[i] = c.ClosePrice().ToFloat()
+		buf.volume[i] = c.Volume.ToFloat()
 	}
 	return buf
 }
@@ -229,10 +240,11 @@ func (fs *FeatureStore) Append(tf domain.Timeframe, candle domain.Candle) {
 	n := len(candles)
 
 	buf := fs.getOrCreateBuffers(tf)
-	if len(buf.close) == n-1 && len(buf.high) == n-1 && len(buf.low) == n-1 {
+	if len(buf.close) == n-1 && len(buf.high) == n-1 && len(buf.low) == n-1 && len(buf.volume) == n-1 {
 		buf.high = append(buf.high, candle.HighPrice().ToFloat())
 		buf.low = append(buf.low, candle.LowPrice().ToFloat())
 		buf.close = append(buf.close, candle.ClosePrice().ToFloat())
+		buf.volume = append(buf.volume, candle.Volume.ToFloat())
 		buf.scratch1 = ensureFloatBuf(buf.scratch1, n, n)
 		buf.scratch2 = ensureFloatBuf(buf.scratch2, n, n)
 	} else {
@@ -346,6 +358,14 @@ func (fs *FeatureStore) computeSpec(spec FeatureSpec, buf *tfBuffers) {
 	case KindSupertrendDir:
 		st := SupertrendInto(buf.scratch1, dst, buf.high, buf.low, buf.close, spec.Period, spec.Mult)
 		result = st.Direction
+	case KindVolume:
+		out := PrepareBuffer(dst, n, 0)
+		copy(out, buf.volume)
+		result = IndicatorResult{Values: out, Offset: 0}
+	case KindVolumeSMA:
+		result = SMAInto(dst, buf.volume, spec.Period)
+	case KindVolumeRatio:
+		result = VolumeRatioInto(dst, buf.volume, spec.Period)
 	default:
 		result = IndicatorResult{Values: dst[:0], Offset: 0}
 	}
