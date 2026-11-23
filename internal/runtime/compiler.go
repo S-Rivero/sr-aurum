@@ -74,6 +74,8 @@ var supportedKinds = map[indicators.IndicatorKind]struct{}{
 	indicators.KindVWAPRolling:   {},
 	indicators.KindVWAPSession:   {},
 	indicators.KindROC:           {},
+	indicators.KindOBV:           {},
+	indicators.KindOBVEMA:        {},
 }
 
 // CompiledOperand representa un operando compilado previo al enlace de series calculadas en FeatureStore.
@@ -490,7 +492,7 @@ func compileFeatures(rawFeats []config.FeatureSpecYAML, params map[string]config
 
 func validateFeatureSpecParams(idx int, spec indicators.FeatureSpec) error {
 	switch spec.Kind {
-	case indicators.KindClose, indicators.KindHigh, indicators.KindLow, indicators.KindVolume:
+	case indicators.KindClose, indicators.KindHigh, indicators.KindLow, indicators.KindVolume, indicators.KindOBV:
 		return nil
 	case indicators.KindVWAPSession:
 		if spec.Period < 0 || spec.Period > 23 {

@@ -417,6 +417,10 @@ func computeFamily(
 		out[indicators.KindVWAPRolling] = indicators.VWAPRollingInto(make([]float64, n), tfData.High, tfData.Low, tfData.Close, tfData.Volume, spec.Period)
 	case indicators.KindVWAPSession:
 		out[indicators.KindVWAPSession] = indicators.VWAPSessionInto(make([]float64, n), tfData.Timestamps, tfData.High, tfData.Low, tfData.Close, tfData.Volume, spec.Period)
+	case indicators.KindOBV:
+		out[indicators.KindOBV] = indicators.OBVInto(make([]float64, n), tfData.Close, tfData.Volume)
+	case indicators.KindOBVEMA:
+		out[indicators.KindOBVEMA] = indicators.OBVEMAInto(make([]float64, n), ensureScratchBuf(&scratch.S1, n), tfData.Close, tfData.Volume, spec.Period)
 	case indicators.KindSMA:
 		out[indicators.KindSMA] = indicators.SMAInto(make([]float64, n), tfData.Close, spec.Period)
 	case indicators.KindWMA:

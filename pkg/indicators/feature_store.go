@@ -45,6 +45,8 @@ const (
 	KindVWAPRolling   IndicatorKind = "VWAP_ROLLING"
 	KindVWAPSession   IndicatorKind = "VWAP_SESSION"
 	KindROC           IndicatorKind = "ROC"
+	KindOBV           IndicatorKind = "OBV"
+	KindOBVEMA        IndicatorKind = "OBV_EMA"
 )
 
 // FeatureSpec define la configuración de una feature nombrada sobre un timeframe específico.
@@ -416,6 +418,10 @@ func (fs *FeatureStore) computeSpec(spec FeatureSpec, buf *tfBuffers) {
 		result = VWAPSessionInto(dst, buf.timestamps, buf.high, buf.low, buf.close, buf.volume, spec.Period)
 	case KindROC:
 		result = ROCInto(dst, buf.close, spec.Period)
+	case KindOBV:
+		result = OBVInto(dst, buf.close, buf.volume)
+	case KindOBVEMA:
+		result = OBVEMAInto(dst, buf.scratch1, buf.close, buf.volume, spec.Period)
 	default:
 		result = IndicatorResult{Values: dst[:0], Offset: 0}
 	}
