@@ -425,6 +425,8 @@ func computeFamily(
 		out[indicators.KindEMA] = indicators.EMAInto(make([]float64, n), tfData.Close, spec.Period)
 	case indicators.KindRSI:
 		out[indicators.KindRSI] = indicators.RSIInto(make([]float64, n), tfData.Close, spec.Period)
+	case indicators.KindROC:
+		out[indicators.KindROC] = indicators.ROCInto(make([]float64, n), tfData.Close, spec.Period)
 	case indicators.KindWillR:
 		out[indicators.KindWillR] = indicators.WilliamsRInto(make([]float64, n), tfData.High, tfData.Low, tfData.Close, spec.Period)
 	case indicators.KindATR:

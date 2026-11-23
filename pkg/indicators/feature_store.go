@@ -44,6 +44,7 @@ const (
 	KindKeltnerLower  IndicatorKind = "KELTNER_LOWER"
 	KindVWAPRolling   IndicatorKind = "VWAP_ROLLING"
 	KindVWAPSession   IndicatorKind = "VWAP_SESSION"
+	KindROC           IndicatorKind = "ROC"
 )
 
 // FeatureSpec define la configuración de una feature nombrada sobre un timeframe específico.
@@ -413,6 +414,8 @@ func (fs *FeatureStore) computeSpec(spec FeatureSpec, buf *tfBuffers) {
 		result = VWAPRollingInto(dst, buf.high, buf.low, buf.close, buf.volume, spec.Period)
 	case KindVWAPSession:
 		result = VWAPSessionInto(dst, buf.timestamps, buf.high, buf.low, buf.close, buf.volume, spec.Period)
+	case KindROC:
+		result = ROCInto(dst, buf.close, spec.Period)
 	default:
 		result = IndicatorResult{Values: dst[:0], Offset: 0}
 	}
