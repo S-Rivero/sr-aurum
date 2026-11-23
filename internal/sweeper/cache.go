@@ -404,6 +404,8 @@ func computeFamily(
 		out[indicators.KindVolumeSMA] = indicators.SMAInto(make([]float64, n), tfData.Volume, spec.Period)
 	case indicators.KindVolumeRatio:
 		out[indicators.KindVolumeRatio] = indicators.VolumeRatioInto(make([]float64, n), tfData.Volume, spec.Period)
+	case indicators.KindVWAPRolling:
+		out[indicators.KindVWAPRolling] = indicators.VWAPRollingInto(make([]float64, n), tfData.High, tfData.Low, tfData.Close, tfData.Volume, spec.Period)
 	case indicators.KindSMA:
 		out[indicators.KindSMA] = indicators.SMAInto(make([]float64, n), tfData.Close, spec.Period)
 	case indicators.KindWMA:

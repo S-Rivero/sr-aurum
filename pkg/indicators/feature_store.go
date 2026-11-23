@@ -42,6 +42,7 @@ const (
 	KindKeltnerUpper  IndicatorKind = "KELTNER_UPPER"
 	KindKeltnerMid    IndicatorKind = "KELTNER_MID"
 	KindKeltnerLower  IndicatorKind = "KELTNER_LOWER"
+	KindVWAPRolling   IndicatorKind = "VWAP_ROLLING"
 )
 
 // FeatureSpec define la configuración de una feature nombrada sobre un timeframe específico.
@@ -381,6 +382,8 @@ func (fs *FeatureStore) computeSpec(spec FeatureSpec, buf *tfBuffers) {
 	case KindKeltnerLower:
 		kc := KeltnerChannelInto(buf.scratch1, buf.scratch2, dst, buf.high, buf.low, buf.close, spec.Period, spec.Mult)
 		result = kc.Lower
+	case KindVWAPRolling:
+		result = VWAPRollingInto(dst, buf.high, buf.low, buf.close, buf.volume, spec.Period)
 	default:
 		result = IndicatorResult{Values: dst[:0], Offset: 0}
 	}

@@ -71,6 +71,7 @@ var supportedKinds = map[indicators.IndicatorKind]struct{}{
 	indicators.KindKeltnerUpper:  {},
 	indicators.KindKeltnerMid:    {},
 	indicators.KindKeltnerLower:  {},
+	indicators.KindVWAPRolling:   {},
 }
 
 // CompiledOperand representa un operando compilado previo al enlace de series calculadas en FeatureStore.
