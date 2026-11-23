@@ -55,3 +55,47 @@ func VWAPRollingInto(dst, high, low, close, volume []float64, period int) Indica
 
 	return IndicatorResult{Values: out, Offset: offset}
 }
+
+// VWAPSession calcula el VWAP acumulado de sesión diaria reiniciando en resetHourUTC (0..23 UTC; ej. 0=UTC diario, 8=Europa, 13=NY).
+func VWAPSession(timestamps []int64, high, low, close, volume []float64, resetHourUTC int) IndicatorResult {
+	return VWAPSessionInto(nil, timestamps, high, low, close, volume, resetHourUTC)
+}
+
+// VWAPSessionInto calcula el VWAP de sesión reutilizando dst sin alocaciones internas (0 allocs/op).
+func VWAPSessionInto(dst []float64, timestamps []int64, high, low, close, volume []float64, resetHourUTC int) IndicatorResult {
+	n := len(close)
+	if resetHourUTC < 0 || resetHourUTC > 23 || n == 0 || len(timestamps) != n || len(high) != n || len(low) != n || len(volume) != n {
+		return IndicatorResult{Values: dst[:0], Offset: 0}
+	}
+	out := PrepareBuffer(dst, n, 0)
+
+	const dayMs int64 = 86_400_000
+	shiftMs := int64(resetHourUTC) * 3_600_000
+
+	var prevSession int64
+	var sumPV, sumV float64
+
+	for i := 0; i < n; i++ {
+		shifted := timestamps[i] - shiftMs
+		session := shifted / dayMs
+		if shifted < 0 && shifted%dayMs != 0 {
+			session--
+		}
+		if i == 0 || session != prevSession {
+			sumPV = 0.0
+			sumV = 0.0
+			prevSession = session
+		}
+		tp := (high[i] + low[i] + close[i]) / 3.0
+		v := volume[i]
+		sumPV += tp * v
+		sumV += v
+		if sumV > 0.0 {
+			out[i] = sumPV / sumV
+		} else {
+			out[i] = close[i]
+		}
+	}
+
+	return IndicatorResult{Values: out, Offset: 0}
+}

@@ -72,6 +72,7 @@ var supportedKinds = map[indicators.IndicatorKind]struct{}{
 	indicators.KindKeltnerMid:    {},
 	indicators.KindKeltnerLower:  {},
 	indicators.KindVWAPRolling:   {},
+	indicators.KindVWAPSession:   {},
 }
 
 // CompiledOperand representa un operando compilado previo al enlace de series calculadas en FeatureStore.
@@ -489,6 +490,11 @@ func compileFeatures(rawFeats []config.FeatureSpecYAML, params map[string]config
 func validateFeatureSpecParams(idx int, spec indicators.FeatureSpec) error {
 	switch spec.Kind {
 	case indicators.KindClose, indicators.KindHigh, indicators.KindLow, indicators.KindVolume:
+		return nil
+	case indicators.KindVWAPSession:
+		if spec.Period < 0 || spec.Period > 23 {
+			return fmt.Errorf("features[%d] (%s): VWAP_SESSION exige period (hora reset UTC) en [0..23], recibido %d", idx, spec.Name, spec.Period)
+		}
 		return nil
 	case indicators.KindMACDLine, indicators.KindMACDSignal, indicators.KindMACDHist:
 		if spec.FastPeriod < 1 || spec.SlowPeriod < 2 || spec.SigPeriod < 1 {

@@ -43,6 +43,7 @@ const (
 	KindKeltnerMid    IndicatorKind = "KELTNER_MID"
 	KindKeltnerLower  IndicatorKind = "KELTNER_LOWER"
 	KindVWAPRolling   IndicatorKind = "VWAP_ROLLING"
+	KindVWAPSession   IndicatorKind = "VWAP_SESSION"
 )
 
 // FeatureSpec define la configuración de una feature nombrada sobre un timeframe específico.
@@ -62,12 +63,13 @@ type FeatureSpec struct {
 }
 
 type tfBuffers struct {
-	high     []float64
-	low      []float64
-	close    []float64
-	volume   []float64
-	scratch1 []float64
-	scratch2 []float64
+	timestamps []int64
+	high       []float64
+	low        []float64
+	close      []float64
+	volume     []float64
+	scratch1   []float64
+	scratch2   []float64
 }
 
 // FeatureStore mantiene series de velas multi-timeframe, buffers OHLC reutilizables y resultados precomputados
@@ -105,6 +107,23 @@ func ensureFloatBuf(buf []float64, n, extraCap int) []float64 {
 	return make([]float64, n, targetCap)
 }
 
+func ensureInt64Buf(buf []int64, n, extraCap int) []int64 {
+	if cap(buf) >= n {
+		return buf[:n]
+	}
+	targetCap := n + extraCap
+	if targetCap < cap(buf)*2 {
+		targetCap = cap(buf) * 2
+	}
+	if targetCap < 64 {
+		targetCap = 64
+	}
+	if targetCap < n {
+		targetCap = n
+	}
+	return make([]int64, n, targetCap)
+}
+
 func (fs *FeatureStore) getOrCreateBuffers(tf domain.Timeframe) *tfBuffers {
 	buf, ok := fs.buffers[tf]
 	if !ok {
@@ -127,6 +146,11 @@ func (fs *FeatureStore) Reserve(tf domain.Timeframe, capacity int) {
 		fs.series[tf] = grown
 	}
 	buf := fs.getOrCreateBuffers(tf)
+	if cap(buf.timestamps) < capacity {
+		nt := make([]int64, len(buf.timestamps), capacity)
+		copy(nt, buf.timestamps)
+		buf.timestamps = nt
+	}
 	if cap(buf.high) < capacity {
 		nh := make([]float64, len(buf.high), capacity)
 		copy(nh, buf.high)
@@ -184,6 +208,7 @@ func (fs *FeatureStore) syncTimeframeOHLC(tf domain.Timeframe) *tfBuffers {
 	candles := fs.series[tf]
 	n := len(candles)
 	buf := fs.getOrCreateBuffers(tf)
+	buf.timestamps = ensureInt64Buf(buf.timestamps, n, 0)
 	buf.high = ensureFloatBuf(buf.high, n, 0)
 	buf.low = ensureFloatBuf(buf.low, n, 0)
 	buf.close = ensureFloatBuf(buf.close, n, 0)
@@ -191,6 +216,7 @@ func (fs *FeatureStore) syncTimeframeOHLC(tf domain.Timeframe) *tfBuffers {
 	buf.scratch1 = ensureFloatBuf(buf.scratch1, n, 0)
 	buf.scratch2 = ensureFloatBuf(buf.scratch2, n, 0)
 	for i, c := range candles {
+		buf.timestamps[i] = int64(c.Timestamp)
 		buf.high[i] = c.HighPrice().ToFloat()
 		buf.low[i] = c.LowPrice().ToFloat()
 		buf.close[i] = c.ClosePrice().ToFloat()
@@ -245,7 +271,8 @@ func (fs *FeatureStore) Append(tf domain.Timeframe, candle domain.Candle) {
 	n := len(candles)
 
 	buf := fs.getOrCreateBuffers(tf)
-	if len(buf.close) == n-1 && len(buf.high) == n-1 && len(buf.low) == n-1 && len(buf.volume) == n-1 {
+	if len(buf.close) == n-1 && len(buf.high) == n-1 && len(buf.low) == n-1 && len(buf.volume) == n-1 && len(buf.timestamps) == n-1 {
+		buf.timestamps = append(buf.timestamps, int64(candle.Timestamp))
 		buf.high = append(buf.high, candle.HighPrice().ToFloat())
 		buf.low = append(buf.low, candle.LowPrice().ToFloat())
 		buf.close = append(buf.close, candle.ClosePrice().ToFloat())
@@ -384,6 +411,8 @@ func (fs *FeatureStore) computeSpec(spec FeatureSpec, buf *tfBuffers) {
 		result = kc.Lower
 	case KindVWAPRolling:
 		result = VWAPRollingInto(dst, buf.high, buf.low, buf.close, buf.volume, spec.Period)
+	case KindVWAPSession:
+		result = VWAPSessionInto(dst, buf.timestamps, buf.high, buf.low, buf.close, buf.volume, spec.Period)
 	default:
 		result = IndicatorResult{Values: dst[:0], Offset: 0}
 	}
