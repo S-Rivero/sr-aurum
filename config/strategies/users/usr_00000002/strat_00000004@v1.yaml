@@ -1,0 +1,49 @@
+template_id: "strat_00000004"
+version: 1
+label: "archivada_keltner_8h_atr35_long"
+description: "Plantilla ARCHIVADA (cuentas >= $1000): Keltner Breakout 8h filtrado por EMA80 1d, RSI 1d < 72 y volatilidad ATR_PCT 1d > 3.5%. Salida por KC_MID o RSI > 82, TP parcial 30% @+12% + BE."
+direction: "LONG"
+
+params:
+  tf_op:    {type: "timeframe", default: "8h"}
+  tf_macro: {type: "timeframe", default: "1d"}
+  ema_len:  {type: "int",       default: 80,     min: 20,     max: 200}
+  kc_len:   {type: "int",       default: 26,     min: 8,      max: 60}
+  kc_mult:  {type: "decimal",   default: "2.0",  min: "0.8",  max: "4.0"}
+  rsi_exit: {type: "decimal",   default: "82.0", min: "70.0", max: "95.0"}
+  atr_min:  {type: "decimal",   default: "3.5",  min: "1.0",  max: "10.0"}
+  sl_pct:   {type: "rate",      default: "0.07", min: "0.01", max: "0.30"}
+
+constraints: []
+
+features:
+  - {id: "close_1d", kind: "CLOSE",         timeframe: "$tf_macro"}
+  - {id: "ema_1d",   kind: "EMA",           timeframe: "$tf_macro", period: "$ema_len"}
+  - {id: "rsi_1d",   kind: "RSI",           timeframe: "$tf_macro", period: 14}
+  - {id: "atr_1d",   kind: "ATR_PCT",       timeframe: "$tf_macro", period: 14}
+  - {id: "close_op", kind: "CLOSE",         timeframe: "$tf_op"}
+  - {id: "kc_up",    kind: "KELTNER_UPPER", timeframe: "$tf_op",    period: "$kc_len", mult: "$kc_mult"}
+  - {id: "kc_mid",   kind: "KELTNER_MID",   timeframe: "$tf_op",    period: "$kc_len", mult: "$kc_mult"}
+
+entry_rule:
+  op: "and"
+  children:
+    - {op: "gt",          left: "close_1d", right: "ema_1d"}
+    - {op: "cross_above", left: "close_op", right: "kc_up"}
+    - {op: "lt",          left: "rsi_1d",   right: "72"}
+    - {op: "gt",          left: "atr_1d",   right: "$atr_min"}
+
+exit_rule:
+  op: "or"
+  children:
+    - {op: "cross_below", left: "close_op", right: "kc_mid"}
+    - {op: "gt",          left: "rsi_1d",   right: "$rsi_exit"}
+
+risk:
+  fixed_stop_capital_pct: "$sl_pct"
+  trailing_activation_roi: "0"
+  trailing_distance_roi: "0"
+  ratchet_steps: []
+  tp_stages:
+    - {target_capital_roi: "0.12", reaction: "CLOSE_PARTIAL_PCT", close_pct: "0.30", move_to_breakeven: true}
+  dca_levels: []

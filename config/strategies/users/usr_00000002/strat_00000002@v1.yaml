@@ -1,0 +1,52 @@
+template_id: "strat_00000002"
+version: 1
+label: "bear_arq6_c3_short_2x"
+description: "Bloque BEAR (Freeze v2.2): Arquetipo 6 solo Catalizador C3 en USDM Perp SHORT 2x. Vende rebotes debiles sin volumen (VOLUME_RATIO < 1.0) contra Keltner 4h en tendencia bajista diaria fuerte (Supertrend 1d < 0 y ADX 1d > 28)."
+direction: "SHORT"
+
+params:
+  tf_op:      {type: "timeframe", default: "4h"}
+  tf_macro:   {type: "timeframe", default: "1d"}
+  kc_period:  {type: "int",       default: 20,     min: 10,     max: 60}
+  osc_period: {type: "int",       default: 21,     min: 5,      max: 40}
+  osc_ob:     {type: "decimal",   default: "80.0", min: "50.0", max: "95.0"}
+  adx_min:    {type: "decimal",   default: "28.0", min: "10.0", max: "50.0"}
+  vol_max:    {type: "decimal",   default: "1.0",  min: "0.3",  max: "99.0"}
+  sl_pct:     {type: "rate",      default: "0.08", min: "0.01", max: "0.30"}
+
+constraints: []
+
+features:
+  - {id: "st_dir_1d", kind: "SUPERTREND_DIR", timeframe: "$tf_macro", period: 10, mult: "3.0"}
+  - {id: "adx_1d",    kind: "ADX",            timeframe: "$tf_macro", period: 14}
+  - {id: "high_4h",   kind: "HIGH",           timeframe: "$tf_op"}
+  - {id: "close_4h",  kind: "CLOSE",          timeframe: "$tf_op"}
+  - {id: "kc_mid_4h", kind: "KELTNER_MID",    timeframe: "$tf_op",    period: "$kc_period", mult: "1.5"}
+  - {id: "kc_up_4h",  kind: "KELTNER_UPPER",  timeframe: "$tf_op",    period: "$kc_period", mult: "1.5"}
+  - {id: "osc_4h",    kind: "STOCH_K",        timeframe: "$tf_op",    period: "$osc_period", stoch_k_slow: 1, stoch_d_period: 1}
+  - {id: "vol_4h",    kind: "VOLUME_RATIO",   timeframe: "$tf_op",    period: 20}
+
+entry_rule:
+  op: "and"
+  children:
+    - {op: "lt",          left: "st_dir_1d", right: "0"}
+    - {op: "gt",          left: "adx_1d",    right: "$adx_min"}
+    - {op: "gt",          left: "high_4h",   right: "kc_mid_4h"}
+    - {op: "lt",          left: "close_4h",  right: "kc_up_4h"}
+    - {op: "cross_below", left: "osc_4h",    right: "$osc_ob"}
+    - {op: "lt",          left: "vol_4h",    right: "$vol_max"}
+
+exit_rule:
+  op: "or"
+  children:
+    - {op: "lt",          left: "osc_4h",   right: "15"}
+    - {op: "cross_above", left: "close_4h", right: "kc_up_4h"}
+
+risk:
+  fixed_stop_capital_pct: "$sl_pct"
+  trailing_activation_roi: "0.16"
+  trailing_distance_roi: "0.06"
+  ratchet_steps: []
+  tp_stages:
+    - {target_capital_roi: "0.10", reaction: "CLOSE_PARTIAL_PCT", close_pct: "0.50", move_to_breakeven: true}
+  dca_levels: []

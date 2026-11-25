@@ -66,12 +66,14 @@ Thumbs.db
 /docs/CIERRE_FASE_1.md
 temp/
 
-# Perfiles, estrategias y sweeps experimentales (solo queda versionado el set 00000001)
+# Perfiles, estrategias y sweeps experimentales (solo queda versionado el set 00000001 y los perfiles limpios usr_00000002)
 config/profiles/*
 !config/profiles/usr_00000001/
 config/profiles/usr_00000001/*
 !config/profiles/usr_00000001/prof_00000001.yaml
+!config/profiles/usr_00000002/
 config/research/sweeps/*.yaml
 !config/research/sweeps/swp_00000001.yaml
 config/strategies/**/*.yaml
 !config/strategies/shared/strat_00000001@v*.yaml
+!config/strategies/users/usr_00000002/*.yaml

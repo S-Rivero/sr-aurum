@@ -1,0 +1,40 @@
+template_id: "strat_00000001"
+version: 1
+label: "bull_donchian_1d_adx22_long"
+description: "Bloque BULL (Freeze v2.2): Breakout Donchian diario (25d entrada / 20d salida) en Spot 1x filtrado por tendencia macro ADX_1d(14) > 22. Sin TP fijo ni trailing para preservar la cola derecha."
+direction: "LONG"
+
+params:
+  tf_macro: {type: "timeframe", default: "1d"}
+  dc_entry: {type: "int",       default: 25,     min: 8,      max: 100}
+  dc_exit:  {type: "int",       default: 20,     min: 4,      max: 60}
+  adx_min:  {type: "decimal",   default: "22.0", min: "10.0", max: "50.0"}
+  sl_pct:   {type: "rate",      default: "0.12", min: "0.02", max: "0.35"}
+
+constraints:
+  - {left: "$dc_exit", op: "lt", right: "$dc_entry"}
+
+features:
+  - {id: "close_1d", kind: "CLOSE",          timeframe: "$tf_macro"}
+  - {id: "dc_up_1d", kind: "DONCHIAN_UPPER", timeframe: "$tf_macro", period: "$dc_entry"}
+  - {id: "dc_lo_1d", kind: "DONCHIAN_LOWER", timeframe: "$tf_macro", period: "$dc_exit"}
+  - {id: "adx_1d",   kind: "ADX",            timeframe: "$tf_macro", period: 14}
+
+entry_rule:
+  op: "and"
+  children:
+    - {op: "gt", left: "close_1d", right: "dc_up_1d"}
+    - {op: "gt", left: "adx_1d",   right: "$adx_min"}
+
+exit_rule:
+  op: "lt"
+  left: "close_1d"
+  right: "dc_lo_1d"
+
+risk:
+  fixed_stop_capital_pct: "$sl_pct"
+  trailing_activation_roi: "0"
+  trailing_distance_roi: "0"
+  ratchet_steps: []
+  tp_stages: []
+  dca_levels: []
