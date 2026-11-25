@@ -1,4 +1,4 @@
-# Guía de Estrategias y Perfiles — `sr-aurum` (Freeze v2.2)
+# Guía de Estrategias y Perfiles — `sr-aurum` (Freeze v2.2.1)
 
 Guía de referencia rápida en castellano claro para el usuario `usr_00000002`. Documenta qué hace cada estrategia congelada, sus parámetros exactos, cuándo se enciende o apaga cada pata y cómo se combinan en los perfiles oficiales pre-Holdout.
 
@@ -18,7 +18,7 @@ El usuario `usr_00000002` está completamente separado del laboratorio `usr_0000
 | Plantilla | `config/strategies/users/usr_00000002/strat_00000002@v1.yaml` | **BEAR** — `Arq 6 C3` (Perp SHORT `2x`) | **Activo** |
 | Plantilla | `config/strategies/users/usr_00000002/strat_00000003@v1.yaml` | **LATERAL** — `Arq 18 8h` (Spot `1x`) | **Activo** |
 | Plantilla | `config/strategies/users/usr_00000002/strat_00000004@v1.yaml` | `Keltner 8h + ATR > 3.5%` (Spot `1x`) | **Archivado** (`>= $1.000`) |
-| Perfil | `config/profiles/usr_00000002/prof_00000001.yaml` | **`Cand_Moderado`** — Paralelo `50/50` sin switch | **Candidato Holdout** |
+| Perfil | `config/profiles/usr_00000002/prof_00000001.yaml` | **`Cand_Moderado`** — Paralelo `50/50` + rebalanceo en flip `ST_1d` | **Candidato Holdout** |
 | Perfil | `config/profiles/usr_00000002/prof_00000002.yaml` | **`Cand_Agresivo`** — Switch `0d` `100%` | **Candidato Holdout** |
 | Perfil | `config/profiles/usr_00000002/prof_00000003.yaml` | **`Cand_Archivado_35_35_30`** (`$1.000+`) | **Archivado** |
 
@@ -81,10 +81,12 @@ El usuario `usr_00000002` está completamente separado del laboratorio `usr_0000
 
 ## 4. Comparativa de los 2 Perfiles Candidatos (`$500 USD`)
 
-### `Cand_Moderado` (`usr_00000002/prof_00000001`) — Paralelo `50/50` sin Switch
-* **Estructura:** `$250` fijos en billetera Spot (`BULL` | `LATERAL`) + `$250` fijos en billetera Perp (`BEAR 2x`).
-* **Ventajas:** Cero transferencias entre billeteras Spot y Futuros; drawdown máximo muy contenido (`~22%` en IS+OOS BTC); `49/50` de las peores rachas iniciales en Monte Carlo terminan en verde.
-* **Riesgo por stop:** Un SL en `BEAR` (`-8%` de `$250`) impacta solo **`-4%`** de la cuenta total.
+### `Cand_Moderado` (`usr_00000002/prof_00000001`) — Paralelo `50/50` con Rebalanceo en Flip `ST_1d`
+* **Estructura:** Arranca `50/50` (`$250` en billetera Spot `[BULL | LATERAL]` + `$250` en billetera Perp `BEAR 2x`).
+* **Regla de Rebalanceo (Enmienda `v2.2.1`):** Cada vez que `Supertrend 1d (10, 3)` cambia de signo al cierre diario (`ST_1d[t] != ST_1d[t-1]`, ~7 veces por año), se igualan ambas billeteras al **`50% / 50%`** del capital total mediante transferencia interna gratuita en Binance.
+* **Regla operativa con posición abierta:** Si al momento del flip de `ST_1d` alguna billetera tiene una posición abierta (capital/margen bloqueado), **NO se cierra a la fuerza**; queda un flag `rebalance_pending = true` y se iguala a `50/50` en el primer día en que ambas billeteras estén **flat** (sin posición abierta).
+* **Ventajas:** Muy pocas transferencias (~7/año, `$0` costo), drawdown máximo muy contenido (`22.5%` en IS+OOS BTC con `3.35x / +45.1% CAGR / Calmar 2.00`; `2.90x / Calmar 1.56` en SOL), y `49/50` de las peores rachas iniciales en Monte Carlo terminan en verde.
+* **Riesgo por stop:** Un SL en `BEAR` (`-8%` de la billetera Perp) impacta solo **`-4%`** de la cuenta total.
 
 ### `Cand_Agresivo` (`usr_00000002/prof_00000002`) — Switch `0d` `100%`
 * **Estructura:** Mueve el `100%` del capital (`$500`) según `SUPERTREND_DIR_1d(10, 3)`: si `> 0`, todo a Spot (`BULL` | `LATERAL`); si `< 0`, todo a Perp (`BEAR 2x`), operando `LATERAL` si `ADX < 20` sin short activo.

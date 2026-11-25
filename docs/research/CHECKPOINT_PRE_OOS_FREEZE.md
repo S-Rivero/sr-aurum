@@ -29,7 +29,7 @@
 
 ### Los 2 Candidatos Oficiales para el Holdout (+ 1 Archivado)
 - **`Cand_Agresivo`:** **Switch `0d` `100%`** (`ST_1d > 0` -> Spot `[BULL | LATERAL]`; `ST_1d < 0` -> Perp `BEAR`, y si `ADX < 20` sin short activo opera `LATERAL`).
-- **`Cand_Moderado`:** **Paralelo `50/50` sin switch** (`$250` fijos en billetera Spot `[BULL | LATERAL]` + `$250` fijos en billetera Perp `BEAR`). Cero transferencias entre billeteras.
+- **`Cand_Moderado` *(Enmienda v2.2.1)*:** **Paralelo `50/50` con rebalanceo en flip de `ST_1d`** (`$250` iniciales en Spot `[BULL | LATERAL]` + `$250` iniciales en Perp `BEAR`). Cada vez que `Supertrend 1d (10, 3)` cambia de signo al cierre diario (`ST_1d[t] != ST_1d[t-1]`, ~7 veces/año), se igualan ambas billeteras al `50% / 50%` (transferencia interna gratuita en Binance). Si alguna billetera tiene posición abierta al flip, **NO se cierra a la fuerza** (`rebalance_pending = true` hasta el primer día con ambas billeteras flat). *(En IS+OOS: BTC `3.35x / +45.1% CAGR / DD 22.5% / Calmar 2.00`; SOL `2.90x / Calmar 1.56`.)*
 - **`Cand_Archivado_35_35_30` *(archivado para cuentas `>= $1.000`)*:** `35% BULL + 35% Keltner 8h (ATR%>3.5) + 30% BEAR`. Se archiva porque con `$500` el `30%` en Futuros queda muy justo para `MIN_NOTIONAL` en `TP1`, y `ATR > 3.5%` fijo puede quedarse mudo si baja la volatilidad de BTC.
 
 ---
