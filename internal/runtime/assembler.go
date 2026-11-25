@@ -56,6 +56,14 @@ func AssembleFromCandles(compiled *CompiledSleeve, candlesByTF map[domain.Timefr
 	cfg := compiled.LoopBaseConfig
 	cfg.EntryRule = entryRule
 	cfg.ExitRule = exitRule
+	if compiled.ATRFeatureName != "" {
+		res, ok := fs.Get(compiled.ATRFeatureName)
+		if !ok {
+			return nil, fmt.Errorf("feature ATR '%s' no encontrada en FeatureStore", compiled.ATRFeatureName)
+		}
+		cfg.ATRValues = res.Values
+		cfg.ATRTFSlot = compiled.ATRTFSlot
+	}
 
 	return loop.NewTradingLoop(cfg, tfCandles, fundingEvents), nil
 }
@@ -152,6 +160,14 @@ func AssembleConfigOnly(
 	cfg := compiled.LoopBaseConfig
 	cfg.EntryRule = entryRule
 	cfg.ExitRule = exitRule
+	if compiled.ATRFeatureName != "" {
+		res, ok := resolved[compiled.ATRFeatureName]
+		if !ok {
+			return loop.LoopConfig{}, fmt.Errorf("feature ATR '%s' faltante en mapa resolved", compiled.ATRFeatureName)
+		}
+		cfg.ATRValues = res.Values
+		cfg.ATRTFSlot = compiled.ATRTFSlot
+	}
 
 	for _, ov := range loopOverrides {
 		if ov != nil {

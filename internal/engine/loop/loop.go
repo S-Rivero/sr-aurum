@@ -1,6 +1,8 @@
 package loop
 
 import (
+	"math"
+
 	"sr-aurum/internal/engine/clock"
 	"sr-aurum/internal/engine/exits"
 	"sr-aurum/internal/engine/ledger"
@@ -135,6 +137,19 @@ func (tl *TradingLoop) OnMinuteCandle(c1m domain.Candle) {
 		budget := ComputeOrderMarginBudget(tl.Cfg, tl.Ledger.AvailableCash)
 		pos, netFee, grossFee := BuildMarketEntryPosition(tl.Cfg, budget, c1m.Open)
 		if pos.IsOpen {
+			if tl.Cfg.TrailCfg.StopATRMult > 0 {
+				if atrPx := tl.currentClosedATR(); atrPx > 0 {
+					pos.StopPrice = exits.ComputeInitialStopPriceWithATR(
+						pos.Side,
+						pos.EntryPrice,
+						pos.Leverage,
+						tl.Cfg.TrailCfg.FixedStopCapitalPct,
+						atrPx,
+						tl.Cfg.TrailCfg.StopATRMult,
+						tl.Cfg.Instrument.TickSize,
+					)
+				}
+			}
 			tl.orderSeq++
 			if tl.Ledger.LockMargin(tl.orderSeq, c1m.Timestamp, pos.LockedMargin, netFee, grossFee) {
 				tl.CurrentPos = pos
@@ -280,9 +295,14 @@ func (tl *TradingLoop) OnMinuteCandle(c1m domain.Candle) {
 		tl.DDTracker.UpdateMinute(false, netCash, netCash, netCash)
 	}
 
-	// Paso 3: Fase 2 Monotónica (Ratchet y Trailing Stop para t+1).
+	// Paso 3: Fase 2 Monotónica (Ratchet, Trailing Stop porcentual y Chandelier ATR para t+1).
 	if tl.CurrentPos.IsOpen {
 		exits.UpdateMonotonicStop(c1m, &tl.CurrentPos, &tl.peakPosPrice, tl.Cfg.TrailCfg, tl.Cfg.Instrument.TickSize)
+		if tl.Cfg.TrailCfg.ChandelierATRMult > 0 {
+			if atrPx := tl.currentClosedATR(); atrPx > 0 {
+				exits.UpdateChandelierStop(c1m, &tl.CurrentPos, &tl.peakPosPrice, atrPx, tl.Cfg.TrailCfg.ChandelierATRMult, tl.Cfg.Instrument.TickSize)
+			}
+		}
 	}
 
 	// Paso 4: Reloj Multi-TF y evaluación booleana de reglas sobre velas 100% cerradas.
@@ -327,6 +347,25 @@ func (tl *TradingLoop) updateMinuteDrawdown(c1m domain.Candle) {
 	favEq := baseEq.Add(positionPnL(tl.CurrentPos, tl.CurrentPos.Qty, favPrice))
 	advEq := baseEq.Add(positionPnL(tl.CurrentPos, tl.CurrentPos.Qty, advPrice))
 	tl.DDTracker.UpdateMinute(false, closeEq, favEq, advEq)
+}
+
+func (tl *TradingLoop) currentClosedATR() domain.Price {
+	if len(tl.Cfg.ATRValues) == 0 || tl.Cfg.ATRTFSlot < 0 {
+		return 0
+	}
+	idxs := tl.Clock.ClosedBarIndices()
+	if tl.Cfg.ATRTFSlot >= len(idxs) {
+		return 0
+	}
+	barIdx := idxs[tl.Cfg.ATRTFSlot]
+	if barIdx < 0 || barIdx >= len(tl.Cfg.ATRValues) {
+		return 0
+	}
+	v := tl.Cfg.ATRValues[barIdx]
+	if math.IsNaN(v) || math.IsInf(v, 0) || v <= 0 {
+		return 0
+	}
+	return domain.NewPrice(v)
 }
 
 func positionPnL(pos venue.Position, qty domain.Qty, exitPrice domain.Price) domain.Amount {

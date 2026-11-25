@@ -363,11 +363,14 @@ type DCALevelYAML struct {
 	WeightPct      QuotedString `yaml:"weight_pct"`
 }
 
-// RiskConfigYAML agrupa la configuración de Stop Loss, trailing, ratchet, TP y DCA de una plantilla.
+// RiskConfigYAML agrupa la configuración de Stop Loss, trailing, ratchet, TP, DCA y salidas adaptativas por ATR.
 type RiskConfigYAML struct {
 	FixedStopCapitalPct   QuotedString      `yaml:"fixed_stop_capital_pct"`
 	TrailingActivationROI QuotedString      `yaml:"trailing_activation_roi"`
 	TrailingDistanceROI   QuotedString      `yaml:"trailing_distance_roi"`
+	ATRFeatureID          *QuotedString     `yaml:"atr_feature_id,omitempty"`
+	StopATRMult           *QuotedString     `yaml:"stop_atr_mult,omitempty"`
+	ChandelierATRMult     *QuotedString     `yaml:"chandelier_atr_mult,omitempty"`
 	RatchetSteps          []RatchetStepYAML `yaml:"ratchet_steps"`
 	TPStages              []TPStageYAML     `yaml:"tp_stages"`
 	DCALevels             []DCALevelYAML    `yaml:"dca_levels"`

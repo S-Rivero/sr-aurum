@@ -32,6 +32,8 @@ type LoopConfig struct {
 	EntryRule        rules.Rule
 	ExitRule         rules.Rule
 	TrailCfg         exits.TrailAndRatchetConfig
+	ATRValues        []float64
+	ATRTFSlot        int
 	TPStages         []exits.TPStage
 	DCALevels        []exits.DCALevel
 	InitialLedgerCap int

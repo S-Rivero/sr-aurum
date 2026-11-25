@@ -109,6 +109,8 @@ type CompiledSleeve struct {
 	FeatureSpecs          []indicators.FeatureSpec
 	EntryAST              CompiledRuleNode
 	ExitAST               *CompiledRuleNode
+	ATRFeatureName        string
+	ATRTFSlot             int
 	LoopBaseConfig        loop.LoopConfig
 }
 
@@ -170,7 +172,7 @@ func CompileSleeve(sleeve config.ResolvedSleeve, memOverrides ...map[string]conf
 		return nil, err
 	}
 
-	trailCfg, tpStages, dcaLevels, err := compileRiskConfig(sleeve, entrySide, effParams)
+	trailCfg, tpStages, dcaLevels, atrFeatName, atrTFSlot, err := compileRiskConfig(sleeve, entrySide, effParams, specs, featSlots)
 	if err != nil {
 		return nil, fmt.Errorf("risk: %w", err)
 	}
@@ -196,6 +198,7 @@ func CompileSleeve(sleeve config.ResolvedSleeve, memOverrides ...map[string]conf
 		ActiveTFs: activeTFs,
 		EntrySide: entrySide,
 		TrailCfg:  trailCfg,
+		ATRTFSlot: atrTFSlot,
 		TPStages:  tpStages,
 		DCALevels: dcaLevels,
 	}
@@ -212,6 +215,8 @@ func CompileSleeve(sleeve config.ResolvedSleeve, memOverrides ...map[string]conf
 		FeatureSpecs:          specs,
 		EntryAST:              entryAST,
 		ExitAST:               exitAST,
+		ATRFeatureName:        atrFeatName,
+		ATRTFSlot:             atrTFSlot,
 		LoopBaseConfig:        baseCfg,
 	}, nil
 }
@@ -690,33 +695,76 @@ func compileOperand(raw string, featSlots map[string]int, params map[string]conf
 	return CompiledOperand{Constant: domain.RateFromRaw(fixedRaw).ToFloat()}, nil
 }
 
-func compileRiskConfig(sleeve config.ResolvedSleeve, entrySide domain.Side, params map[string]config.ResolvedParam) (exits.TrailAndRatchetConfig, []exits.TPStage, []exits.DCALevel, error) {
+func compileRiskConfig(
+	sleeve config.ResolvedSleeve,
+	entrySide domain.Side,
+	params map[string]config.ResolvedParam,
+	specs []indicators.FeatureSpec,
+	featSlots map[string]int,
+) (exits.TrailAndRatchetConfig, []exits.TPStage, []exits.DCALevel, string, int, error) {
 	risk := sleeve.Template.Risk
 	leverage := sleeve.Leverage
 	slRaw, err := resolveFixedStringOrParam(risk.FixedStopCapitalPct.Value, params, false, "fixed_stop_capital_pct")
 	if err != nil {
-		return exits.TrailAndRatchetConfig{}, nil, nil, err
+		return exits.TrailAndRatchetConfig{}, nil, nil, "", -1, err
 	}
 	slRate := domain.RateFromRaw(slRaw)
 	if slRate <= 0 {
-		return exits.TrailAndRatchetConfig{}, nil, nil, errors.New("fixed_stop_capital_pct debe ser > 0 (Invariante 12)")
+		return exits.TrailAndRatchetConfig{}, nil, nil, "", -1, errors.New("fixed_stop_capital_pct debe ser > 0 (Invariante 12)")
 	}
 	// Agreement D6: leverage > 1 caps SL at 30%; leverage == 1 allows up to < 100%.
 	if leverage > 1 {
 		if slRate > exits.MaxFixedStopCapitalRate {
-			return exits.TrailAndRatchetConfig{}, nil, nil, fmt.Errorf("fixed_stop_capital_pct (%s) supera el tope de 30%% para apalancamiento %dx (Acuerdo D6)", slRate, leverage)
+			return exits.TrailAndRatchetConfig{}, nil, nil, "", -1, fmt.Errorf("fixed_stop_capital_pct (%s) supera el tope de 30%% para apalancamiento %dx (Acuerdo D6)", slRate, leverage)
 		}
 	} else if slRate >= domain.Rate(domain.Scale) {
-		return exits.TrailAndRatchetConfig{}, nil, nil, fmt.Errorf("fixed_stop_capital_pct (%s) debe ser < 1.00 en 1x (Acuerdo D6)", slRate)
+		return exits.TrailAndRatchetConfig{}, nil, nil, "", -1, fmt.Errorf("fixed_stop_capital_pct (%s) debe ser < 1.00 en 1x (Acuerdo D6)", slRate)
 	}
 
 	trailActRaw, err := resolveFixedStringOrParam(risk.TrailingActivationROI.Value, params, false, "trailing_activation_roi")
 	if err != nil {
-		return exits.TrailAndRatchetConfig{}, nil, nil, err
+		return exits.TrailAndRatchetConfig{}, nil, nil, "", -1, err
 	}
 	trailDistRaw, err := resolveFixedStringOrParam(risk.TrailingDistanceROI.Value, params, false, "trailing_distance_roi")
 	if err != nil {
-		return exits.TrailAndRatchetConfig{}, nil, nil, err
+		return exits.TrailAndRatchetConfig{}, nil, nil, "", -1, err
+	}
+
+	var stopATRRaw, chandATRRaw int64
+	if risk.StopATRMult != nil && strings.TrimSpace(risk.StopATRMult.Value) != "" {
+		stopATRRaw, err = resolveFixedStringOrParam(risk.StopATRMult.Value, params, false, "stop_atr_mult")
+		if err != nil {
+			return exits.TrailAndRatchetConfig{}, nil, nil, "", -1, err
+		}
+	}
+	if risk.ChandelierATRMult != nil && strings.TrimSpace(risk.ChandelierATRMult.Value) != "" {
+		chandATRRaw, err = resolveFixedStringOrParam(risk.ChandelierATRMult.Value, params, false, "chandelier_atr_mult")
+		if err != nil {
+			return exits.TrailAndRatchetConfig{}, nil, nil, "", -1, err
+		}
+	}
+	atrFeatName := ""
+	atrTFSlot := -1
+	if stopATRRaw > 0 || chandATRRaw > 0 {
+		if risk.ATRFeatureID == nil || strings.TrimSpace(risk.ATRFeatureID.Value) == "" {
+			return exits.TrailAndRatchetConfig{}, nil, nil, "", -1, errors.New("atr_feature_id obligatorio cuando stop_atr_mult o chandelier_atr_mult > 0")
+		}
+		atrFeatName = strings.TrimSpace(risk.ATRFeatureID.Value)
+		slot, ok := featSlots[atrFeatName]
+		if !ok {
+			return exits.TrailAndRatchetConfig{}, nil, nil, "", -1, fmt.Errorf("atr_feature_id '%s' no está declarado en features", atrFeatName)
+		}
+		isATR := false
+		for _, sp := range specs {
+			if sp.Name == atrFeatName && sp.Kind == indicators.KindATR {
+				isATR = true
+				break
+			}
+		}
+		if !isATR {
+			return exits.TrailAndRatchetConfig{}, nil, nil, "", -1, fmt.Errorf("atr_feature_id '%s' debe ser una feature de kind ATR", atrFeatName)
+		}
+		atrTFSlot = slot
 	}
 
 	ratchetSteps := make([]exits.RatchetStep, 0, len(risk.RatchetSteps))
@@ -724,19 +772,19 @@ func compileRiskConfig(sleeve config.ResolvedSleeve, entrySide domain.Side, para
 	for i, rs := range risk.RatchetSteps {
 		trigRaw, err := resolveFixedStringOrParam(rs.TriggerCapitalROI.Value, params, false, fmt.Sprintf("ratchet_steps[%d].trigger_capital_roi", i))
 		if err != nil {
-			return exits.TrailAndRatchetConfig{}, nil, nil, err
+			return exits.TrailAndRatchetConfig{}, nil, nil, "", -1, err
 		}
 		lockRaw, err := resolveFixedStringOrParam(rs.LockCapitalROI.Value, params, false, fmt.Sprintf("ratchet_steps[%d].lock_capital_roi", i))
 		if err != nil {
-			return exits.TrailAndRatchetConfig{}, nil, nil, err
+			return exits.TrailAndRatchetConfig{}, nil, nil, "", -1, err
 		}
 		trig := domain.RateFromRaw(trigRaw)
 		lock := domain.RateFromRaw(lockRaw)
 		if lock <= 0 || lock >= trig {
-			return exits.TrailAndRatchetConfig{}, nil, nil, fmt.Errorf("ratchet_steps[%d]: exige 0 < lock_capital_roi (%s) < trigger_capital_roi (%s)", i, lock, trig)
+			return exits.TrailAndRatchetConfig{}, nil, nil, "", -1, fmt.Errorf("ratchet_steps[%d]: exige 0 < lock_capital_roi (%s) < trigger_capital_roi (%s)", i, lock, trig)
 		}
 		if i > 0 && trig <= prevTrigger {
-			return exits.TrailAndRatchetConfig{}, nil, nil, fmt.Errorf("ratchet_steps[%d]: trigger_capital_roi debe ser estrictamente creciente", i)
+			return exits.TrailAndRatchetConfig{}, nil, nil, "", -1, fmt.Errorf("ratchet_steps[%d]: trigger_capital_roi debe ser estrictamente creciente", i)
 		}
 		prevTrigger = trig
 		ratchetSteps = append(ratchetSteps, exits.RatchetStep{
@@ -750,26 +798,26 @@ func compileRiskConfig(sleeve config.ResolvedSleeve, entrySide domain.Side, para
 	for i, tp := range risk.TPStages {
 		targetRaw, err := resolveFixedStringOrParam(tp.TargetCapitalROI.Value, params, false, fmt.Sprintf("tp_stages[%d].target_capital_roi", i))
 		if err != nil {
-			return exits.TrailAndRatchetConfig{}, nil, nil, err
+			return exits.TrailAndRatchetConfig{}, nil, nil, "", -1, err
 		}
 		closeRaw, err := resolveFixedStringOrParam(tp.ClosePct.Value, params, false, fmt.Sprintf("tp_stages[%d].close_pct", i))
 		if err != nil {
-			return exits.TrailAndRatchetConfig{}, nil, nil, err
+			return exits.TrailAndRatchetConfig{}, nil, nil, "", -1, err
 		}
 		target := domain.RateFromRaw(targetRaw)
 		closePct := domain.RateFromRaw(closeRaw)
 		if target <= 0 {
-			return exits.TrailAndRatchetConfig{}, nil, nil, fmt.Errorf("tp_stages[%d]: target_capital_roi debe ser > 0", i)
+			return exits.TrailAndRatchetConfig{}, nil, nil, "", -1, fmt.Errorf("tp_stages[%d]: target_capital_roi debe ser > 0", i)
 		}
 		if i > 0 && target <= prevTarget {
-			return exits.TrailAndRatchetConfig{}, nil, nil, fmt.Errorf("tp_stages[%d]: target_capital_roi debe ser estrictamente creciente", i)
+			return exits.TrailAndRatchetConfig{}, nil, nil, "", -1, fmt.Errorf("tp_stages[%d]: target_capital_roi debe ser estrictamente creciente", i)
 		}
 		if closePct <= 0 || closePct > domain.Rate(domain.Scale) {
-			return exits.TrailAndRatchetConfig{}, nil, nil, fmt.Errorf("tp_stages[%d]: close_pct debe estar en (0, 1.0]", i)
+			return exits.TrailAndRatchetConfig{}, nil, nil, "", -1, fmt.Errorf("tp_stages[%d]: close_pct debe estar en (0, 1.0]", i)
 		}
 		reaction, err := parseStageReaction(tp.Reaction.Value)
 		if err != nil {
-			return exits.TrailAndRatchetConfig{}, nil, nil, fmt.Errorf("tp_stages[%d]: %w", i, err)
+			return exits.TrailAndRatchetConfig{}, nil, nil, "", -1, fmt.Errorf("tp_stages[%d]: %w", i, err)
 		}
 		prevTarget = target
 		tpStages = append(tpStages, exits.TPStage{
@@ -785,19 +833,19 @@ func compileRiskConfig(sleeve config.ResolvedSleeve, entrySide domain.Side, para
 	for i, dca := range risk.DCALevels {
 		dropRaw, err := resolveFixedStringOrParam(dca.DropCapitalROI.Value, params, false, fmt.Sprintf("dca_levels[%d].drop_capital_roi", i))
 		if err != nil {
-			return exits.TrailAndRatchetConfig{}, nil, nil, err
+			return exits.TrailAndRatchetConfig{}, nil, nil, "", -1, err
 		}
 		weightRaw, err := resolveFixedStringOrParam(dca.WeightPct.Value, params, false, fmt.Sprintf("dca_levels[%d].weight_pct", i))
 		if err != nil {
-			return exits.TrailAndRatchetConfig{}, nil, nil, err
+			return exits.TrailAndRatchetConfig{}, nil, nil, "", -1, err
 		}
 		drop := domain.RateFromRaw(dropRaw)
 		weight := domain.RateFromRaw(weightRaw)
 		if drop <= 0 || weight <= 0 {
-			return exits.TrailAndRatchetConfig{}, nil, nil, fmt.Errorf("dca_levels[%d]: drop_capital_roi y weight_pct deben ser > 0", i)
+			return exits.TrailAndRatchetConfig{}, nil, nil, "", -1, fmt.Errorf("dca_levels[%d]: drop_capital_roi y weight_pct deben ser > 0", i)
 		}
 		if i > 0 && drop <= prevDrop {
-			return exits.TrailAndRatchetConfig{}, nil, nil, fmt.Errorf("dca_levels[%d]: drop_capital_roi debe ser estrictamente creciente", i)
+			return exits.TrailAndRatchetConfig{}, nil, nil, "", -1, fmt.Errorf("dca_levels[%d]: drop_capital_roi debe ser estrictamente creciente", i)
 		}
 		prevDrop = drop
 		dcaLevels = append(dcaLevels, exits.DCALevel{
@@ -820,7 +868,7 @@ func compileRiskConfig(sleeve config.ResolvedSleeve, entrySide domain.Side, para
 			lotSize = domain.QtyFromRaw(1)
 		}
 		if !exits.ValidateDCALadder(entrySide, refPrice, sleeve.Leverage, budget, dcaLevels, mmr, lotSize) {
-			return exits.TrailAndRatchetConfig{}, nil, nil, errors.New("dca_levels: escalera DCA inválida o supera precio de liquidación (ValidateDCALadder)")
+			return exits.TrailAndRatchetConfig{}, nil, nil, "", -1, errors.New("dca_levels: escalera DCA inválida o supera precio de liquidación (ValidateDCALadder)")
 		}
 	}
 
@@ -828,8 +876,10 @@ func compileRiskConfig(sleeve config.ResolvedSleeve, entrySide domain.Side, para
 		FixedStopCapitalPct:   slRate,
 		TrailingActivationROI: domain.RateFromRaw(trailActRaw),
 		TrailingDistanceROI:   domain.RateFromRaw(trailDistRaw),
+		StopATRMult:           domain.RateFromRaw(stopATRRaw),
+		ChandelierATRMult:     domain.RateFromRaw(chandATRRaw),
 		RatchetSteps:          ratchetSteps,
-	}, tpStages, dcaLevels, nil
+	}, tpStages, dcaLevels, atrFeatName, atrTFSlot, nil
 }
 
 func parseStageReaction(raw string) (exits.StageReaction, error) {
