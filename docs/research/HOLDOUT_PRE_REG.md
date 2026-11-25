@@ -1,9 +1,9 @@
-# Pre-Registro Formal de Holdout — `sr-aurum` (Freeze v2.2)
+# Pre-Registro Formal de Holdout — `sr-aurum` (Freeze v2.2.1)
 
 **Estado del Holdout:** **SELLADO E INTOCADO** *(este documento se commitea ANTES de ejecutar la corrida única del Holdout; requiere luz verde explícita del usuario para abrirse).*  
-**Fecha de pre-registro:** `2026-11-24`  
+**Fecha de pre-registro:** `2026-11-24` *(Enmienda pre-Holdout `v2.2 -> v2.2.1` aplicada antes de abrir datos)*  
 **Rama Git:** `go/fase-3-research-y-sweeper`  
-**Commit congelado de código, tests y perfiles (`usr_00000002`):** `9ea02a38163d5779f4b8edea9b525f6fc9f70eed` (`9ea02a3`)
+**Commit congelado de código, tests y perfiles (`usr_00000002`):** `7aca3377de9ca38b5c7b089ede0b2444f5a89719` (`7aca337`) *(supersede `9ea02a3`)*
 
 ---
 
@@ -19,7 +19,7 @@ Cualquier modificación posterior en el dataset, el sello de holdout o los YAML 
 | `config/strategies/users/usr_00000002/strat_00000002@v1.yaml` *(BEAR)* | `EA65C79C675BD3125B35DCD2D87154CC77487E2D97E519D445B8261522D51159` |
 | `config/strategies/users/usr_00000002/strat_00000003@v1.yaml` *(LATERAL)* | `B79F6B98374BE9B1611018A88615B3219AB73730D4CA7334C139D02F9AB9CFE6` |
 | `config/strategies/users/usr_00000002/strat_00000004@v1.yaml` *(Archivada)* | `E48A4B544125D6567FE31947979C70367D2F8D47EEFA9372BE54B28257EDCC9C` |
-| `config/profiles/usr_00000002/prof_00000001.yaml` *(`Cand_Moderado`)* | `62FDCE7F891492C8CD6F2C3EDABE0E391F7627F83B67AF5AD9077AD14CF77BA1` |
+| `config/profiles/usr_00000002/prof_00000001.yaml` *(`Cand_Moderado`)* | `049B3871B161C345F680E3E0576F14E914176A5275EDAFFE3F0F3AAADCA5B90E` |
 | `config/profiles/usr_00000002/prof_00000002.yaml` *(`Cand_Agresivo`)* | `D3E8B7903F407B71D53D0973C78877B63D0733642CDD2CCD37A06CAB6B9598F7` |
 | `config/profiles/usr_00000002/prof_00000003.yaml` *(`Cand_Archivado`)* | `678A66B3FBEE2001F84FB0211724436BE60CCE2C66ECA3025585F5B9C7429182` |
 
@@ -34,7 +34,10 @@ Cualquier modificación posterior en el dataset, el sello de holdout o los YAML 
 * **Costos y ejecución (Escenario Real):** Tier `vip0_no_bnb` (sin descuento BNB), `pessimistic_mode: true`, slippage base `5 bps` adicional (respetando `tick_size`, `lot_size`, `min_notional`, funding 8h real de Binance).
 * **Escenario de Stress:** Comisiones `×2` + `25 bps` de slippage adicional, modo pesimista.
 * **Candidatos en competencia (exactamente 2):**
-  1. **`Cand_Moderado`** (`usr_00000002/prof_00000001`): Paralelo `50/50` sin switch (`$250` Spot `[BULL | LATERAL]` + `$250` Perp `BEAR 2x`).
+  1. **`Cand_Moderado`** (`usr_00000002/prof_00000001`): Paralelo `50/50` con **rebalanceo al cambio de tendencia (`ST_1d` flip)**.
+     * Arranca con `$250` en billetera Spot (`[BULL | LATERAL]`) y `$250` en billetera Perp (`BEAR 2x`).
+     * **Regla oficial de rebalanceo (Enmienda `v2.2.1`):** Cada vez que `Supertrend 1d (10, 3)` cambia de signo al cierre diario (`ST_1d[t] != ST_1d[t-1]`, ~7 transferencias/año), se igualan ambas billeteras (Spot y Perp) al **`50% / 50%`** del capital total mediante transferencia interna gratuita en Binance (`$0` comisión).
+     * **Regla operativa con posición abierta:** Si al momento del flip de `ST_1d` alguna billetera tiene una posición abierta (capital/margen bloqueado), **NO se cierra a la fuerza**; queda un flag `rebalance_pending = true` y se iguala a `50/50` en el primer día en que ambas billeteras estén **flat** (sin posición abierta).
   2. **`Cand_Agresivo`** (`usr_00000002/prof_00000002`): Switch `0d` `100%` (`ST_1d > 0` -> `$500` Spot `[BULL | LATERAL]`; `ST_1d < 0` -> `$500` Perp `BEAR 2x`, o `LATERAL` si `ADX < 20` sin short activo).
 * **Excluido de competencia:** `Cand_Archivado_35_35_30` (`usr_00000002/prof_00000003`) queda archivado para cuentas futuras `>= $1.000 USD` y NO compite en esta prueba.
 
@@ -73,6 +76,16 @@ Para obtener veredicto **`PASS`**, un candidato debe cumplir simultáneamente lo
 ## 5. Auditoría Pre-Holdout Completada
 
 Antes de sellar este pre-registro se verificó:
-- `go test -race ./cmd/... ./internal/... ./pkg/...`: **16/16 paquetes en verde (exit 0)** en commit `9ea02a3`.
+- `go test -race ./cmd/... ./internal/... ./pkg/...`: **16/16 paquetes en verde (exit 0)** en commit `9ea02a3`, y re-validación de `internal/runtime` con `-race` en commit `7aca337` (`ok 2.027s`).
 - Validación de perfiles, aislamiento anti-IDOR, `fee_tier: vip0_no_bnb`, `pessimistic_mode: true` y compilación de los 3 perfiles de `usr_00000002` (`TestUsr00000002ProfilesValidationAndCompilation`).
 - Invarianza exacta por truncado multi-TF (`1m` + `4h` + `8h` + `1d`) con corte en mitad de vela superior comprobando **0% lookahead bit a bit** en ledger y curva de equity para las 4 plantillas de `usr_00000002` (`TestUsr00000002MultiTFTruncationInvarianceZeroLookahead`).
+
+---
+
+## 6. Registro de Enmiendas Pre-Holdout
+
+### Enmienda `v2.2 -> v2.2.1` (`2026-11-24`, Holdout 100% sellado y sin abrir)
+- **Commits anteriores:** `9ea02a3` (freeze `v2.2`) y `6fd215f` (`HOLDOUT_PRE_REG.md` `v2.2`).
+- **Cambio exacto:** Se reemplaza el esquema ambiguo ("sin rebalanceo / drift puro" vs "rebalanceo diario teórico") de `Cand_Moderado` por la regla operativa **Rebalanceo `50/50` al flip de `ST_1d(10, 3)`** (`ST_1d[t] != ST_1d[t-1]`, transferencia interna gratuita en Binance) con cláusula **`rebalance_pending = true`** (si alguna billetera tiene posición abierta al momento del flip, no se cierra a la fuerza; se iguala `50/50` en el primer día con ambas billeteras flat).
+- **Evidencia IS+OOS (`<= 2023-10-01`):** En BTC mejoró a `3.35x` / `+45.1%` CAGR / `DD 22.5%` / `Calmar 2.00` (~7 transferencias/año); en SOL `2.90x` / `Calmar 1.56`.
+- **Parámetros de estrategias:** Sin cambios en ninguna de las 3 plantillas activas (`strat_00000001..00000003@v1`), ni en umbrales `H1–H6`, ni en la regla de desempate.
