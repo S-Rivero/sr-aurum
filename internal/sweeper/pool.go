@@ -141,6 +141,36 @@ func LoadSharedDataset(
 	}, nil
 }
 
+// LoadSharedDailyDataset carga una serie diaria nativa (1d) desde un archivo CSV formato Stooq sin exigir velas 1m,
+// construyendo un SharedDataset Read-Only listo para estrategias exclusivamente diarias (ActiveTFs == [1d]).
+func LoadSharedDailyDataset(
+	csvPath string,
+	venue domain.VenueType,
+	symbol domain.Symbol,
+	loadStartMs, endMs domain.Timestamp,
+) (*SharedDataset, error) {
+	if endMs > 0 && loadStartMs > 0 && endMs <= loadStartMs {
+		return nil, fmt.Errorf("rango inválido para LoadSharedDailyDataset: loadStartMs=%d >= endMs=%d", loadStartMs, endMs)
+	}
+	c1d, err := storage.LoadStooqDailyCSV(csvPath, loadStartMs, endMs)
+	if err != nil {
+		return nil, err
+	}
+	if len(c1d) == 0 {
+		return nil, fmt.Errorf("CSV diario %s sin velas en [%d, %d)", csvPath, loadStartMs, endMs)
+	}
+	byTF := map[domain.Timeframe]SharedTFData{
+		domain.TF1d: NewSharedTFData(c1d),
+	}
+	return &SharedDataset{
+		Venue:       venue,
+		Symbol:      symbol,
+		LoadStartMs: loadStartMs,
+		EndMs:       endMs,
+		ByTF:        byTF,
+	}, nil
+}
+
 // RunSweep ejecuta el barrido concurrente en orden Período-Afuera / Celdas-Adentro con N workers reutilizando
 // TradingLoop.Reset, WorkerScratch privado y FeatureCache (Clear entre períodos), agregando regímenes y meseta 8B.
 func RunSweep(ctx context.Context, plan SweepPlan, opts RunOptions) (*SweepResult, error) {
@@ -192,13 +222,20 @@ func RunSweep(ctx context.Context, plan SweepPlan, opts RunOptions) (*SweepResul
 		}
 	}
 
-	base1mData, ok := ds.ByTF[domain.TF1m]
-	if !ok || len(base1mData.Candles) == 0 {
-		return nil, errors.New("SharedDataset no contiene serie base 1m")
+	base1mData, has1m := ds.ByTF[domain.TF1m]
+	dailyNativeMode := false
+	var baseData SharedTFData
+	if has1m && len(base1mData.Candles) > 0 {
+		baseData = base1mData
+	} else if d1Data, has1d := ds.ByTF[domain.TF1d]; has1d && len(d1Data.Candles) > 0 {
+		dailyNativeMode = true
+		baseData = d1Data
+	} else {
+		return nil, errors.New("SharedDataset no contiene serie base 1m ni serie diaria nativa 1d")
 	}
-	loadedMinTs := base1mData.Candles[0].Timestamp
-	loadedMaxTs := base1mData.Candles[len(base1mData.Candles)-1].Timestamp
-	loadedCandles1m := len(base1mData.Candles)
+	loadedMinTs := baseData.Candles[0].Timestamp
+	loadedMaxTs := baseData.Candles[len(baseData.Candles)-1].Timestamp
+	loadedCandles1m := len(baseData.Candles)
 
 	// Precompilar 1 sola vez cada celda válida (aplicando LeverageOverride R7).
 	compiledSleeves := make([]*aurumrt.CompiledSleeve, numCells)
@@ -211,6 +248,9 @@ func RunSweep(ctx context.Context, plan SweepPlan, opts RunOptions) (*SweepResul
 		cs, err := aurumrt.CompileSleeve(cellSleeve, cell.Overrides)
 		if err != nil {
 			return nil, fmt.Errorf("error compilando celda #%d: %w", cell.LinearIndex, err)
+		}
+		if dailyNativeMode && (len(cs.ActiveTFs) != 1 || cs.ActiveTFs[0] != domain.TF1d) {
+			return nil, fmt.Errorf("celda #%d requiere timeframes %v pero el dataset es 1d nativo sin velas 1m", cell.LinearIndex, cs.ActiveTFs)
 		}
 		compiledSleeves[i] = cs
 		cells[i] = CellSweepResult{
@@ -261,19 +301,27 @@ func RunSweep(ctx context.Context, plan SweepPlan, opts RunOptions) (*SweepResul
 		for tf, tfData := range ds.ByTF {
 			winByTF[tf] = tfData.Slice(win.LoadStartMs, win.EndMs, tf.DurationMs())
 		}
-		win1m := winByTF[domain.TF1m]
-		if len(win1m.Candles) == 0 {
-			return nil, fmt.Errorf("período %s sin velas 1m en [%d, %d)", win.WindowID, win.LoadStartMs, win.EndMs)
+		var winBase SharedTFData
+		if dailyNativeMode {
+			winBase = winByTF[domain.TF1d]
+			if len(winBase.Candles) == 0 {
+				return nil, fmt.Errorf("período %s sin velas 1d en [%d, %d)", win.WindowID, win.LoadStartMs, win.EndMs)
+			}
+		} else {
+			winBase = winByTF[domain.TF1m]
+			if len(winBase.Candles) == 0 {
+				return nil, fmt.Errorf("período %s sin velas 1m en [%d, %d)", win.WindowID, win.LoadStartMs, win.EndMs)
+			}
 		}
 		winFunding := sliceFunding(ds.Funding, win.LoadStartMs, win.EndMs)
 
-		bhCAGR, bhMaxDD := metrics.ComputeBuyAndHoldStats(win1m.Candles, win.EvalStartMs, win.EndMs)
+		bhCAGR, bhMaxDD := metrics.ComputeBuyAndHoldStats(winBase.Candles, win.EvalStartMs, win.EndMs)
 		windows[wIdx].BuyAndHoldCAGR = bhCAGR
 		windows[wIdx].BuyAndHoldDD = bhMaxDD
 		windows[wIdx].Regime = metrics.ClassifyRegime(bhCAGR, bullTh, bearTh)
 
-		firstEvalCandle := findFirstCandleAtOrAfter(win1m.Candles, win.EvalStartMs)
-		lastEvalCandle := win1m.Candles[len(win1m.Candles)-1]
+		firstEvalCandle := findFirstCandleAtOrAfter(winBase.Candles, win.EvalStartMs)
+		lastEvalCandle := winBase.Candles[len(winBase.Candles)-1]
 
 		var nextIdx atomic.Int64
 		var firstErrMu sync.Mutex
@@ -345,7 +393,11 @@ func RunSweep(ctx context.Context, plan SweepPlan, opts RunOptions) (*SweepResul
 					} else {
 						tl.Reset(cfg, tfCandles, winFunding)
 					}
-					tl.Run(win1m.Candles)
+					if dailyNativeMode {
+						tl.RunDaily(winBase.Candles)
+					} else {
+						tl.Run(winBase.Candles)
+					}
 
 					rm := metrics.ComputeRunMetrics(metrics.ComputeInput{
 						InitialCapital:          cfg.InitialCapital,

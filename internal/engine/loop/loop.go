@@ -25,6 +25,7 @@ type TradingLoop struct {
 	nextTPStageIdx int
 	pendingEntry   bool
 	pendingExit    bool
+	evalAnchored   bool
 	orderSeq       int64
 }
 
@@ -77,12 +78,23 @@ func (tl *TradingLoop) Reset(cfg LoopConfig, tfCandles [][]domain.Candle, fundin
 	tl.nextTPStageIdx = 0
 	tl.pendingEntry = false
 	tl.pendingExit = false
+	tl.evalAnchored = false
 	tl.orderSeq = 0
 }
 
 // OnMinuteCandle procesa exactamente 1 vela cerrada de 1 minuto (c1m) garantizando causalidad (Invariante 1).
 func (tl *TradingLoop) OnMinuteCandle(c1m domain.Candle) {
-	currentMinuteEndTs := c1m.Timestamp.Add(domain.MinuteInMs)
+	tl.onBar(c1m, domain.MinuteInMs)
+}
+
+// OnDailyCandle procesa exactamente 1 vela cerrada diaria (1d) preservando Invariante 1 (señal al cierre de día t,
+// ejecución al Open de día t+1) y compatibilidad con SL/Chandelier ATR, huecos de fin de semana y Ledger (Invariante 3).
+func (tl *TradingLoop) OnDailyCandle(c1d domain.Candle) {
+	tl.onBar(c1d, domain.TF1d.DurationMs())
+}
+
+func (tl *TradingLoop) onBar(c1m domain.Candle, barDurMs int64) {
+	currentMinuteEndTs := c1m.Timestamp.Add(barDurMs)
 
 	// Warmup causal (Refuerzo R1): consume funding <= currentMinuteEndTs sin tocar Ledger,
 	// avanza el reloj multi-TF y, exactamente al cerrar la última vela de warmup (currentMinuteEndTs == EvalStartMs),
@@ -91,14 +103,35 @@ func (tl *TradingLoop) OnMinuteCandle(c1m domain.Candle) {
 		for tl.fundingCursor < len(tl.FundingEvents) && tl.FundingEvents[tl.fundingCursor].FundingTimeMs <= currentMinuteEndTs {
 			tl.fundingCursor++
 		}
-		anyClosed := tl.Clock.Advance1m(c1m.Timestamp)
+		anyClosed := tl.Clock.AdvanceBar(c1m.Timestamp, barDurMs)
 		if currentMinuteEndTs == tl.Cfg.EvalStartMs {
+			tl.evalAnchored = true
 			tl.Sampler.ObserveWithFees(tl.Cfg.EvalStartMs, tl.Cfg.InitialCapital, 0)
 			if anyClosed && tl.Cfg.EntryRule != nil && tl.Cfg.EntryRule.Eval(tl.Clock.ClosedBarIndices()) {
 				tl.pendingEntry = true
 			}
 		}
 		return
+	}
+
+	// En series diarias con huecos de fin de semana/feriados, la última barra de warmup puede cerrar antes de EvalStartMs;
+	// anclamos el sampler al abrir la primera barra de evaluación y evaluamos la señal usando únicamente barras cerradas previas (Invariante 1).
+	if tl.Cfg.EvalStartMs > 0 && !tl.evalAnchored {
+		tl.evalAnchored = true
+		tl.Sampler.ObserveWithFees(c1m.Timestamp, tl.Cfg.InitialCapital, 0)
+		if barDurMs > domain.MinuteInMs && !tl.pendingEntry && !tl.CurrentPos.IsOpen && tl.Cfg.EntryRule != nil {
+			idxs := tl.Clock.ClosedBarIndices()
+			hasClosed := false
+			for _, idx := range idxs {
+				if idx >= 0 {
+					hasClosed = true
+					break
+				}
+			}
+			if hasClosed && tl.Cfg.EntryRule.Eval(idxs) {
+				tl.pendingEntry = true
+			}
+		}
 	}
 
 	exitedSLOrLiqThisMin := false
@@ -306,7 +339,7 @@ func (tl *TradingLoop) OnMinuteCandle(c1m domain.Candle) {
 	}
 
 	// Paso 4: Reloj Multi-TF y evaluación booleana de reglas sobre velas 100% cerradas.
-	if tl.Clock.Advance1m(c1m.Timestamp) {
+	if tl.Clock.AdvanceBar(c1m.Timestamp, barDurMs) {
 		idxs := tl.Clock.ClosedBarIndices()
 		if !tl.CurrentPos.IsOpen && tl.Cfg.EntryRule != nil && tl.Cfg.EntryRule.Eval(idxs) {
 			tl.pendingEntry = true
@@ -316,7 +349,7 @@ func (tl *TradingLoop) OnMinuteCandle(c1m domain.Candle) {
 		}
 	}
 
-	// Paso 5: Sampler MTM al cierre del minuto (registrando también AccruedFeesNetUSDT para NetEquity, Acuerdo C6).
+	// Paso 5: Sampler MTM al cierre de la barra (registrando también AccruedFeesNetUSDT para NetEquity, Acuerdo C6).
 	mtmEquity := tl.Ledger.AvailableCash.Add(tl.Ledger.LockedMargin)
 	if tl.CurrentPos.IsOpen {
 		mtmEquity = mtmEquity.Add(positionPnL(tl.CurrentPos, tl.CurrentPos.Qty, c1m.Close))
@@ -328,6 +361,13 @@ func (tl *TradingLoop) OnMinuteCandle(c1m domain.Candle) {
 func (tl *TradingLoop) Run(baseCandles1m []domain.Candle) {
 	for i := range baseCandles1m {
 		tl.OnMinuteCandle(baseCandles1m[i])
+	}
+}
+
+// RunDaily ejecuta el bucle completo sobre velas diarias (1d) nativas sin requerir velas de 1m.
+func (tl *TradingLoop) RunDaily(dailyCandles []domain.Candle) {
+	for i := range dailyCandles {
+		tl.OnDailyCandle(dailyCandles[i])
 	}
 }
 

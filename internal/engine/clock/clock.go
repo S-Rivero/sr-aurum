@@ -43,11 +43,17 @@ func NewHistoricalClock(activeTFs []domain.Timeframe, tfCandles [][]domain.Candl
 // Advance1m avanza el reloj hasta el cierre de la vela de 1m (c1mOpenTs + 1m) y retorna true
 // si al menos un timeframe cerró una nueva barra en ese instante.
 func (hc *HistoricalClock) Advance1m(c1mOpenTs domain.Timestamp) bool {
-	currentMinuteEndTs := c1mOpenTs.Add(domain.MinuteInMs)
+	return hc.AdvanceBar(c1mOpenTs, domain.MinuteInMs)
+}
+
+// AdvanceBar avanza el reloj hasta el cierre de la vela base (barOpenTs + barDurMs) y retorna true
+// si al menos un timeframe cerró una nueva barra en ese instante (0 allocs/op, Invariante 1).
+func (hc *HistoricalClock) AdvanceBar(barOpenTs domain.Timestamp, barDurMs int64) bool {
+	currentBarEndTs := barOpenTs.Add(barDurMs)
 	anyClosed := false
 
 	for i, tfDurMs := range hc.tfDurMs {
-		for hc.closedBarIdx[i]+1 < len(hc.tfCandles[i]) && currentMinuteEndTs >= hc.nextCloseTs[i] {
+		for hc.closedBarIdx[i]+1 < len(hc.tfCandles[i]) && currentBarEndTs >= hc.nextCloseTs[i] {
 			hc.closedBarIdx[i]++
 			nextIdx := hc.closedBarIdx[i] + 1
 			if nextIdx < len(hc.tfCandles[i]) {
