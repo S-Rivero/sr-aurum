@@ -241,3 +241,33 @@ func TestRunMultiSleeve_ParallelDeferredRebalance_WaitsUntilBothFlat(t *testing.
 		t.Fatalf("transferencia diferida inesperada: %+v (esperado ts=%d amount=105.0)", full.Transfers[0], mkTs(3))
 	}
 }
+
+func TestRunMultiSleeve_MiniSwitchAppliesExitDayReturn(t *testing.T) {
+	// Verifica que el retorno del día de cierre (p.ej. Stop Loss -10% donde InPosition pasa a false al cierre)
+	// se aplique al capital de A ANTES de devolverlo a capFree. Con BearWeight=0 debe igualar exactamente a A solo.
+	mkTs := func(day int) domain.Timestamp {
+		return domain.Timestamp(int64(day) * 24 * 3600 * 1000)
+	}
+	sleeveA := []SleeveStep{
+		{Timestamp: mkTs(1), InPosition: true, Return: 0.05},   // abre y sube +5% -> 1050
+		{Timestamp: mkTs(2), InPosition: false, Return: -0.10}, // cierra por SL -10% -> 945
+		{Timestamp: mkTs(3), InPosition: false, Return: 0.0},   // flat -> 945
+	}
+	sleeveD := []SleeveStep{
+		{Timestamp: mkTs(1), InPosition: false, Return: 0.0},
+		{Timestamp: mkTs(2), InPosition: false, Return: 0.0},
+		{Timestamp: mkTs(3), InPosition: false, Return: 0.0},
+	}
+	res, err := RunMultiSleeve(sleeveA, sleeveD, MultiSleeveConfig{
+		Mode:           ModeMiniSwitchAsymmetric,
+		InitialCapital: 1000.0,
+		BearWeight:     0.0,
+	})
+	if err != nil {
+		t.Fatalf("RunMultiSleeve falló: %v", err)
+	}
+	want := 1000.0 * 1.05 * 0.90
+	if math.Abs(res.FinalEquity-want) > 1e-6 {
+		t.Fatalf("FinalEquity=%v, esperado %v (el retorno del día de cierre no fue aplicado correctamente)", res.FinalEquity, want)
+	}
+}

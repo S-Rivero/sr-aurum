@@ -116,8 +116,16 @@ func runMiniSwitchAsymmetric(sleeveA, sleeveD []SleeveStep, cfg MultiSleeveConfi
 		sa := sleeveA[i]
 		sd := sleeveD[i]
 
-		// 1. Si un sleeve cerró su posición antes de este paso, devuelve su capital a la caja libre (sin cierres forzados).
+		// 1. Si un sleeve cerró su posición durante el paso t (estaba abierto en t-1 y al cierre de t ya está flat),
+		//    su retorno sa.Return/sd.Return de t-1 -> t corresponde al cierre (incluyendo SL y comisión de salida).
+		//    Debe aplicarse ANTES de devolver el capital a la caja libre.
+		closedAThisStep := false
+		closedDThisStep := false
 		if activeA && !sa.InPosition {
+			capA *= 1.0 + sa.Return
+			if capA < 0 {
+				capA = 0
+			}
 			if capA > 0 {
 				transfers = append(transfers, TransferEvent{
 					Timestamp: sa.Timestamp, From: "A", To: "FREE", Amount: capA, Reason: "natural_close_A",
@@ -126,8 +134,13 @@ func runMiniSwitchAsymmetric(sleeveA, sleeveD []SleeveStep, cfg MultiSleeveConfi
 				capA = 0
 			}
 			activeA = false
+			closedAThisStep = true
 		}
 		if activeD && !sd.InPosition {
+			capD *= 1.0 + sd.Return
+			if capD < 0 {
+				capD = 0
+			}
 			if capD > 0 {
 				transfers = append(transfers, TransferEvent{
 					Timestamp: sd.Timestamp, From: "D", To: "FREE", Amount: capD, Reason: "natural_close_D",
@@ -136,6 +149,7 @@ func runMiniSwitchAsymmetric(sleeveA, sleeveD []SleeveStep, cfg MultiSleeveConfi
 				capD = 0
 			}
 			activeD = false
+			closedDThisStep = true
 		}
 
 		// 2. Nuevas entradas causales:
@@ -164,14 +178,14 @@ func runMiniSwitchAsymmetric(sleeveA, sleeveD []SleeveStep, cfg MultiSleeveConfi
 			}
 		}
 
-		// 3. Aplicar retornos del paso t únicamente sobre el capital efectivamente desplegado en cada sleeve.
-		if activeA {
+		// 3. Aplicar retornos del paso t únicamente sobre el capital que sigue desplegado en cada sleeve.
+		if activeA && !closedAThisStep {
 			capA *= 1.0 + sa.Return
 			if capA < 0 {
 				capA = 0
 			}
 		}
-		if activeD {
+		if activeD && !closedDThisStep {
 			capD *= 1.0 + sd.Return
 			if capD < 0 {
 				capD = 0
