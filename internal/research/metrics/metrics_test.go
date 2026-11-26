@@ -322,3 +322,67 @@ func TestClassifyStrategyProfile_AllFiveProfilesAndRegimesR5(t *testing.T) {
 		t.Fatalf("esperado LATERAL, obtenido %s", got)
 	}
 }
+
+func TestComputeRunMetrics_FourOperationalMetrics(t *testing.T) {
+	t0 := tsUTC(2020, 1, 1, 0)
+	evalEnd := t0.Add(20 * DayInMs)
+	initCap := domain.NewAmount(1000.0)
+
+	// 5 trades en 20 días:
+	// T1: 24h, pérdida -$10, fee $1.00, funding -$2.00 (pagado)
+	// T2: 48h, pérdida -$5,  fee $1.00, funding  $0.00
+	// T3: 24h, pérdida -$8,  fee $1.00, funding  $0.00  -> racha perdedora = 3
+	// T4: 72h, ganancia +$50, fee $2.00, funding +$5.00 (cobrado) -> corta racha
+	// T5: 24h, pérdida -$4,  fee $1.00, funding  $0.00  -> racha perdedora = 1
+	// Total hold = 24+48+24+72+24 = 192h (8 días de 20 días -> ExposurePct = 0.40)
+	// AvgHoldHours = 192 / 5 = 38.4h
+	// Total fees = $6.00, Total funding = -$2.00 + $5.00 = +$3.00 -> Drag = (6 - 3)/1000 = +0.003 (0.3%)
+	l := ledger.NewLedger("BTCUSDT", initCap, 32)
+	type spec struct {
+		startDay int64
+		holdHrs  int64
+		pnl      float64
+		feeIn    float64
+		feeOut   float64
+		funding  float64
+	}
+	specs := []spec{
+		{0, 24, -10, 0.5, 0.5, -2.0},
+		{2, 48, -5, 0.5, 0.5, 0.0},
+		{5, 24, -8, 0.5, 0.5, 0.0},
+		{7, 72, 50, 1.0, 1.0, 5.0},
+		{12, 24, -4, 0.5, 0.5, 0.0},
+	}
+	seq := int64(1)
+	for _, s := range specs {
+		entryTs := t0.Add(s.startDay * DayInMs)
+		exitTs := entryTs.Add(s.holdHrs * 3_600_000)
+		if !l.LockMargin(seq, entryTs, domain.NewAmount(200.0), domain.NewAmount(s.feeIn), domain.NewAmount(s.feeIn)) {
+			t.Fatalf("LockMargin falló en seq=%d", seq)
+		}
+		seq++
+		if s.funding != 0 {
+			l.SettleFunding(entryTs.Add(8*3_600_000), domain.NewAmount(s.funding))
+		}
+		l.SettleClose(seq, exitTs, domain.NewQty(1.0), domain.NewQty(1.0), domain.NewAmount(s.pnl), domain.NewAmount(s.feeOut), domain.NewAmount(s.feeOut), false, 1)
+		seq++
+	}
+	l.AssertInvariant3()
+
+	m := ComputeRunMetrics(ComputeInput{
+		InitialCapital: initCap,
+		Entries:        l.Entries,
+		DDTracker:      ledger.NewDrawdownTracker(initCap),
+		FirstCandle:    domain.Candle{Timestamp: t0, Close: domain.NewPrice(100.0)},
+		LastCandle:     domain.Candle{Timestamp: evalEnd, Close: domain.NewPrice(100.0)},
+		EvalStartMs:    t0,
+		EvalEndMs:      evalEnd,
+	})
+
+	if m.MaxLosingStreak != 3 {
+		t.Fatalf("MaxLosingStreak esperado 3, obtenido %d", m.MaxLosingStreak)
+	}
+	assertNear(t, "AvgHoldHours", m.AvgHoldHours, 38.4, 1e-8)
+	assertNear(t, "ExposurePct", m.ExposurePct, 0.40, 1e-8)
+	assertNear(t, "FeesFundingDragPct", m.FeesFundingDragPct, 0.003, 1e-8)
+}

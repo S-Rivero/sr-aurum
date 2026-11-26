@@ -2,6 +2,7 @@ package sweeper
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -124,10 +125,14 @@ CREATE TABLE IF NOT EXISTS sweep_cell_periods (
     sharpe           REAL    NOT NULL,
     sortino          REAL    NOT NULL,
     calmar           REAL    NOT NULL,
-    excess_cagr      REAL    NOT NULL,
-    timing_excess    REAL    NOT NULL,
-    deflated_sharpe  REAL    NOT NULL,
-    trades_hash      TEXT    NOT NULL,
+    excess_cagr           REAL    NOT NULL,
+    timing_excess         REAL    NOT NULL,
+    deflated_sharpe       REAL    NOT NULL,
+    exposure_pct          REAL    NOT NULL DEFAULT 0,
+    avg_hold_hours        REAL    NOT NULL DEFAULT 0,
+    max_losing_streak     INTEGER NOT NULL DEFAULT 0,
+    fees_funding_drag_pct REAL    NOT NULL DEFAULT 0,
+    trades_hash           TEXT    NOT NULL,
     PRIMARY KEY (sweep_id, cell_id, window_id)
 );
 `
@@ -150,6 +155,9 @@ func SaveSweepToSQLite(ctx context.Context, dbPath string, res *SweepResult) err
 
 	if _, err := db.ExecContext(ctx, ResearchSchemaDDL); err != nil {
 		return fmt.Errorf("SaveSweepToSQLite: error inicializando ResearchSchemaDDL: %w", err)
+	}
+	if err := ensureSweepCellPeriodColumns(ctx, db); err != nil {
+		return fmt.Errorf("SaveSweepToSQLite: error migrando columnas de sweep_cell_periods: %w", err)
 	}
 
 	conn, err := db.Conn(ctx)
@@ -278,8 +286,9 @@ func SaveSweepToSQLite(ctx context.Context, dbPath string, res *SweepResult) err
 			sweep_id, cell_id, window_id, regime, profile_tag,
 			total_trades, closed_trades, open_at_end, trades_per_year, win_rate, profit_factor,
 			expectancy_usdt, expectancy_pct, payoff, cagr, effective_max_dd,
-			sharpe, sortino, calmar, excess_cagr, timing_excess, deflated_sharpe, trades_hash
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+			sharpe, sortino, calmar, excess_cagr, timing_excess, deflated_sharpe,
+			exposure_pct, avg_hold_hours, max_losing_streak, fees_funding_drag_pct, trades_hash
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
 	if err != nil {
 		return fmt.Errorf("SaveSweepToSQLite: error preparando sweep_cell_periods: %w", err)
 	}
@@ -349,6 +358,10 @@ func SaveSweepToSQLite(ctx context.Context, dbPath string, res *SweepResult) err
 				rm.ExcessCAGR,
 				rm.TimingExcess,
 				rm.DeflatedSharpe,
+				rm.ExposurePct,
+				rm.AvgHoldHours,
+				rm.MaxLosingStreak,
+				rm.FeesFundingDragPct,
 				rm.TradesHash,
 			); err != nil {
 				return fmt.Errorf("SaveSweepToSQLite: error insertando celda #%d período %s: %w", cellRes.Cell.LinearIndex, w.WindowID, err)
@@ -400,4 +413,50 @@ func boolToInt(v bool) int {
 		return 1
 	}
 	return 0
+}
+
+// ensureSweepCellPeriodColumns migra idempotentemente bases data/research.db previas agregando las 4 métricas operativas si faltan.
+func ensureSweepCellPeriodColumns(ctx context.Context, db *sql.DB) error {
+	rows, err := db.QueryContext(ctx, `PRAGMA table_info(sweep_cell_periods)`)
+	if err != nil {
+		return err
+	}
+	existing := make(map[string]bool, 32)
+	for rows.Next() {
+		var cid int
+		var name, colType string
+		var notNull int
+		var dflt sql.NullString
+		var pk int
+		if err := rows.Scan(&cid, &name, &colType, &notNull, &dflt, &pk); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		existing[name] = true
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+
+	migrations := []struct {
+		col string
+		ddl string
+	}{
+		{"exposure_pct", `ALTER TABLE sweep_cell_periods ADD COLUMN exposure_pct REAL NOT NULL DEFAULT 0`},
+		{"avg_hold_hours", `ALTER TABLE sweep_cell_periods ADD COLUMN avg_hold_hours REAL NOT NULL DEFAULT 0`},
+		{"max_losing_streak", `ALTER TABLE sweep_cell_periods ADD COLUMN max_losing_streak INTEGER NOT NULL DEFAULT 0`},
+		{"fees_funding_drag_pct", `ALTER TABLE sweep_cell_periods ADD COLUMN fees_funding_drag_pct REAL NOT NULL DEFAULT 0`},
+	}
+	for _, mig := range migrations {
+		if existing[mig.col] {
+			continue
+		}
+		if _, err := db.ExecContext(ctx, mig.ddl); err != nil {
+			return fmt.Errorf("migrando columna %s: %w", mig.col, err)
+		}
+	}
+	return nil
 }

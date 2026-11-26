@@ -48,20 +48,21 @@ type ComputeInput struct {
 
 // RunMetrics agrupa todas las métricas puras y regularizadas (Acuerdo_C6_v3) calculadas sobre una corrida en un período.
 type RunMetrics struct {
-	TotalTrades     int
-	ClosedTrades    int
-	WinningTrades   int
-	LosingTrades    int
-	OpenAtEnd       bool
-	TradesPerYear   float64
-	WinRate         float64
-	ProfitFactor    float64
-	ExpectancyUSDT  float64
-	ExpectancyPct   float64
-	Payoff          float64
-	MaxLosingStreak int
-	AvgHoldHours    float64
-	ExposurePct     float64
+	TotalTrades        int
+	ClosedTrades       int
+	WinningTrades      int
+	LosingTrades       int
+	OpenAtEnd          bool
+	TradesPerYear      float64
+	WinRate            float64
+	ProfitFactor       float64
+	ExpectancyUSDT     float64
+	ExpectancyPct      float64
+	Payoff             float64
+	MaxLosingStreak    int
+	AvgHoldHours       float64
+	ExposurePct        float64
+	FeesFundingDragPct float64
 
 	InitialCapitalUSDT float64
 	FinalNetEquityUSDT float64
@@ -120,6 +121,7 @@ func ComputeRunMetrics(in ComputeInput) RunMetrics {
 	}
 
 	var grossWinUSDT, grossLossUSDT, sumNetPnLUSDT float64
+	var sumNetFeesUSDT, sumFundingUSDT float64
 	var totalHoldMs int64
 	var curLosingStreak int
 
@@ -129,6 +131,8 @@ func ComputeRunMetrics(in ComputeInput) RunMetrics {
 		}
 		netF := c.NetPnL.ToFloat()
 		sumNetPnLUSDT += netF
+		sumNetFeesUSDT += c.NetFeesBNB.ToFloat()
+		sumFundingUSDT += c.FundingCashflow.ToFloat()
 		totalHoldMs += c.HoldDurationMs
 
 		if c.NetPnL > 0 {
@@ -165,6 +169,10 @@ func ComputeRunMetrics(in ComputeInput) RunMetrics {
 		}
 		m.ExposurePct = expPct
 		m.TradesPerYear = float64(m.TotalTrades) * (yearInMs / float64(evalDurMs))
+	}
+	if initCapUSDT > 0 {
+		// Drag neto de fricción sobre capital inicial: positivo = costo neto (fees pagadas - funding cobrado).
+		m.FeesFundingDragPct = (sumNetFeesUSDT - sumFundingUSDT) / initCapUSDT
 	}
 
 	// Regularización Acuerdo_C6_v3: pisos estrictamente positivos sin techo artificial 999.9999.
@@ -577,6 +585,7 @@ func sanitizeRunMetrics(m *RunMetrics) {
 	m.Payoff = finiteOrZero(m.Payoff)
 	m.AvgHoldHours = finiteOrZero(m.AvgHoldHours)
 	m.ExposurePct = finiteOrZero(m.ExposurePct)
+	m.FeesFundingDragPct = finiteOrZero(m.FeesFundingDragPct)
 	m.InitialCapitalUSDT = finiteOrZero(m.InitialCapitalUSDT)
 	m.FinalNetEquityUSDT = finiteOrZero(m.FinalNetEquityUSDT)
 	m.TotalReturnPct = finiteOrZero(m.TotalReturnPct)

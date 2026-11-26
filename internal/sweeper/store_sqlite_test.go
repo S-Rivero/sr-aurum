@@ -183,4 +183,44 @@ plateau:
 	if rowCount != 8 {
 		t.Fatalf("esperadas 8 filas en query analítica, obtenidas %d", rowCount)
 	}
+
+	// Verificar persistencia de las 4 métricas operativas en sweep_cell_periods.
+	var expSum, holdSum, dragSum float64
+	var maxStreak int
+	if err := db.QueryRow(`
+		SELECT COALESCE(SUM(exposure_pct), 0), COALESCE(SUM(avg_hold_hours), 0),
+		       COALESCE(MAX(max_losing_streak), 0), COALESCE(SUM(fees_funding_drag_pct), 0)
+		FROM sweep_cell_periods WHERE sweep_id = 'swp_00000002'`,
+	).Scan(&expSum, &holdSum, &maxStreak, &dragSum); err != nil {
+		t.Fatalf("query de las 4 métricas operativas en sweep_cell_periods falló: %v", err)
+	}
+	if expSum < 0 || holdSum < 0 || maxStreak < 0 {
+		t.Fatalf("métricas operativas inválidas: expSum=%.4f holdSum=%.4f maxStreak=%d dragSum=%.6f", expSum, holdSum, maxStreak, dragSum)
+	}
+
+	// Verificar migración idempotente sobre una base legacy sin las 4 columnas nuevas.
+	legacyDBPath := filepath.Join(t.TempDir(), "legacy_research.db")
+	legacyDB, err := sqlite.OpenSQLiteReadWrite(legacyDBPath)
+	if err != nil {
+		t.Fatalf("OpenSQLiteReadWrite(legacy) falló: %v", err)
+	}
+	_, err = legacyDB.ExecContext(ctx, `
+		CREATE TABLE sweep_cell_periods (
+			sweep_id TEXT NOT NULL, cell_id INTEGER NOT NULL, window_id TEXT NOT NULL,
+			regime TEXT NOT NULL, profile_tag TEXT NOT NULL, total_trades INTEGER NOT NULL,
+			closed_trades INTEGER NOT NULL, open_at_end INTEGER NOT NULL, trades_per_year REAL NOT NULL,
+			win_rate REAL NOT NULL, profit_factor REAL NOT NULL, expectancy_usdt REAL NOT NULL,
+			expectancy_pct REAL NOT NULL, payoff REAL NOT NULL, cagr REAL NOT NULL,
+			effective_max_dd REAL NOT NULL, sharpe REAL NOT NULL, sortino REAL NOT NULL,
+			calmar REAL NOT NULL, excess_cagr REAL NOT NULL, timing_excess REAL NOT NULL,
+			deflated_sharpe REAL NOT NULL, trades_hash TEXT NOT NULL,
+			PRIMARY KEY (sweep_id, cell_id, window_id)
+		);`)
+	_ = legacyDB.Close()
+	if err != nil {
+		t.Fatalf("error creando tabla legacy: %v", err)
+	}
+	if err := SaveSweepToSQLite(ctx, legacyDBPath, res); err != nil {
+		t.Fatalf("SaveSweepToSQLite sobre DB legacy con migración automática falló: %v", err)
+	}
 }
