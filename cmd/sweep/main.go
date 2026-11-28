@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"sr-aurum/internal/config"
+	"sr-aurum/internal/research/report"
 	"sr-aurum/internal/sweeper"
 )
 
@@ -37,7 +38,7 @@ func FormatDryRunReport(report sweeper.DryRunReport) string {
 	return b.String()
 }
 
-// RunCLI ejecuta el despachador CLI de aurum-sweep soportando los subcomandos plan (Dry-Run sin abrir market.db) y run (ejecución del pool y persistencia en data/research.db).
+// RunCLI ejecuta el despachador CLI de aurum-sweep soportando los subcomandos plan (Dry-Run sin abrir market.db), run (ejecución del pool y persistencia en data/research.db) y report (dashboard HTML interactivo con ML y Block Bootstrap desde research.db).
 func RunCLI(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		printUsage(stderr)
@@ -52,6 +53,8 @@ func RunCLI(args []string, stdout, stderr io.Writer) int {
 		return runPlanSubcmd(rest, stdout, stderr)
 	case "run":
 		return runExecSubcmd(rest, stdout, stderr)
+	case "report":
+		return runReportSubcmd(rest, stdout, stderr)
 	case "-h", "--help", "help":
 		printUsage(stdout)
 		return 0
@@ -63,7 +66,7 @@ func RunCLI(args []string, stdout, stderr io.Writer) int {
 }
 
 func printUsage(w io.Writer) {
-	fmt.Fprintln(w, "Uso: aurum-sweep <plan|run> -sweep <swp_XXXXXXXX> [-sweep-path <ruta>] [-user <usr_XXXXXXXX>] [-workers N]")
+	fmt.Fprintln(w, "Uso: aurum-sweep <plan|run|report> [-sweep <swp_XXXXXXXX>] [-sweep-path <ruta>] [-user <usr_XXXXXXXX>] [-workers N] [-db <research.db>] [-out <dashboard.html>]")
 }
 
 func runPlanSubcmd(args []string, stdout, stderr io.Writer) int {
@@ -144,6 +147,37 @@ func runExecSubcmd(args []string, stdout, stderr io.Writer) int {
 	fmt.Fprint(stdout, FormatDryRunReport(plan.Report))
 	fmt.Fprintf(stdout, "Sweep %s completado: %d períodos, %d celdas persistidas en %s\n",
 		plan.SweepConfig.SweepID.Value, len(res.Windows), len(res.Cells), researchDB)
+	return 0
+}
+
+func runReportSubcmd(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("report", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	paths := config.ResolvePaths()
+	dbPath := fs.String("db", paths.ResearchDBPath(), "Ruta a data/research.db")
+	sweepID := fs.String("sweep", "", "ID del sweep a reportar (vacío = más reciente)")
+	outPath := fs.String("out", "temp/reportes_html/dashboard_research.html", "Ruta de salida del dashboard HTML interactivo")
+	sims := fs.Int("sims", 5000, "Cantidad de simulaciones Monte Carlo (Block Bootstrap)")
+	block := fs.Int("block", 0, "Tamaño de bloque para Block Bootstrap (0 = automático)")
+
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+
+	payload, err := report.BuildDashboardFromSQLite(context.Background(), report.DashboardOptions{
+		ResearchDBPath: *dbPath,
+		SweepID:        *sweepID,
+		OutputHTMLPath: *outPath,
+		BootstrapSims:  *sims,
+		BootstrapBlock: *block,
+	})
+	if err != nil {
+		fmt.Fprintf(stderr, "error generando dashboard: %v\n", err)
+		return 1
+	}
+
+	fmt.Fprintf(stdout, "Dashboard generado -> %s (sweep=%s, celdas=%d, períodos=%d)\n",
+		*outPath, payload.Run.SweepID, len(payload.Cells), len(payload.Periods))
 	return 0
 }
 

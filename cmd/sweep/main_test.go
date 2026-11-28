@@ -219,4 +219,16 @@ plateau:
 			t.Fatalf("%s esperado %d filas, obtenido %d", ch.table, ch.want, cnt)
 		}
 	}
+
+	// Validar subcomando report end-to-end generando el dashboard HTML desde research.db.
+	dashPath := filepath.Join(t.TempDir(), "dashboard_test.html")
+	stdout.Reset()
+	stderr.Reset()
+	repCode := RunCLI([]string{"report", "-db", researchDB, "-sweep", "swp_00000002", "-out", dashPath, "-sims", "200"}, &stdout, &stderr)
+	if repCode != 0 {
+		t.Fatalf("RunCLI(report) esperaba código 0, obtenido %d (stderr=%s)", repCode, stderr.String())
+	}
+	if _, err := os.Stat(dashPath); err != nil {
+		t.Fatalf("dashboard HTML no generado en %s: %v", dashPath, err)
+	}
 }
