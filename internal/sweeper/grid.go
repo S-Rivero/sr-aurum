@@ -747,6 +747,10 @@ func resolvedParamToRawScalar(p config.ResolvedParam) config.RawScalar {
 }
 
 func validateCellD6StopCap(tpl config.StrategyTemplate, overrides map[string]config.RawScalar, leverage int64) error {
+	riskBasis, err := config.NormalizeRiskBasis(tpl.Risk.RiskBasis)
+	if err != nil {
+		return err
+	}
 	resolved, err := config.ResolveTemplateParams(tpl, overrides)
 	if err != nil {
 		return err
@@ -767,11 +771,14 @@ func validateCellD6StopCap(tpl config.StrategyTemplate, overrides map[string]con
 		}
 		slRaw = r.Raw()
 	}
+	if riskBasis == config.RiskBasisPricePct && leverage > 1 {
+		slRaw *= leverage
+	}
 
 	slRate := domain.RateFromRaw(slRaw)
 	if leverage > 1 {
 		if slRate > exits.MaxFixedStopCapitalRate {
-			return fmt.Errorf("violación Acuerdo D6 (Invariante 12): fixed_stop_capital_pct (%s) supera tope 30%% para leverage=%dx", slRate, leverage)
+			return fmt.Errorf("violación Acuerdo D6 (Invariante 12): fixed_stop_capital_pct (%s en margen, basis=%s) supera tope 30%% para leverage=%dx", slRate, riskBasis, leverage)
 		}
 	} else if slRate >= domain.Rate(domain.Scale) {
 		return fmt.Errorf("violación Acuerdo D6 (Invariante 12): fixed_stop_capital_pct (%s) debe ser < 1.00 en 1x", slRate)

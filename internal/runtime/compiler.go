@@ -3,6 +3,7 @@ package runtime
 import (
 	"errors"
 	"fmt"
+	"math"
 	"sort"
 	"strconv"
 	"strings"
@@ -704,7 +705,25 @@ func compileRiskConfig(
 ) (exits.TrailAndRatchetConfig, []exits.TPStage, []exits.DCALevel, string, int, error) {
 	risk := sleeve.Template.Risk
 	leverage := sleeve.Leverage
+	riskBasis, err := config.NormalizeRiskBasis(risk.RiskBasis)
+	if err != nil {
+		return exits.TrailAndRatchetConfig{}, nil, nil, "", -1, err
+	}
+	scaleBasis := func(raw int64, field string) (int64, error) {
+		if riskBasis != config.RiskBasisPricePct || leverage <= 1 || raw == 0 {
+			return raw, nil
+		}
+		if raw > math.MaxInt64/leverage {
+			return 0, fmt.Errorf("%s: overflow al escalar PRICE_PCT por apalancamiento %dx", field, leverage)
+		}
+		return raw * leverage, nil
+	}
+
 	slRaw, err := resolveFixedStringOrParam(risk.FixedStopCapitalPct.Value, params, false, "fixed_stop_capital_pct")
+	if err != nil {
+		return exits.TrailAndRatchetConfig{}, nil, nil, "", -1, err
+	}
+	slRaw, err = scaleBasis(slRaw, "fixed_stop_capital_pct")
 	if err != nil {
 		return exits.TrailAndRatchetConfig{}, nil, nil, "", -1, err
 	}
@@ -715,7 +734,7 @@ func compileRiskConfig(
 	// Agreement D6: leverage > 1 caps SL at 30%; leverage == 1 allows up to < 100%.
 	if leverage > 1 {
 		if slRate > exits.MaxFixedStopCapitalRate {
-			return exits.TrailAndRatchetConfig{}, nil, nil, "", -1, fmt.Errorf("fixed_stop_capital_pct (%s) supera el tope de 30%% para apalancamiento %dx (Acuerdo D6)", slRate, leverage)
+			return exits.TrailAndRatchetConfig{}, nil, nil, "", -1, fmt.Errorf("fixed_stop_capital_pct (%s en margen, basis=%s) supera el tope de 30%% para apalancamiento %dx (Acuerdo D6)", slRate, riskBasis, leverage)
 		}
 	} else if slRate >= domain.Rate(domain.Scale) {
 		return exits.TrailAndRatchetConfig{}, nil, nil, "", -1, fmt.Errorf("fixed_stop_capital_pct (%s) debe ser < 1.00 en 1x (Acuerdo D6)", slRate)
@@ -725,7 +744,15 @@ func compileRiskConfig(
 	if err != nil {
 		return exits.TrailAndRatchetConfig{}, nil, nil, "", -1, err
 	}
+	trailActRaw, err = scaleBasis(trailActRaw, "trailing_activation_roi")
+	if err != nil {
+		return exits.TrailAndRatchetConfig{}, nil, nil, "", -1, err
+	}
 	trailDistRaw, err := resolveFixedStringOrParam(risk.TrailingDistanceROI.Value, params, false, "trailing_distance_roi")
+	if err != nil {
+		return exits.TrailAndRatchetConfig{}, nil, nil, "", -1, err
+	}
+	trailDistRaw, err = scaleBasis(trailDistRaw, "trailing_distance_roi")
 	if err != nil {
 		return exits.TrailAndRatchetConfig{}, nil, nil, "", -1, err
 	}
@@ -774,7 +801,15 @@ func compileRiskConfig(
 		if err != nil {
 			return exits.TrailAndRatchetConfig{}, nil, nil, "", -1, err
 		}
+		trigRaw, err = scaleBasis(trigRaw, fmt.Sprintf("ratchet_steps[%d].trigger_capital_roi", i))
+		if err != nil {
+			return exits.TrailAndRatchetConfig{}, nil, nil, "", -1, err
+		}
 		lockRaw, err := resolveFixedStringOrParam(rs.LockCapitalROI.Value, params, false, fmt.Sprintf("ratchet_steps[%d].lock_capital_roi", i))
+		if err != nil {
+			return exits.TrailAndRatchetConfig{}, nil, nil, "", -1, err
+		}
+		lockRaw, err = scaleBasis(lockRaw, fmt.Sprintf("ratchet_steps[%d].lock_capital_roi", i))
 		if err != nil {
 			return exits.TrailAndRatchetConfig{}, nil, nil, "", -1, err
 		}
@@ -797,6 +832,10 @@ func compileRiskConfig(
 	var prevTarget domain.Rate
 	for i, tp := range risk.TPStages {
 		targetRaw, err := resolveFixedStringOrParam(tp.TargetCapitalROI.Value, params, false, fmt.Sprintf("tp_stages[%d].target_capital_roi", i))
+		if err != nil {
+			return exits.TrailAndRatchetConfig{}, nil, nil, "", -1, err
+		}
+		targetRaw, err = scaleBasis(targetRaw, fmt.Sprintf("tp_stages[%d].target_capital_roi", i))
 		if err != nil {
 			return exits.TrailAndRatchetConfig{}, nil, nil, "", -1, err
 		}
@@ -832,6 +871,10 @@ func compileRiskConfig(
 	var prevDrop domain.Rate
 	for i, dca := range risk.DCALevels {
 		dropRaw, err := resolveFixedStringOrParam(dca.DropCapitalROI.Value, params, false, fmt.Sprintf("dca_levels[%d].drop_capital_roi", i))
+		if err != nil {
+			return exits.TrailAndRatchetConfig{}, nil, nil, "", -1, err
+		}
+		dropRaw, err = scaleBasis(dropRaw, fmt.Sprintf("dca_levels[%d].drop_capital_roi", i))
 		if err != nil {
 			return exits.TrailAndRatchetConfig{}, nil, nil, "", -1, err
 		}

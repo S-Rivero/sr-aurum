@@ -363,8 +363,29 @@ type DCALevelYAML struct {
 	WeightPct      QuotedString `yaml:"weight_pct"`
 }
 
+// Modos válidos para risk_basis en plantillas de estrategia (por defecto CAPITAL_ROI sobre margen).
+const (
+	RiskBasisCapitalROI = "CAPITAL_ROI"
+	RiskBasisPricePct   = "PRICE_PCT"
+)
+
+// NormalizeRiskBasis valida y normaliza risk_basis aceptando nil/vacío (default CAPITAL_ROI), CAPITAL_ROI o PRICE_PCT.
+func NormalizeRiskBasis(rb *QuotedString) (string, error) {
+	if rb == nil || strings.TrimSpace(rb.Value) == "" {
+		return RiskBasisCapitalROI, nil
+	}
+	v := strings.ToUpper(strings.TrimSpace(rb.Value))
+	switch v {
+	case RiskBasisCapitalROI, RiskBasisPricePct:
+		return v, nil
+	default:
+		return "", fmt.Errorf("risk.risk_basis inválido '%s' (valores permitidos: %s, %s)", rb.Value, RiskBasisCapitalROI, RiskBasisPricePct)
+	}
+}
+
 // RiskConfigYAML agrupa la configuración de Stop Loss, trailing, ratchet, TP, DCA y salidas adaptativas por ATR.
 type RiskConfigYAML struct {
+	RiskBasis             *QuotedString     `yaml:"risk_basis,omitempty"`
 	FixedStopCapitalPct   QuotedString      `yaml:"fixed_stop_capital_pct"`
 	TrailingActivationROI QuotedString      `yaml:"trailing_activation_roi"`
 	TrailingDistanceROI   QuotedString      `yaml:"trailing_distance_roi"`
