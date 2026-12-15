@@ -99,14 +99,20 @@ Measured on **AMD Ryzen 5 5600G** (6C/12T, 16 MB L3) over a 5-year `1m` syntheti
 - **Hardware-bound scaling:** Speedup tops out at 5.39× due to RAM bandwidth (~126 MB dataset vs. 16 MB shared L3) and SMT ALU contention on `uint128` `MulDiv` arithmetic.
 - **Single vs. sweep delta (56 ms → 93 ms/run):** The sweep scenario runs with higher trade exposure (more `positionPnL` evaluations) plus full post-run metrics (`ExtractTradeCycles`, daily UTC returns, Sharpe/Sortino/MaxDD).
 
-### Micro-Benchmark Zero-Alloc Verification (`go test -bench=. -benchmem`)
+### Micro-Benchmark Zero-Alloc Verification (`go test -run=^$ -bench=. -benchmem -count=3`)
 
-| Benchmark | Package | Latency | Memory | Allocs |
-| :--- | :--- | :---: | :---: | :---: |
-| `BenchmarkCandleSeriesAll` | `pkg/domain` | `3.22 µs/op` | `0 B/op` | **0 allocs/op** |
-| `BenchmarkBBandsInto_5Y1H_P20` | `pkg/indicators` | `470 µs/op` | `0 B/op` | **0 allocs/op** |
-| `BenchmarkResampleInto1mTo1hZeroAlloc` | `internal/storage` | `5.60 ms/op` | `0 B/op` | **0 allocs/op** |
-| `BenchmarkAssembledTradingLoop_OnMinuteCandle` | `internal/runtime` | `86.9 µs/op` | `0 B/op` | **0 allocs/op** |
+Clean-machine medians on the same **AMD Ryzen 5 5600G** (`-count=3`, no competing `-race` load):
+
+| Benchmark | Package | Input Size | Median Latency | Memory | Allocs |
+| :--- | :--- | :--- | :---: | :---: | :---: |
+| `BenchmarkCandleSeriesAll` | `pkg/domain` | 1,000 candles | `1.80 µs/op` | `0 B/op` | **0 allocs/op** |
+| `BenchmarkClosesFloatIntoZeroAlloc` | `pkg/domain` | 1,000 candles | `1.51 µs/op` | `0 B/op` | **0 allocs/op** |
+| `BenchmarkBBandsInto_5Y1H_P20` | `pkg/indicators` | 5y `1h` (~43.8k candles) | `203 µs/op` | `0 B/op` | **0 allocs/op** |
+| `BenchmarkWMAInto_5Y1H_P20` | `pkg/indicators` | 5y `1h` (~43.8k candles) | `57.2 µs/op` | `0 B/op` | **0 allocs/op** |
+| `BenchmarkResampleInto1mTo1hZeroAlloc` | `internal/storage` | 1y `1m` (525,600 candles) | `4.03 ms/op` (~7.7 ns/candle) | `0 B/op` | **0 allocs/op** |
+| `BenchmarkAssembledTradingLoop_OnMinuteCandle` | `internal/runtime` | 2,000 `1m` + MTF `1h`/`4h` | `57.3 µs/op` (~28.6 ns/candle) | `0 B/op` | **0 allocs/op** |
+
+> *Note:* The unit-level `BenchmarkSweeper_1000Runs` in `internal/sweeper` runs 1,000 parameter combinations over a short 9-day `1m` synthetic window (~`87.1 ms/op`, **~11,487 runs/s**), whereas the 5-year `1m` scaling table above (~2.63M candles) reflects full multi-year macro throughput (**57.96 runs/s**).
 
 ---
 
