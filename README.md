@@ -15,7 +15,7 @@ Built for deterministic multi-timeframe simulation, zero-allocation hot paths, b
 
 ## Research Dashboard Preview (`cmd/sweep report`)
 
-Self-contained interactive HTML dashboard generated directly from `research.db` using pure Go (`internal/research/report`), shown below on synthetic benchmark data (`swp_demo_synthetic`):
+Self-contained interactive HTML dashboard generated directly from `research.db` using pure Go (`internal/research/report`), shown below on 100% synthetic benchmark data (`swp_demo_synthetic`; dashboard UI currently in Spanish):
 
 | Parameter Sensitivity & 2D Plateau Heatmap | Monte Carlo Block Bootstrap, ML Audit & Cell Explorer |
 | :---: | :---: |
@@ -123,7 +123,7 @@ All production code and tests enforce **13 non-negotiable invariants** (full spe
 1. **Zero Look-Ahead Bias (Invariant 1):** Decisions and indicators consume strictly closed candles (`[0..t]`). Multi-timeframe resampling discards incomplete heads/tails deterministically.
 2. **No `float` Touches Money (Invariant 2):** Prices, quantities, balances, fees, and PnL use fixed-point `1e-8` integers (`pkg/domain`) with 128-bit intermediate `MulDiv` (`math/bits`) to prevent overflow. `float64` is isolated strictly to FPU indicator math.
 3. **Bit-Exact Accounting (Invariant 3):** `InitialCapital + RealizedPnL - Fees - Funding == CurrentCapital` is asserted to the single satoshi (`1e-8`) after every ledger event; any discrepancy triggers an immediate halt.
-4. **Zero-Alloc Hot Path (Invariant 2):** `domain.Candle` is a flat 48-byte pointer-free struct; `ResampleInto`, indicator `Into` buffers, and the assembled `TradingLoop` execute with `0 allocs/op` to eliminate GC pauses.
+4. **Zero-Alloc Hot Path (Memory & GC Contract):** `domain.Candle` is a flat 48-byte pointer-free struct; `ResampleInto`, indicator `Into` buffers, and the assembled `TradingLoop` execute with `0 allocs/op` to eliminate GC pauses.
 5. **Zero Backtest/Live Divergence (Invariant 6):** Backtest and future live adapters share identical rule and engine interfaces with no `if isBacktest` branching.
 6. **Plateaus, Not Peaks & Sealed Holdout (Invariants 7 & 8):** Parameter selection requires stable orthogonal neighborhoods rather than isolated Sharpe/Calmar spikes; pre-registered Holdout datasets are evaluated once and archived transparently—even on failure (see [`docs/journal/EXPERIENCIAS_FALLIDAS.md`](docs/journal/EXPERIENCIAS_FALLIDAS.md)).
 
@@ -212,6 +212,13 @@ go run ./cmd/sweep run -sweep swp_00000001 -user usr_00000001 -workers 12
 go run ./cmd/sweep report -db data/research.db -out dashboard.html -sims 5000
 ```
 
+### Market Database Migration CLI (`cmd/migrate`)
+
+```bash
+# Stream-migrate a legacy SQLite market database into the pure-Go WITHOUT ROWID schema (paths via internal/config)
+go run ./cmd/migrate
+```
+
 ---
 
 ## Project Roadmap
@@ -229,6 +236,7 @@ go run ./cmd/sweep report -db data/research.db -out dashboard.html -sims 5000
 
 ## Documentation & Engineering Transparency
 
+- [`docs/README.md`](docs/README.md) — Full technical documentation index (architecture, hardware studies, indicator dictionary, phase blueprints).
 - [`CHANGELOG.md`](CHANGELOG.md) — Version history (`v0.1.0` → `v0.3.0`, Keep a Changelog + SemVer).
 - [`docs/INVARIANTES.md`](docs/INVARIANTES.md) — The 13 non-negotiable domain, accounting, and security invariants.
 - [`docs/fases/INDICE_FASES.md`](docs/fases/INDICE_FASES.md) — Master phase roadmap and acceptance criteria.
