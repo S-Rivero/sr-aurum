@@ -58,8 +58,13 @@ Thumbs.db
 # Logs de ejecucion local y binarios
 *.log
 .local_logs/
-.ai/candidates/
 *.exe
+
+# Directorios locales de asistencia IA (no se versionan en el repo publico)
+.MEMORY/
+.ai/
+.agents/
+docs/journal/index_ai.json
 
 # Herramientas y checks locales temporales
 /atomic_local_kit/
