@@ -1,0 +1,47 @@
+template_id: "strat_00000003"
+version: 1
+label: "lateral_arq18_giro_8h_long"
+description: "Bloque LATERAL (Freeze v2.2): Arquetipo 18 en 8h Spot 1x. Solo opera en mercado sin tendencia (ADX_1d < 20), compra tras toque bajo Keltner 8h con confirmacion de giro al alza StochK(21) > 20, SL 3% / TP 4%."
+direction: "LONG"
+
+params:
+  tf_op:      {type: "timeframe", default: "8h"}
+  tf_macro:   {type: "timeframe", default: "1d"}
+  adx_max:    {type: "decimal",   default: "20.0", min: "15.0", max: "35.0"}
+  kc_period:  {type: "int",       default: 20,     min: 10,     max: 40}
+  osc_period: {type: "int",       default: 21,     min: 7,      max: 28}
+  osc_os:     {type: "decimal",   default: "20.0", min: "10.0", max: "40.0"}
+  sl_pct:     {type: "rate",      default: "0.03", min: "0.02", max: "0.10"}
+  tp_pct:     {type: "rate",      default: "0.04", min: "0.02", max: "0.15"}
+
+constraints: []
+
+features:
+  - {id: "adx_1d",   kind: "ADX",           timeframe: "$tf_macro", period: 14}
+  - {id: "low_op",   kind: "LOW",           timeframe: "$tf_op"}
+  - {id: "close_op", kind: "CLOSE",         timeframe: "$tf_op"}
+  - {id: "kc_lo",    kind: "KELTNER_LOWER", timeframe: "$tf_op",    period: "$kc_period", mult: "1.5"}
+  - {id: "kc_mid",   kind: "KELTNER_MID",   timeframe: "$tf_op",    period: "$kc_period", mult: "1.5"}
+  - {id: "osc_op",   kind: "STOCH_K",       timeframe: "$tf_op",    period: "$osc_period", stoch_k_slow: 1, stoch_d_period: 1}
+
+entry_rule:
+  op: "and"
+  children:
+    - {op: "lt",          left: "adx_1d",   right: "$adx_max"}
+    - {op: "lt",          left: "low_op",   right: "kc_mid"}
+    - {op: "gt",          left: "close_op", right: "kc_lo"}
+    - {op: "cross_above", left: "osc_op",   right: "$osc_os"}
+
+exit_rule:
+  op: "gt"
+  left: "osc_op"
+  right: "80.0"
+
+risk:
+  fixed_stop_capital_pct: "$sl_pct"
+  trailing_activation_roi: "0"
+  trailing_distance_roi: "0"
+  ratchet_steps: []
+  tp_stages:
+    - {target_capital_roi: "$tp_pct", reaction: "CLOSE_100_PCT", close_pct: "1.00", move_to_breakeven: false}
+  dca_levels: []

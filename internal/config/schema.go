@@ -22,6 +22,7 @@ var (
 	ReTemplateID     = regexp.MustCompile(`^strat_[0-9a-f]{8}$`)
 	ReTemplateIDVer  = regexp.MustCompile(`^strat_[0-9a-f]{8}@v[1-9][0-9]*$`)
 	ReTemplateRef    = regexp.MustCompile(`^(shared|users/usr_[0-9a-f]{8})/strat_[0-9a-f]{8}@v[1-9][0-9]*$`)
+	ReSweepID        = regexp.MustCompile(`^swp_[0-9a-f]{8}$`)
 	ReParamOrFeature = regexp.MustCompile(`^[a-z][a-z0-9_]{1,62}$`)
 )
 
@@ -362,11 +363,35 @@ type DCALevelYAML struct {
 	WeightPct      QuotedString `yaml:"weight_pct"`
 }
 
-// RiskConfigYAML agrupa la configuración de Stop Loss, trailing, ratchet, TP y DCA de una plantilla.
+// Modos válidos para risk_basis en plantillas de estrategia (por defecto CAPITAL_ROI sobre margen).
+const (
+	RiskBasisCapitalROI = "CAPITAL_ROI"
+	RiskBasisPricePct   = "PRICE_PCT"
+)
+
+// NormalizeRiskBasis valida y normaliza risk_basis aceptando nil/vacío (default CAPITAL_ROI), CAPITAL_ROI o PRICE_PCT.
+func NormalizeRiskBasis(rb *QuotedString) (string, error) {
+	if rb == nil || strings.TrimSpace(rb.Value) == "" {
+		return RiskBasisCapitalROI, nil
+	}
+	v := strings.ToUpper(strings.TrimSpace(rb.Value))
+	switch v {
+	case RiskBasisCapitalROI, RiskBasisPricePct:
+		return v, nil
+	default:
+		return "", fmt.Errorf("risk.risk_basis inválido '%s' (valores permitidos: %s, %s)", rb.Value, RiskBasisCapitalROI, RiskBasisPricePct)
+	}
+}
+
+// RiskConfigYAML agrupa la configuración de Stop Loss, trailing, ratchet, TP, DCA y salidas adaptativas por ATR.
 type RiskConfigYAML struct {
+	RiskBasis             *QuotedString     `yaml:"risk_basis,omitempty"`
 	FixedStopCapitalPct   QuotedString      `yaml:"fixed_stop_capital_pct"`
 	TrailingActivationROI QuotedString      `yaml:"trailing_activation_roi"`
 	TrailingDistanceROI   QuotedString      `yaml:"trailing_distance_roi"`
+	ATRFeatureID          *QuotedString     `yaml:"atr_feature_id,omitempty"`
+	StopATRMult           *QuotedString     `yaml:"stop_atr_mult,omitempty"`
+	ChandelierATRMult     *QuotedString     `yaml:"chandelier_atr_mult,omitempty"`
 	RatchetSteps          []RatchetStepYAML `yaml:"ratchet_steps"`
 	TPStages              []TPStageYAML     `yaml:"tp_stages"`
 	DCALevels             []DCALevelYAML    `yaml:"dca_levels"`
@@ -433,4 +458,165 @@ func (r *RawScalar) UnmarshalYAML(value *yaml.Node) error {
 	r.Value = value.Value
 	r.Line = value.Line
 	return nil
+}
+
+// HoldoutConfig representa el sello inmutable de configuración de holdout (config/research/holdout.yaml, Invariante 8).
+type HoldoutConfig struct {
+	Cutoff    QuotedTimestamp `yaml:"cutoff"`
+	AppliesTo QuotedString    `yaml:"applies_to"`
+}
+
+// SweepParamKind identifica la forma sintáctica declarada para un parámetro en params: del sweep YAML.
+type SweepParamKind uint8
+
+// Formas sintácticas inequívocas admitidas por SweepParamSpecYAML (fijo, lista explícita o rango struct).
+const (
+	SweepParamFixed SweepParamKind = iota + 1
+	SweepParamList
+	SweepParamRange
+)
+
+// SweepParamRangeYAML define un rango paramétrico cerrado {min, max, step} expandido en aritmética entera/1e-8 sin float64.
+type SweepParamRangeYAML struct {
+	Min  RawScalar `yaml:"min"`
+	Max  RawScalar `yaml:"max"`
+	Step RawScalar `yaml:"step"`
+}
+
+// SweepParamSpecYAML modela una entrada en params: del YAML de sweep (escalar fijo, secuencia o mapa {min,max,step}).
+type SweepParamSpecYAML struct {
+	Kind  SweepParamKind
+	Fixed RawScalar
+	List  []RawScalar
+	Range SweepParamRangeYAML
+	Line  int
+}
+
+// UnmarshalYAML inspecciona value.Kind para decodificar estrictamente un escalar fijo, una lista o un rango {min,max,step}.
+func (s *SweepParamSpecYAML) UnmarshalYAML(value *yaml.Node) error {
+	s.Line = value.Line
+	switch value.Kind {
+	case yaml.ScalarNode:
+		var raw RawScalar
+		if err := raw.UnmarshalYAML(value); err != nil {
+			return err
+		}
+		s.Kind = SweepParamFixed
+		s.Fixed = raw
+		return nil
+
+	case yaml.SequenceNode:
+		if len(value.Content) == 0 {
+			return fmt.Errorf("línea %d: lista de valores en params: no puede estar vacía", value.Line)
+		}
+		list := make([]RawScalar, len(value.Content))
+		for i, elem := range value.Content {
+			if err := list[i].UnmarshalYAML(elem); err != nil {
+				return fmt.Errorf("línea %d: elemento [%d] inválido en lista de params: %w", value.Line, i, err)
+			}
+		}
+		s.Kind = SweepParamList
+		s.List = list
+		return nil
+
+	case yaml.MappingNode:
+		if len(value.Content)%2 != 0 {
+			return fmt.Errorf("línea %d: rango struct malformado en params", value.Line)
+		}
+		var rng SweepParamRangeYAML
+		seen := make(map[string]bool, 3)
+		for i := 0; i < len(value.Content); i += 2 {
+			kNode := value.Content[i]
+			vNode := value.Content[i+1]
+			if kNode.Kind != yaml.ScalarNode {
+				return fmt.Errorf("línea %d: clave de rango no escalar", kNode.Line)
+			}
+			key := kNode.Value
+			if seen[key] {
+				return fmt.Errorf("línea %d: clave duplicada '%s' en rango de params", kNode.Line, key)
+			}
+			seen[key] = true
+			switch key {
+			case "min":
+				if err := rng.Min.UnmarshalYAML(vNode); err != nil {
+					return fmt.Errorf("rango.min: %w", err)
+				}
+			case "max":
+				if err := rng.Max.UnmarshalYAML(vNode); err != nil {
+					return fmt.Errorf("rango.max: %w", err)
+				}
+			case "step":
+				if err := rng.Step.UnmarshalYAML(vNode); err != nil {
+					return fmt.Errorf("rango.step: %w", err)
+				}
+			default:
+				return fmt.Errorf("línea %d: clave desconocida '%s' en rango de params (solo se permiten min, max, step)", kNode.Line, key)
+			}
+		}
+		if !rng.Min.Present || !rng.Max.Present || !rng.Step.Present {
+			return fmt.Errorf("línea %d: rango de params requiere obligatoriamente las claves min, max y step", value.Line)
+		}
+		s.Kind = SweepParamRange
+		s.Range = rng
+		return nil
+
+	default:
+		return fmt.Errorf("línea %d: tipo YAML no soportado en params (kind=%d)", value.Line, value.Kind)
+	}
+}
+
+// SweepExecutionYAML agrupa la configuración de concurrencia y límites de memoria del sweep.
+type SweepExecutionYAML struct {
+	Workers           int `yaml:"workers"`
+	FeatureCacheMaxMB int `yaml:"feature_cache_max_mb"`
+	InitialLedgerCap  int `yaml:"initial_ledger_cap"`
+}
+
+// SweepWindowYAML define el modo de partición temporal (WFO/IS_PERIODS), fechas límite y warmup del sweep.
+type SweepWindowYAML struct {
+	Mode       QuotedString    `yaml:"mode"`
+	Start      QuotedTimestamp `yaml:"start"`
+	End        QuotedTimestamp `yaml:"end"`
+	WarmupDays int             `yaml:"warmup_days"`
+	PeriodDays int             `yaml:"period_days"`
+	FixedISEnd QuotedString    `yaml:"fixed_is_end"`
+	TrainDays  int             `yaml:"train_days"`
+	TestDays   int             `yaml:"test_days"`
+	StepDays   int             `yaml:"step_days"`
+}
+
+// SweepFilterYAML modela un filtro relacional exacto evaluado sobre parámetros del sweep en punto fijo 1e-8.
+type SweepFilterYAML struct {
+	Left    QuotedString `yaml:"left"`
+	Op      QuotedString `yaml:"op"`
+	Right   QuotedString `yaml:"right"`
+	Factor  RawScalar    `yaml:"factor"`
+	MinDiff RawScalar    `yaml:"min_diff"`
+}
+
+// SweepPlateauYAML agrupa los parámetros de evaluación de meseta (Invariante 7), clasificación de régimen y perfil operativo.
+type SweepPlateauYAML struct {
+	TargetMetric            QuotedString `yaml:"target_metric"`
+	MinTrades               int          `yaml:"min_trades"`
+	LowFreqMaxTradesPerYear int          `yaml:"low_freq_max_trades_per_year"`
+	MaxDDLimit              QuotedRate   `yaml:"max_dd_limit"`
+	PlateauFraction         QuotedRate   `yaml:"plateau_fraction"`
+	RejectCorners           bool         `yaml:"reject_corners"`
+	BullCAGRThreshold       QuotedRate   `yaml:"bull_cagr_threshold"`
+	BearCAGRThreshold       QuotedRate   `yaml:"bear_cagr_threshold"`
+}
+
+// SweepConfigYAML representa el esquema completo de un archivo de configuración de sweep (config/research/sweeps/swp_*.yaml).
+type SweepConfigYAML struct {
+	SweepID               QuotedString                  `yaml:"sweep_id"`
+	Label                 string                        `yaml:"label"`
+	ProfileRef            QuotedString                  `yaml:"profile_ref"`
+	SleeveID              QuotedString                  `yaml:"sleeve_id"`
+	MaxCombinations       int64                         `yaml:"max_combinations"`
+	OnConstraintViolation QuotedString                  `yaml:"on_constraint_violation"`
+	Execution             SweepExecutionYAML            `yaml:"execution"`
+	Window                SweepWindowYAML               `yaml:"window"`
+	Params                map[string]SweepParamSpecYAML `yaml:"params"`
+	Filters               []SweepFilterYAML             `yaml:"filters"`
+	Plateau               SweepPlateauYAML              `yaml:"plateau"`
 }

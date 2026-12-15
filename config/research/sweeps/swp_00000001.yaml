@@ -1,0 +1,46 @@
+sweep_id: "swp_00000001"
+label: "smoke_ema_rsi_sweep"
+profile_ref: "usr_00000001/prof_00000001"
+sleeve_id: "slv_00000001"
+
+max_combinations: 10000
+on_constraint_violation: "skip" # "error" | "skip"
+
+execution:
+  workers: 0                    # 0 = runtime.NumCPU() (12 en Ryzen 5 5600G)
+  feature_cache_max_mb: 1024    # default 1024 MiB local (256-512 MiB en VPS)
+  initial_ledger_cap: 2048      # 2048 * 64B = 128 KiB por worker (R2)
+
+window:
+  mode: "IS_PERIODS"            # "IS_PERIODS" | "FIXED_SPLIT" | "ROLLING" | "ANCHORED"
+  start: "2018-11-01T00:00:00Z"
+  end: "2022-07-01T00:00:00Z"   # validado <= holdout.cutoff antes de leer SQLite
+  warmup_days: 60               # mínimo previo a eval_start; alineado con FloorToCoarsestBucket
+  period_days: 180              # para IS_PERIODS: divide [eval0, end) en períodos IS consecutivos P1..Pk
+  fixed_is_end: ""              # obligatorio solo si mode == "FIXED_SPLIT"
+  train_days: 365               # obligatorio si mode == "ROLLING" | "ANCHORED"
+  test_days: 180                # obligatorio si mode == "ROLLING" | "ANCHORED"
+  step_days: 180                # obligatorio si mode == "ROLLING" | "ANCHORED"
+
+params:
+  tf_fast:    "1h"
+  tf_slow:    "4h"
+  rsi_period: {min: 7, max: 21, step: 7}
+  ema_fast:   9
+  ema_slow:   [21, 50, 100]
+  sl_pct:     "0.05"
+  tp_pct:     {min: "0.05", max: "0.20", step: "0.05"}
+
+filters:
+  - {left: "$tp_pct", op: "ratio_gte", right: "$sl_pct", factor: "1.5"}
+  - {left: "$ema_slow", op: "diff_gte", right: "$ema_fast", min_diff: 12}
+
+plateau:
+  target_metric: "sortino"             # "calmar" | "sortino" | "sharpe" | "excess_cagr" | "profit_factor"
+  min_trades: 0                        # opcional (default 0; sin filtro rígido de 30)
+  low_freq_max_trades_per_year: 10     # umbral anualizado configurable (< N trades/año -> HOLDING / SNIPER) (R5)
+  max_dd_limit: "0.40"                 # opcional ("0" = sin tope)
+  plateau_fraction: "0.25"             # vecinas válidas deben conservar >= fraction * center_score
+  reject_corners: true                 # configurable (marca PassedPlateau, jamás borra la celda de la tabla)
+  bull_cagr_threshold: "0.20"          # > +20% anual B&H -> BULL
+  bear_cagr_threshold: "-0.20"         # < -20% anual B&H -> BEAR

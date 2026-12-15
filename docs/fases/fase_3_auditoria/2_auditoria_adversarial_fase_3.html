@@ -1,0 +1,2227 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Auditoría Adversarial Fase 3 — Sweeper &amp; Research (sr-aurum)</title>
+  <style>
+    :root {
+      --bg-base: #090d16;
+      --bg-card: #0f172a;
+      --bg-content: #162033;
+      --bg-code: #070b12;
+      --border: #1e293b;
+      --border-light: #334155;
+      --text-main: #f1f5f9;
+      --text-muted: #94a3b8;
+      --text-dim: #64748b;
+      --primary: #6366f1;
+      --primary-hover: #4f46e5;
+      --primary-soft: rgba(99, 102, 241, 0.14);
+      --emerald: #10b981;
+      --emerald-soft: rgba(16, 185, 129, 0.14);
+      --amber: #f59e0b;
+      --amber-soft: rgba(245, 158, 11, 0.14);
+      --rose: #f43f5e;
+      --rose-soft: rgba(244, 63, 94, 0.14);
+      --purple: #a855f7;
+      --purple-soft: rgba(168, 85, 247, 0.14);
+      --teal: #14b8a6;
+      --teal-soft: rgba(20, 184, 166, 0.14);
+      --sky: #38bdf8;
+      --sky-soft: rgba(56, 189, 248, 0.12);
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      background-color: var(--bg-base);
+      color: var(--text-main);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      line-height: 1.55;
+      padding-bottom: 60px;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    code, pre, .mono {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+    }
+
+    code {
+      background: rgba(15, 23, 42, 0.9);
+      border: 1px solid var(--border-light);
+      padding: 1px 5px;
+      border-radius: 4px;
+      font-size: 0.86em;
+      color: #e2e8f0;
+    }
+
+    pre {
+      background: var(--bg-code);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px 14px;
+      font-size: 12px;
+      line-height: 1.5;
+      overflow-x: auto;
+      color: #e2e8f0;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+
+    /* Sticky Topbar */
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      background: rgba(15, 23, 42, 0.96);
+      backdrop-filter: blur(8px);
+      border-bottom: 1px solid var(--border);
+      padding: 11px 20px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      box-shadow: 0 4px 20px rgba(0, 0, 0, 0.45);
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .brand-icon {
+      width: 36px;
+      height: 36px;
+      border-radius: 9px;
+      background: linear-gradient(135deg, var(--rose), var(--primary), var(--teal));
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 800;
+      font-size: 13px;
+      color: #fff;
+      box-shadow: 0 2px 8px rgba(99, 102, 241, 0.35);
+      flex-shrink: 0;
+    }
+
+    .brand-title {
+      font-size: 15px;
+      font-weight: 700;
+      color: #fff;
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .brand-sub {
+      font-size: 11.5px;
+      color: var(--text-muted);
+    }
+
+    .topbar-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .pill-stat {
+      background: var(--bg-content);
+      border: 1px solid var(--border-light);
+      border-radius: 8px;
+      padding: 6px 11px;
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+
+    .btn {
+      cursor: pointer;
+      border-radius: 8px;
+      padding: 7px 12px;
+      font-size: 12px;
+      font-weight: 600;
+      border: 1px solid var(--border-light);
+      background: var(--bg-content);
+      color: var(--text-main);
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: all 0.15s ease;
+    }
+
+    .btn:hover {
+      background: #1e293b;
+      border-color: #475569;
+    }
+
+    .btn:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+
+    .btn-primary {
+      background: var(--primary);
+      border-color: var(--primary);
+      color: #fff;
+      box-shadow: 0 2px 10px rgba(99, 102, 241, 0.35);
+    }
+
+    .btn-primary:hover {
+      background: var(--primary-hover);
+      border-color: var(--primary-hover);
+    }
+
+    .btn-emerald {
+      background: rgba(16, 185, 129, 0.16);
+      border-color: rgba(16, 185, 129, 0.5);
+      color: #34d399;
+    }
+
+    .btn-emerald:hover {
+      background: rgba(16, 185, 129, 0.25);
+    }
+
+    .btn-amber {
+      background: rgba(245, 158, 11, 0.15);
+      border-color: rgba(245, 158, 11, 0.5);
+      color: #fbbf24;
+    }
+
+    .btn-amber:hover {
+      background: rgba(245, 158, 11, 0.25);
+    }
+
+    .btn-sm {
+      padding: 5px 10px;
+      font-size: 11.5px;
+      border-radius: 7px;
+    }
+
+    /* App Shell: Left Sidebar + Main Content */
+    .app-shell {
+      max-width: 1460px;
+      margin: 18px auto 0;
+      padding: 0 18px;
+      display: grid;
+      grid-template-columns: 268px minmax(0, 1fr);
+      gap: 18px;
+      align-items: start;
+    }
+
+    @media (max-width: 1024px) {
+      .app-shell {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    /* Left Navigation Sidebar */
+    .sidebar {
+      position: sticky;
+      top: 78px;
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      max-height: calc(100vh - 96px);
+      overflow-y: auto;
+      box-shadow: 0 6px 24px rgba(0, 0, 0, 0.25);
+    }
+
+    @media (max-width: 1024px) {
+      .sidebar {
+        position: static;
+        max-height: none;
+      }
+    }
+
+    .nav-group-label {
+      font-size: 10.5px;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--text-dim);
+      padding: 0 4px;
+      margin-bottom: 5px;
+    }
+
+    .nav-list {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    @media (max-width: 1024px) {
+      .nav-list {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
+      }
+    }
+
+    .nav-btn {
+      width: 100%;
+      cursor: pointer;
+      text-align: left;
+      background: var(--bg-content);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 8px 10px;
+      color: var(--text-main);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12px;
+      transition: all 0.15s ease;
+    }
+
+    .nav-btn:hover {
+      border-color: #475569;
+      background: #1c283e;
+    }
+
+    .nav-btn.active {
+      background: rgba(99, 102, 241, 0.18);
+      border-color: var(--primary);
+      box-shadow: inset 3px 0 0 var(--primary);
+    }
+
+    .nav-btn-left {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      min-width: 0;
+    }
+
+    .nav-id {
+      font-weight: 800;
+      font-size: 11px;
+      padding: 2px 6px;
+      border-radius: 5px;
+      flex-shrink: 0;
+    }
+
+    .nav-id-crit { background: var(--rose-soft); color: #fb7185; border: 1px solid rgba(244, 63, 94, 0.35); }
+    .nav-id-imp  { background: var(--amber-soft); color: #fbbf24; border: 1px solid rgba(245, 158, 11, 0.35); }
+    .nav-id-min  { background: var(--purple-soft); color: #c084fc; border: 1px solid rgba(168, 85, 247, 0.35); }
+
+    .nav-title {
+      font-size: 11.5px;
+      color: #e2e8f0;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .nav-status-dot {
+      font-size: 11px;
+      flex-shrink: 0;
+      font-weight: 700;
+    }
+
+    /* Main Content Area */
+    .main-area {
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+      min-width: 0;
+    }
+
+    .card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 20px;
+      box-shadow: 0 6px 24px rgba(0, 0, 0, 0.25);
+    }
+
+    .section-header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding-bottom: 14px;
+      margin-bottom: 16px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .section-title {
+      font-size: 17px;
+      font-weight: 700;
+      color: #fff;
+    }
+
+    .section-subtitle {
+      font-size: 12.5px;
+      color: var(--text-muted);
+      margin-top: 2px;
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 8px;
+      border-radius: 6px;
+      font-size: 10.5px;
+      font-weight: 700;
+      letter-spacing: 0.03em;
+      text-transform: uppercase;
+    }
+
+    .badge-crit { background: var(--rose-soft); color: #fb7185; border: 1px solid rgba(244, 63, 94, 0.45); }
+    .badge-imp  { background: var(--amber-soft); color: #fbbf24; border: 1px solid rgba(245, 158, 11, 0.45); }
+    .badge-min  { background: var(--purple-soft); color: #c084fc; border: 1px solid rgba(168, 85, 247, 0.45); }
+    .badge-ok   { background: var(--emerald-soft); color: #34d399; border: 1px solid rgba(16, 185, 129, 0.45); }
+    .badge-axis { background: var(--primary-soft); color: #818cf8; border: 1px solid rgba(99, 102, 241, 0.4); }
+    .badge-doubt { background: var(--amber-soft); color: #fbbf24; border: 1px solid rgba(245, 158, 11, 0.5); }
+    .badge-pending { background: rgba(100, 116, 139, 0.18); color: #cbd5e1; border: 1px solid rgba(148, 163, 184, 0.35); }
+    .badge-sky { background: var(--sky-soft); color: var(--sky); border: 1px solid rgba(56, 189, 248, 0.4); }
+
+    /* D1..D5 Grid */
+    .d-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 12px;
+    }
+
+    .d-box {
+      background: var(--bg-content);
+      border: 1px solid var(--border-light);
+      border-radius: 10px;
+      padding: 13px;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+
+    .d-box-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12.5px;
+      font-weight: 700;
+    }
+
+    .d-box-body {
+      font-size: 11.5px;
+      color: var(--text-muted);
+      line-height: 1.45;
+    }
+
+    .d-box-note {
+      margin-top: auto;
+      padding-top: 7px;
+      border-top: 1px dashed var(--border-light);
+      font-size: 11px;
+      color: #fbbf24;
+    }
+
+    /* Filter Bar */
+    .filter-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 12px 16px;
+    }
+
+    .filter-group {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .filter-btn {
+      cursor: pointer;
+      padding: 6px 11px;
+      border-radius: 7px;
+      font-size: 12px;
+      font-weight: 600;
+      border: 1px solid var(--border);
+      background: var(--bg-content);
+      color: var(--text-muted);
+      transition: all 0.15s ease;
+    }
+
+    .filter-btn:hover { color: #fff; border-color: var(--border-light); }
+    .filter-btn.active { background: var(--primary); color: #fff; border-color: var(--primary); }
+
+    /* Executive Table */
+    .exec-table-wrap { overflow-x: auto; }
+
+    table.exec-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12.5px;
+    }
+
+    table.exec-table th {
+      text-align: left;
+      padding: 10px 12px;
+      background: var(--bg-content);
+      color: var(--text-muted);
+      font-weight: 700;
+      text-transform: uppercase;
+      font-size: 11px;
+      letter-spacing: 0.04em;
+      border-bottom: 1px solid var(--border-light);
+    }
+
+    table.exec-table td {
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: middle;
+    }
+
+    table.exec-table tr:hover td {
+      background: rgba(30, 41, 59, 0.45);
+    }
+
+    /* Decision Detail View (Pestaña Individual) */
+    .tab-pager {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 10px 14px;
+    }
+
+    /* En Criollo Section */
+    .criollo-panel {
+      background: linear-gradient(180deg, rgba(20, 184, 166, 0.07) 0%, rgba(15, 23, 42, 0.6) 100%);
+      border: 1px solid rgba(20, 184, 166, 0.35);
+      border-radius: 12px;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .criollo-header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      border-bottom: 1px solid rgba(20, 184, 166, 0.22);
+      padding-bottom: 10px;
+    }
+
+    .criollo-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 12px;
+    }
+
+    @media (max-width: 820px) {
+      .criollo-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .criollo-box {
+      background: var(--bg-content);
+      border: 1px solid var(--border-light);
+      border-radius: 10px;
+      padding: 13px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .criollo-box.c-prob   { border-left: 3px solid var(--rose); }
+    .criollo-box.c-impact { border-left: 3px solid var(--amber); }
+    .criollo-box.c-sol    { border-left: 3px solid var(--emerald); }
+    .criollo-box.c-why    { border-left: 3px solid var(--sky); }
+
+    .criollo-q {
+      font-size: 11.5px;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+
+    .criollo-a {
+      font-size: 13.5px;
+      color: #f8fafc;
+      line-height: 1.55;
+    }
+
+    .example-box {
+      background: rgba(56, 189, 248, 0.07);
+      border: 1px solid rgba(56, 189, 248, 0.35);
+      border-radius: 10px;
+      padding: 13px 15px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .example-title {
+      font-size: 11.5px;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--sky);
+    }
+
+    .example-text {
+      font-size: 13px;
+      color: #e2e8f0;
+      line-height: 1.55;
+      white-space: pre-line;
+    }
+
+    .tech-divider {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      color: var(--text-muted);
+      font-size: 11.5px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      margin-top: 2px;
+    }
+
+    .tech-divider::before,
+    .tech-divider::after {
+      content: "";
+      flex: 1;
+      height: 1px;
+      background: var(--border-light);
+    }
+
+    /* Finding Cards */
+    .finding-card {
+      background: var(--bg-card);
+      border: 1px solid var(--border-light);
+      border-radius: 14px;
+      overflow: hidden;
+    }
+
+    .finding-card.crit { border-left: 4px solid var(--rose); }
+    .finding-card.imp  { border-left: 4px solid var(--amber); }
+    .finding-card.min  { border-left: 4px solid var(--purple); }
+
+    .finding-head {
+      padding: 16px 20px;
+      background: rgba(22, 32, 51, 0.65);
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .finding-title-wrap {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+
+    .finding-badges {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .finding-title {
+      font-size: 16px;
+      font-weight: 700;
+      color: #fff;
+    }
+
+    .finding-body {
+      padding: 18px 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .grid-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 14px;
+    }
+
+    @media (max-width: 920px) {
+      .grid-2 {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .subbox {
+      background: var(--bg-content);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .subbox-danger  { background: rgba(244, 63, 94, 0.05); border-color: rgba(244, 63, 94, 0.3); }
+    .subbox-success { background: rgba(16, 185, 129, 0.05); border-color: rgba(16, 185, 129, 0.3); }
+
+    .subbox-label {
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+
+    .text-rose    { color: #fb7185; }
+    .text-emerald { color: #34d399; }
+    .text-amber   { color: #fbbf24; }
+    .text-indigo  { color: #818cf8; }
+    .text-purple  { color: #c084fc; }
+    .text-sky     { color: #38bdf8; }
+
+    /* Decision Selector Strip */
+    .decision-strip {
+      background: rgba(7, 11, 18, 0.75);
+      border: 1px solid var(--border-light);
+      border-radius: 10px;
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .decision-options {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+      gap: 10px;
+    }
+
+    .opt-card {
+      cursor: pointer;
+      text-align: left;
+      padding: 10px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border-light);
+      background: var(--bg-content);
+      color: var(--text-main);
+      transition: all 0.15s ease;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .opt-card:hover { border-color: #64748b; }
+    .opt-card.selected { border: 2px solid var(--emerald); background: rgba(16, 185, 129, 0.12); }
+    .opt-card.selected-doubt { border: 2px solid var(--amber); background: rgba(245, 158, 11, 0.14); }
+    .opt-card.opt-doubt:hover { border-color: var(--amber); }
+
+    .opt-card-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      font-weight: 700;
+      gap: 6px;
+    }
+
+    .opt-card-desc {
+      font-size: 11.5px;
+      color: var(--text-muted);
+      line-height: 1.4;
+    }
+
+    .check-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 10px;
+      border-radius: 7px;
+      border: 1px solid var(--border-light);
+      background: var(--bg-content);
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--text-muted);
+      cursor: pointer;
+      user-select: none;
+      transition: all 0.15s ease;
+    }
+
+    .check-pill:hover { color: #fff; border-color: #64748b; }
+    .check-pill.checked { border-color: rgba(99, 102, 241, 0.7); background: var(--primary-soft); color: #c7d2fe; }
+    .check-pill input[type="checkbox"] { accent-color: var(--primary); cursor: pointer; width: 14px; height: 14px; }
+
+    .card-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .note-input {
+      width: 100%;
+      background: var(--bg-card);
+      border: 1px solid var(--border-light);
+      border-radius: 7px;
+      padding: 8px 10px;
+      color: var(--text-main);
+      font-size: 12px;
+    }
+
+    .note-input:focus {
+      outline: none;
+      border-color: var(--primary);
+    }
+
+    /* Modal Summary */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(9, 13, 22, 0.82);
+      backdrop-filter: blur(4px);
+      z-index: 60;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+
+    .modal-backdrop.open { display: flex; }
+
+    .modal-box {
+      background: var(--bg-card);
+      border: 1px solid var(--border-light);
+      border-radius: 14px;
+      max-width: 800px;
+      width: 100%;
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.65);
+    }
+  </style>
+</head>
+<body>
+
+  <!-- TOPBAR -->
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-icon">AUD</div>
+      <div>
+        <div class="brand-title">
+          Auditoría Adversarial: <code>FASE_3_RESEARCH_DISENO.md</code>
+          <span class="badge badge-crit">8 Críticos / Importantes</span>
+          <span class="badge badge-min">5 Menores / Opcionales</span>
+        </div>
+        <div class="brand-sub">
+          Contraste contra código real (<code>loop</code>, <code>ledger</code>, <code>runtime</code>, <code>config</code>, <code>indicators</code>) + <code>conclusiones_fase_3.html</code> · Guardado automático local
+        </div>
+      </div>
+    </div>
+
+    <div class="topbar-actions">
+      <div class="pill-stat mono">
+        Decididas: <strong id="decided-count" class="text-emerald">0</strong>/13
+        <span style="color:var(--text-dim); margin:0 4px;">|</span>
+        Dudas: <strong id="doubt-count" class="text-amber">0</strong>
+        <span style="color:var(--text-dim); margin:0 4px;">|</span>
+        Sel: <strong id="selected-count" class="text-indigo">0</strong>
+      </div>
+      <button class="btn btn-emerald" onclick="applyAllRecommended()" title="Marca la opción recomendada en todas las decisiones">
+        ✓ Marcar Recomendadas
+      </button>
+      <button class="btn" onclick="resetAllToPending()" title="Vuelve todas las decisiones a estado Pendiente">
+        ↺ Reiniciar
+      </button>
+      <button class="btn btn-amber" id="btn-copy-doubts" onclick="copyDoubtsToClipboard()" title="Copia únicamente las decisiones marcadas como 'No entiendo'">
+        ❓ Copiar Dudas (<span id="btn-doubt-num">0</span>)
+      </button>
+      <button class="btn" onclick="openSummaryModal('BATCH')">
+        👁 Ver Resumen
+      </button>
+      <button id="btn-copy" class="btn btn-primary" onclick="copySelectedToClipboard()">
+        📋 Copiar Veredicto (<span id="btn-copy-num">0</span>)
+      </button>
+    </div>
+  </header>
+
+  <div class="app-shell">
+    <!-- MENÚ LATERAL INTERACTIVO -->
+    <aside class="sidebar">
+      <div>
+        <div class="nav-group-label">Vista General</div>
+        <div class="nav-list" id="nav-summary-list"></div>
+      </div>
+      <div>
+        <div class="nav-group-label">Críticos / Importantes (C1..C8)</div>
+        <div class="nav-list" id="nav-crit-list"></div>
+      </div>
+      <div>
+        <div class="nav-group-label">Menores / Opcionales (M1..M5)</div>
+        <div class="nav-list" id="nav-min-list"></div>
+      </div>
+    </aside>
+
+    <!-- ÁREA PRINCIPAL -->
+    <main class="main-area">
+      <!-- CONTENEDOR DINÁMICO DE LA PESTAÑA ACTIVA -->
+      <div id="tab-viewport" style="display:flex; flex-direction:column; gap:18px;"></div>
+    </main>
+  </div>
+
+  <!-- MODAL DE RESUMEN PARA EL CHAT -->
+  <div id="summary-modal" class="modal-backdrop">
+    <div class="modal-box">
+      <div style="display:flex; align-items:center; justify-content:space-between; border-bottom:1px solid var(--border); padding-bottom:10px;">
+        <h3 id="summary-modal-title" style="font-size:16px; font-weight:700;">Resumen de Decisiones de Auditoría Fase 3</h3>
+        <button class="btn" onclick="closeSummaryModal()">✕ Cerrar</button>
+      </div>
+      <div style="display:flex; flex-wrap:wrap; gap:6px;">
+        <button class="filter-btn" id="mode-btn-BATCH" onclick="setModalScope('BATCH')">Solo Tildadas</button>
+        <button class="filter-btn" id="mode-btn-NON_PENDING" onclick="setModalScope('NON_PENDING')">Decididas + Dudas</button>
+        <button class="filter-btn" id="mode-btn-DOUBTS" onclick="setModalScope('DOUBTS')">Solo Dudas (❓)</button>
+        <button class="filter-btn" id="mode-btn-ALL" onclick="setModalScope('ALL')">Todas (13)</button>
+      </div>
+      <p style="font-size:12px; color:var(--text-muted);">
+        Copiá este bloque y pegalo en el chat para revisar dudas puntuales o aplicar únicamente las decisiones elegidas:
+      </p>
+      <pre id="summary-text" style="max-height:360px; overflow-y:auto;"></pre>
+      <div style="display:flex; justify-content:flex-end; gap:10px;">
+        <button id="btn-modal-copy" class="btn btn-primary" onclick="copyModalSummary()">📋 Copiar al Portapapeles</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const FINDINGS = [
+      {
+        id: "C1",
+        severity: "CRITICAL",
+        severityLabel: "CRÍTICO · OBLIGATORIO",
+        axis: "CONCURRENCY",
+        axisLabel: "1. Concurrencia y Memoria",
+        title: "C1. Data Race / Alocaciones en Buffers Scratch de Indicadores Compuestos + Timeframes Variables en SharedDataset",
+        files: "pkg/indicators/feature_store.go:274-326 · internal/sweeper/cache.go (§3.4)",
+        simpleProblem: "Para calcular indicadores compuestos (como MACD, Bandas de Bollinger, Estocástico o ADX), el motor necesita usar dos 'hojas borrador' temporales (scratch1 y scratch2). El diseño dice que los 12 hilos lean datos compartidos, pero no aclara dónde viven esos borradores ni qué pasa si tu grilla prueba distintos timeframes a la vez (ej. 15m, 1h, 4h).",
+        simpleImpact: "Si dos hilos usan el mismo borrador al mismo tiempo, se pisan los cálculos en plena ejecución y producen señales falsas o un crash fatal (Data Race). Y si la grilla cambia de timeframe (ej. de 1h a 4h) y ese timeframe no estaba pre-cargado, el sweep se frena con error.",
+        simpleSolution: "1) Pre-cargar como 'solo lectura' todos los timeframes que aparezcan en toda la grilla del sweep. 2) Darle a cada uno de los 12 hilos su propio borrador privado reutilizable, que nunca se comparte con otro hilo. 3) Cuando un hilo calcula un indicador compuesto (MACD, Bollinger, Estocástico, ADX), pre-publica las sub-series hermanas en la misma pasada bajo Singleflight (dos hilos jamás calculan el mismo indicador a la vez).",
+        simpleWhy: "Porque al separar lo inmutable (las velas OHLC, que nadie modifica y todos leen tranquilos) de lo mutable (los borradores intermedios de cálculo, uno por hilo), se vuelve físicamente imposible que dos hilos se pisen y además no se crea basura nueva en la RAM.",
+        simpleExample: "Tenés una cuenta de $1.000 USDT barriendo tf_fast = [\"15m\", \"1h\", \"4h\"] en 12 hilos:\n• Hilo 1 calcula MACD(12,26,9) en 1h escribiendo en SU borrador privado.\n• Hilo 2 calcula Bollinger(20,2.0) en 1h al mismo tiempo escribiendo en SU propio borrador privado.\n• Ambos leen las mismas velas 1h sin copiar nada y sin pisarse.",
+        problem: `En §3.4 se propone que en un cache miss de FeatureCache, el worker calcule el indicador fuera del mutex usando "buffers OHLC de solo lectura compartidos por TF (SharedDataset.OHLC(tf))".
+Sin embargo, al contrastar contra pkg/indicators/feature_store.go:
+1) MACDInto, BollingerBandsInto, StochasticInto y ADXInto exigen 2 slices mutables de trabajo (scratch1 y scratch2 de longitud len(close)). Si esos scratch viven en SharedDataset, 2 goroutines calculando MACD(12,26,9) y MACD(8,21,5) en el mismo TF provocan DATA RACE inmediata bajo go test -race. Si se pasa nil, alocan decenas de MB temporales en el heap.
+2) Si la grilla barre un parámetro de tipo timeframe (ej. tf_fast: ["15m", "1h", "4h"]), ActiveTFs cambia por celda. Si SharedDataset solo resamplea los TFs del default de la plantilla, los workers fallan o deben resamplear concurrentemente.`,
+        badCode: `// PELIGRO EN §3.4 SI SE COMPARTE SCRATCH O FALTA TF:
+// Worker 1 calcula MACD(12, 26, 9) en 1h -> escribe en shared.Scratch1["1h"]
+// Worker 2 calcula BBands(20, 2.0) en 1h -> escribe en shared.Scratch1["1h"]
+// -> FATAL: DATA RACE en slice float64!`,
+        solution: `1) En SharedDataset guardar ÚNICAMENTE slices Read-Only inmutables ([]domain.Candle y High/Low/Close []float64) para la UNIÓN de todos los Timeframes posibles de toda la grilla (recolectados en PlanSweep).
+2) Cada Worker (1..12) posee su propio struct privado workerScratch{s1, s2 []float64} que crece con ensureFloatBuf y se pasa a MACDInto/BBandsInto/StochasticInto/ADXInto: 0 data races y 0 allocs temporales.`,
+        goodCode: `// En cada Worker privado (goroutine local, sin compartir):
+type workerScratch struct {
+    s1 []float64
+    s2 []float64
+}
+// En SharedDataset (100% Read-Only para todos los TFs posibles de la grilla):
+type SharedTFData struct {
+    Candles []domain.Candle
+    High    []float64 // inmutable
+    Low     []float64 // inmutable
+    Close   []float64 // inmutable
+}`,
+        options: [
+          { key: "REC", label: "Aplicar Recomendada (Worker Scratch privado + Unión de TFs en SharedDataset)", desc: "Garantiza 0 data races en MACD/BB/Stoch/ADX y soporte completo para barrido de timeframes." },
+          { key: "ALT", label: "Alocar scratch temporal en cada miss de FeatureCache", desc: "Evita el data race pero genera alocaciones extra en el heap en cada cache miss." }
+        ]
+      },
+      {
+        id: "C2",
+        severity: "CRITICAL",
+        severityLabel: "CRÍTICO · OBLIGATORIO",
+        axis: "CONCURRENCY",
+        axisLabel: "1. Concurrencia y Memoria",
+        title: "C2. Contaminación de Estado entre Corridas en TradingLoop.Reset() y Falta de HistoricalClock.Reset()",
+        files: "internal/engine/loop/loop.go:12-55 · internal/engine/clock/clock.go:11-41",
+        simpleProblem: "Para ir rápido sin gastar 42 MB por corrida, cada hilo recicla su mismo simulador (TradingLoop) entre miles de combinaciones seguidas. El diseño decía de resetear solo la billetera (Ledger) y el historial de equity (Sampler), pero olvidaba limpiar la posición abierta, las órdenes pendientes, el cursor de funding y el reloj multi-timeframe (HistoricalClock).",
+        simpleImpact: "Si la combinación #1 terminó el último minuto con una posición comprada abierta (o con una señal pendiente de entrar), la combinación #2 arrancaría en el minuto 1 ¡ya comprada con la posición fantasma anterior y con el reloj trabado al final del período!",
+        simpleSolution: "Agregar un Reset() completo también en HistoricalClock y vaciar absolutamente todas las variables internas de TradingLoop (posición actual, precio pico, próximo TP, flags pendientes, cursor de funding, contador de órdenes, DrawdownTracker y Venue).",
+        simpleWhy: "Porque deja el simulador reciclado en un estado 100% idéntico al de un simulador recién creado desde cero, pero reutilizando la misma memoria ya reservada (0 basura para el Garbage Collector).",
+        simpleExample: "Cuenta de $1.000 USDT:\n• Estrategia #1 (2020→2021) llega al 31/12/2020 comprada en BTC con $1.000 USDT y un Stop Loss en $18.000.\n• Sin C2: al reciclar el hilo para la Estrategia #2, esta arranca el 01/01/2020 ya comprada con esa posición vieja y sin revisar si la vela rompió $18.000.\n• Con C2: Estrategia #2 arranca limpia con $1.000 USDT disponibles y CurrentPos.IsOpen = false.",
+        problem: `En §3.3 punto 3 (línea 286) se especifica que TradingLoop.Reset(cfg, tfCandles, fundingEvents) "reutiliza tl.Ledger (Reset) y tl.Sampler (Reset)".
+Pero inspeccionando internal/engine/loop/loop.go (líneas 12-27) y clock.go:
+1) Si la corrida anterior del worker terminó con una posición abierta al cierre (OpenAtEnd == true, CurrentPos.IsOpen == true) o con pendingEntry/pendingExit == true en la última vela, y Reset() no limpia CurrentPos, peakPosPrice, nextTPStageIdx, pendingEntry, pendingExit, fundingCursor, orderSeq, DDTracker y Venue.Spec, ¡la siguiente corrida del worker hereda la posición abierta y el cursor de funding de la celda anterior!
+2) Además, internal/engine/clock/clock.go NO figura en la lista de archivos de B2 y HistoricalClock no tiene método Reset(): si no se reinician closedBarIdx[i] = -1 y nextCloseTs[i], el reloj queda clavado al final de la ventana previa.`,
+        badCode: `// Si TradingLoop.Reset() solo resetea Ledger y Sampler:
+// Corrida #1 termina con CurrentPos.IsOpen = true y fundingCursor = 540.
+// Corrida #2 arranca en t=0 ¡con la posición de la Corrida #1 abierta y sin cobrar funding!`,
+        solution: `1) Agregar func (hc *HistoricalClock) Reset(activeTFs []domain.Timeframe, tfCandles [][]domain.Candle) en internal/engine/clock/clock.go reutilizando la capacidad de los slices internos (tfDurMs, closedBarIdx, nextCloseTs) y reiniciando closedBarIdx[i] = -1.
+2) En TradingLoop.Reset(...) limpiar exhaustivamente TODOS los campos de estado: CurrentPos = venue.Position{}, peakPosPrice = 0, nextTPStageIdx = 0, pendingEntry = false, pendingExit = false, fundingCursor = 0, orderSeq = 0, Venue.Spec = cfg.Instrument, Venue.PessimisticMode = cfg.PessimisticMode, DDTracker.Reset(cfg.InitialCapital), Ledger.Reset(...) y Sampler.Reset(...).`,
+        goodCode: `func (tl *TradingLoop) Reset(cfg LoopConfig, tfCandles [][]domain.Candle, fundingEvents []domain.FundingEvent) {
+    tl.Cfg = cfg
+    tl.Clock.Reset(cfg.ActiveTFs, tfCandles)
+    tl.Venue.Spec = cfg.Instrument
+    tl.Venue.PessimisticMode = cfg.PessimisticMode
+    tl.Ledger.Reset(cfg.Symbol, cfg.InitialCapital)
+    tl.DDTracker.Reset(cfg.InitialCapital)
+    tl.Sampler.Reset(cfg.SampleInterval)
+    tl.FundingEvents = fundingEvents
+    tl.fundingCursor = 0
+    tl.CurrentPos = venue.Position{}
+    tl.peakPosPrice = 0
+    tl.nextTPStageIdx = 0
+    tl.pendingEntry = false
+    tl.pendingExit = false
+    tl.orderSeq = 0
+}`,
+        options: [
+          { key: "REC", label: "Aplicar Recomendada (Reset exhaustivo en TradingLoop + HistoricalClock.Reset en B2)", desc: "100% aislamiento entre corridas del mismo worker y 0 allocs." },
+          { key: "ALT", label: "Recrear HistoricalClock en cada Reset()", desc: "Limpia TradingLoop pero hace 3 pequeñas alocaciones por corrida en NewHistoricalClock." }
+        ]
+      },
+      {
+        id: "C3",
+        severity: "CRITICAL",
+        severityLabel: "CRÍTICO · OBLIGATORIO",
+        axis: "WFO",
+        axisLabel: "3. Causalidad WFO / Concurrencia",
+        title: "C3. Colisión de FeatureCache entre Folds de Walk-Forward y Alineación MTF de LoadStartMs (Head Drop D5)",
+        files: "internal/sweeper/cache.go (§3.4) · internal/sweeper/split.go (§3.3) · internal/storage/resample.go:151",
+        simpleProblem: "La caché de indicadores (FeatureCache) anotaba el resultado bajo una clave como 'EMA 21 en 4h', pero NO anotaba a qué fechas (Fold) pertenecían esos precios. Además, si el warmup de un fold empezaba a una hora impar (ej. 01:00 UTC), el resampleador tiraba a la basura la primera vela de 4h (regla Head Drop).",
+        simpleImpact: "Al pasar del Fold 1 (2020–2021) al Fold 2 (2021–2022), el Fold 2 encontraba 'EMA 21 en 4h' ya guardada en caché y usaba los valores del 2020–2021 sobre precios del 2021–2022 (corrupción total). Y al tirar la primera vela del TF mayor, el warmup quedaba recortado.",
+        simpleSolution: "Correr un tramo (WindowSlice) a la vez poniendo el bucle de folds AFUERA y todas las estrategias ADENTRO, vaciar la caché (cache.Clear()) al cambiar de tramo, y alinear el arranque del warmup hacia atrás al inicio de la vela más grande activa (FloorToCoarsestBucket).",
+        simpleWhy: "Porque dentro de un mismo fold TODAS las combinaciones de parámetros comparten la misma caché y ahorran 99% de cálculo; y al pasar al siguiente fold, limpiarla evita mezclar fechas distintas y libera toda la cuota de RAM (512/1024 MiB) para el fold activo.",
+        simpleExample: "Walk-Forward Rolling con 500 combos de parámetros:\n1. Se carga Fold 1 (2020–2021 + warmup alineado a 00:00Z). Los 12 hilos corren las 500 variantes compartiendo FeatureCache al 100%.\n2. Terminan las 500 variantes -> cache.Clear().\n3. Se carga Fold 2 (2021–2022 + su warmup alineado) con caché limpia, sin pisarse con Fold 1.",
+        problem: `Dos fisuras críticas al combinar Walk-Forward (ROLLING / ANCHORED) con FeatureCache y Resample:
+1) En §3.4 (línea 307), FeatureKey solo tiene (Timeframe, Kind, Period, ...), ¡NO incluye el tramo temporal ni FoldIndex! En ROLLING, el Fold 1 (2020..2021) y el Fold 2 (2021..2022) tienen distintas velas. Si FeatureCache no se vacía entre WindowSlices (o si no incluye LoadStartMs/EndMs en FeatureKey), el Fold 2 recibe por Cache Hit los []float64 del Fold 1 (corrupción total de precios y causalidad).
+2) En internal/storage/resample.go:151, Resample aplica Head Drop (D5) si base[0].Timestamp != targetTF.BucketStart(base[0].Timestamp). Si en BuildWindows (§3.3) LoadStartMs = EvalStartMs - warmupMs no se alinea con FloorToCoarsestBucket, se pierde la primera vela del TF mayor.`,
+        badCode: `// En §3.4:
+type FeatureKey struct {
+    Timeframe domain.Timeframe
+    Kind      indicators.IndicatorKind
+    Period    int // <- ¡Sin ventana/fold! Fold 2 lee la EMA calculada sobre las velas del Fold 1!
+}`,
+        solution: `1) Ejecutar el bucle del Sweeper en orden WindowSlice-Afuera / Celdas-Adentro y llamar a FeatureCache.Clear() al cambiar de WindowSlice (o incluir LoadStartMs y EndMs en FeatureKey).
+2) Al construir cada WindowSlice (o al fatiar Base1m), alinear LoadStartMs = domain.FloorToCoarsestBucket(EvalStartMs.Add(-warmupMs), allActiveTFs...) tal como hace storage.LoadFrames.`,
+        goodCode: `// 1. En BuildWindows / preparación del tramo:
+rawLoadStart := evalStartMs.Add(-warmupMs)
+slice.LoadStartMs = domain.FloorToCoarsestBucket(rawLoadStart, allActiveTFs...)
+
+// 2. Al iterar cada WindowSlice en RunSweep:
+cache.Clear() // invalida series del tramo anterior antes de correr las celdas en el nuevo tramo`,
+        options: [
+          { key: "REC", label: "Aplicar Recomendada (WindowSlice-Outer + cache.Clear() + FloorToCoarsestBucket)", desc: "Máximo cache hit por tramo, cero colisión entre folds y sin pérdida por Head Drop D5." },
+          { key: "ALT", label: "Agregar LoadStartMs y EndMs dentro de FeatureKey sin limpiar caché", desc: "Seguro contra colisiones, pero retiene en el LRU series de folds viejos que ya no se volverán a usar." }
+        ]
+      },
+      {
+        id: "C4",
+        severity: "CRITICAL",
+        severityLabel: "CRÍTICO · OBLIGATORIO",
+        axis: "WFO",
+        axisLabel: "3. Causalidad WFO y Acuerdo D5",
+        title: "C4. Omisión de StartMs/EndMs al llamar a LoadAndResolveProfile: Desactiva ResolveInstrumentSpecForWindow (Acuerdo D5)",
+        files: "internal/config/resolver.go:257-309 · config/system/instruments.yaml:85-117",
+        simpleProblem: "El catálogo instruments.yaml guarda las reglas históricas de Binance (como el mínimo en USDT por orden). Si no le pasamos las fechas exactas del sweep (StartMs y EndMs) al cargar el perfil, el código actual agarra automáticamente la regla de HOY (la última) en lugar de la vigente en el año que estás testeando.",
+        simpleImpact: "Si testeás una estrategia en perpetuos de BTC entre 2020 y 2023 con órdenes chicas (ej. DCA de $50 USDT), el sistema te aplicaría la regla nueva de nov-2023 (mínimo $100 USDT) y frenaría órdenes que en el 2020 sí eran válidas en Binance (look-ahead de reglas del exchange).",
+        simpleSolution: "Calcular primero la ventana temporal completa del sweep y pasarle explícitamente [minLoadStart, maxEnd] a LoadAndResolveProfile antes de abrir la base de datos.",
+        simpleWhy: "Porque activar ResolveInstrumentSpecForWindow con las fechas reales elige el tramo histórico correcto de Binance para esa época y además te frena con error claro si tu backtest cruza justo un cambio de tick_size, lot_size o min_notional (Acuerdo D5).",
+        simpleExample: "Cuenta de $1.000 USDT operando usdm_perp/BTCUSDT entre 2020-01 y 2023-10 con tamaño al 5% ($50 USDT por orden):\n• Sin C4 (StartMs=0): toma el tramo post 2023-11 (min_notional = $100) -> rechaza o falla.\n• Con C4 ([2020-01..2023-10]): toma el tramo histórico 2019-09..2023-11 (min_notional = $5) -> opera fiel a la realidad.",
+        problem: `En internal/config/resolver.go:270, si LoadAndResolveProfile(opts) se invoca con StartMs == 0 && EndMs == 0, ResolveInstrumentSpecForWindow devuelve directamente el ÚLTIMO tramo abierto en instruments.yaml sin validar la ventana.
+Mirá config/system/instruments.yaml (líneas 85-117): para usdm_perp/BTCUSDT hay dos tramos:
+- [2019-09-08 .. 2023-11-01): min_notional = "5"
+- [2023-11-01 .. nil):        min_notional = "100"
+En FASE_3_RESEARCH_DISENO.md nunca se especifica pasar StartMs y EndMs de la ventana del sweep en LoadOptions. Si se deja en 0:
+1) Aplica el min_notional del futuro (100 USDT en lugar de 5 USDT) sobre un backtest de 2020-2023 (Look-Ahead de reglas de instrumento).
+2) No detecta si la ventana del sweep empieza antes de valid_from (2019-09-08) o si cruza un cambio de tick_size/lot_size/min_notional (Acuerdo D5).`,
+        badCode: `// Si LoadSweepConfig / PlanSweep llama:
+prof, err := config.LoadAndResolveProfile(config.LoadOptions{
+    ActiveProfileOverride: sweep.ProfileRef.Value,
+    // StartMs: 0, EndMs: 0 -> ¡Usa el tramo 2023-11-01 (min_notional=100) para datos de 2020!
+})`,
+        solution: `En LoadSweepContext / PlanSweep (antes de abrir market.db), calcular primero los WindowSlices (BuildWindows) y pasar explícitamente StartMs = min(LoadStartMs) y EndMs = window.EndMs en config.LoadOptions al invocar LoadAndResolveProfile. Así ResolveInstrumentSpecForWindow valida cobertura e invariancia D5 sobre todo el rango del sweep.`,
+        goodCode: `// En PlanSweep / LoadSweepContext:
+minLoadStart := folds[0].LoadStartMs // incluye warmup alineado
+maxEnd       := sweepCfg.Window.End.Ms
+prof, err := config.LoadAndResolveProfile(config.LoadOptions{
+    CallerUserID:          opts.CallerUserID,
+    ActiveProfileOverride: sweepCfg.ProfileRef.Value,
+    ConfigDirOverride:     opts.ConfigDirOverride,
+    StartMs:               minLoadStart,
+    EndMs:                 maxEnd,
+})`,
+        options: [
+          { key: "REC", label: "Aplicar Recomendada (Pasar [minLoadStart, maxEnd] a LoadAndResolveProfile)", desc: "Cumple Acuerdo D5 y selecciona el tramo histórico exacto de instruments.yaml sin look-ahead." },
+          { key: "ALT", label: "Resolver InstrumentSpec por separado para cada WindowSlice", desc: "Permite que distintos folds usen distintos tramos si hubiera cambio entre folds." }
+        ]
+      },
+      {
+        id: "C5",
+        severity: "CRITICAL",
+        severityLabel: "CRÍTICO · OBLIGATORIO",
+        axis: "METRICS",
+        axisLabel: "2. Punto Fijo 1e-8 vs Float en Métricas",
+        title: "C5. Bug Contable en ExtractTradeCycles: Doble Resta de Funding en Cascada y Fallo con Entradas DCA",
+        files: "internal/engine/ledger/journal.go:153-168 · internal/research/metrics/trades.go (§3.6)",
+        simpleProblem: "Para armar estadísticas de cada operación (Profit Factor, WinRate, Expectancy), el evaluador reconstruye cuánto ganaste en bruto al cerrar restando lo que tenías bloqueado al abrir. Pero el diseño olvidó que cuando estás 100% invertido (AvailableCash = $0), el Ledger descuenta el funding negativo directo del margen bloqueado (LockedMargin) — y en DCA el margen bloqueado también sube en mitad del trade.",
+        simpleImpact: "Si pagaste $5 de funding estando 100% adentro, la fórmula del plan interpreta que esos $5 menos en el margen fueron pérdida de precio (-$5 en GrossPnL) y después vuelve a restar los -$5 en FundingCashflow: ¡te descuenta el funding DOS VECES en las estadísticas de trades!",
+        simpleSolution: "1) Actualizar el registro del último margen bloqueado (prevLocked = e.LockedMargin) después de CADA movimiento del libro diario (funciona exacto tanto con AvailableCash > 0 como con AvailableCash == 0 o mixto, y con recompras DCA). 2) Snapshot al cierre del período (Close-At-Fold-End): si al terminar el período queda una posición abierta (holdeando), se le saca una foto al precio de la última vela descontando fee de salida y se incluye con OpenAtEnd = true para que ProfitFactor, WinRate y Expectancy reflejen lo que iba rindiendo hasta ese momento.",
+        simpleWhy: "Porque al medir cuánto margen se liberó en el cierre comparando contra el renglón inmediatamente anterior (y no contra el inicio del trade), los descuentos de funding o agregados DCA ya quedan reflejados y la suma de los trades coincide al satoshi con el Ledger real.",
+        simpleExample: "Cuenta de $1.000 USDT con sizing_rate = \"1.00\" (cash libre = $0, margen bloqueado = $1.000):\n• Te cobran -$5 de funding -> journal.go baja tu margen bloqueado a $995.\n• Cerrás al mismo precio de entrada (ganancia de precio = $0) -> te devuelven $995.\n• Bug actual: calcula GrossPnL = -$5 y suma Funding = -$5 -> reporta NetPnL = -$10 (¡inventó $5 de pérdida!).\n• Con C5: GrossPnL = $0, Funding = -$5 -> NetPnL = -$5 exacto.",
+        problem: `En §3.6 (línea 486), el plan deduce el GrossPnL de cada cierre parcial/total en SettleClose con la fórmula:
+effPnL = e.AmountDelta + (e.LockedMargin - prevLocked)
+Pero mirá internal/engine/ledger/journal.go (líneas 162-167): en SettleFunding, cuando AvailableCash == 0 (que ocurre SIEMPRE que SizingRate == 1.00, como en prof_00000001.yaml), un pago de funding negativo se resta directamente de l.LockedMargin (cascada AvailableCash -> LockedMargin).
+Si ExtractTradeCycles no actualiza prevLocked = e.LockedMargin en EventFundingSettled (y en ampliaciones DCA donde AmountDelta < 0 con prevLocked > 0):
+1) Cuando cierra el trade en SettleClose, (e.LockedMargin - prevLocked) incluye la caída de LockedMargin causada por el funding como si fuera pérdida de precio (GrossPnL), y ADEMÁS suma FundingCashflow en NetPnL -> ¡el funding se resta DOS VECES!
+2) Si hubo una recompra DCA (LockMargin con prevLocked > 0), no actualizar prevLocked hace que el margen del DCA se reste del GrossPnL.`,
+        badCode: `// En §3.6 actual:
+// 1. LockMargin inicial: prevLocked = 1000 USDT, AvailableCash = 0.
+// 2. EventFundingSettled (-5 USDT): journal.go rebaja LockedMargin a 995 USDT.
+//    Pero si prevLocked sigue en 1000 USDT:
+// 3. SettleClose a breakeven (effPnL real = 0): AmountDelta = 995, LockedMargin = 0.
+//    Fórmula §3.6: effPnL = 995 + (0 - 1000) = -5 USDT (¡falso!)
+//    NetPnL = GrossPnL (-5) + Funding (-5) = -10 USDT -> ¡Perdió 5 satoshis de la nada!`,
+        solution: `En ExtractTradeCycles, actualizar prevLocked = e.LockedMargin en CADA asiento procesado (incluyendo EventFundingSettled y recompras DCA con AmountDelta < 0). Así, en SettleClose, marginReleased = prevLocked - e.LockedMargin y effPnL = e.AmountDelta - marginReleased es 100% exacto al satoshi, cumpliéndose siempre que sum(TradeCycle.NetPnL) == Ledger.NetPnL().`,
+        goodCode: `// Regla exacta O(N) en ExtractTradeCycles:
+for _, e := range entries {
+    switch e.EventType {
+    case ledger.EventOrderFilled, ledger.EventLiquidation:
+        if e.AmountDelta < 0 { // LockMargin (apertura inicial o ampliación DCA)
+            if !inCycle { inCycle = true; cur = TradeCycle{EntryTime: e.Timestamp} }
+            cur.NetFeesBNB = cur.NetFeesBNB.Add(e.FeeAccrued)
+            if e.LockedMargin > cur.LockedPeak { cur.LockedPeak = e.LockedMargin }
+        } else if inCycle { // SettleClose (parcial, total o liquidación donde AmountDelta >= 0)
+            marginReleased := prevLocked.Sub(e.LockedMargin)
+            effPnL := e.AmountDelta.Sub(marginReleased)
+            cur.GrossPnL = cur.GrossPnL.Add(effPnL)
+            cur.NetFeesBNB = cur.NetFeesBNB.Add(e.FeeAccrued)
+            cur.ExitReason = e.ReasonCode
+            if e.LockedMargin > 0 { cur.PartialCloses++ }
+        }
+    case ledger.EventFundingSettled:
+        if inCycle { cur.FundingCashflow = cur.FundingCashflow.Add(e.AmountDelta) }
+    }
+    prevLocked = e.LockedMargin // <- CRÍTICO: sincronizar SIEMPRE tras cada evento
+    if inCycle && e.LockedMargin == 0 { /* cerrar y emitir ciclo */ }
+}`,
+        options: [
+          { key: "REC", label: "Aplicar Recomendada (Actualizar prevLocked en cada asiento + soporte DCA)", desc: "Garantiza identidad algebraica bit a bit: sum(TradeCycle.NetPnL) == Ledger.NetPnL()." }
+        ]
+      },
+      {
+        id: "C6",
+        severity: "CRITICAL",
+        severityLabel: "CRÍTICO · OBLIGATORIO",
+        axis: "METRICS",
+        axisLabel: "2. Punto Fijo 1e-8 vs Float en Métricas",
+        title: "C6. Explosión de json.Marshal por math.Inf/NaN, Inconsistencia de Fees en DrawdownTracker y Borde de Día UTC",
+        files: "internal/research/metrics/metrics.go (§3.6) · internal/engine/loop/loop.go:139,259",
+        simpleProblem: "Hay 3 trampas numéricas al pasar los resultados del Ledger a métricas y archivos:\n1) Si una celda tiene 0 trades perdedores o 0 drawdown, el diseño devolvía +Infinito (math.Inf(1)), pero Go NO puede escribir +Infinito en JSON.\n2) El medidor de caída máxima intra-vela (DrawdownTracker) medía el saldo bruto sin descontar las comisiones acumuladas en BNB.\n3) La vela de las 23:59 cierra exactamente a las 00:00:00Z del día siguiente; dividir esa hora por 24h la metía en el día calendario equivocado.",
+        simpleImpact: "Con que 1 sola de tus 1.000 combinaciones gane todos sus trades (0 perdedores), el comando cmd/sweep run explota al final intentando guardar el archivo JSON y perdés toda la corrida. Además el MaxDD intra-vela quedaba levemente optimista frente a la curva neta y los retornos diarios se corrían de fecha.",
+        simpleSolution: "1) Regularización Bayesiana / Piso Teórico (Acuerdo_C6_v3, Variante 6B) + techo JSON MaxMetricRatio = 999.9999: Calmar con DD_floor = 0.01 (1%), ProfitFactor y Payoff con Loss_prior = 0.005 * InitialCapital (0.5%), Sortino y Sharpe con sigma_floor = 0.002 diario (0.2%). 2) Separar los 5 perfiles con umbral unificado < 10 trades: LOW_FREQ_HOLDING (ExposurePct >= 0.50) vs SNIPER_LOW_FREQ (ExposurePct < 0.50), ASYMMETRIC_TREND, BALANCED e INACTIVE. 3) Restar AccruedFeesNetUSDT en DrawdownTracker y usar (ts - 1) / DayInMs para el cierre diario UTC.",
+        simpleWhy: "Porque JSON estándar de Go solo admite números finitos (y además la mediana de mesetas funciona limpio sin infinitos); descontar los fees unifica ambos MaxDD al centavo; y restar 1 ms asegura que el cierre de las 23:59→00:00Z pertenezca al día que acaba de cerrar.",
+        simpleExample: "Cuenta de $1.000 USDT en un sweep de 500 combos:\n• La celda #312 hace 2 trades ganadores (+$80, -$1.60 de fees, 0 perdedores).\n• Sin C6: ProfitFactor = +Inf -> json.Marshal falla con 'unsupported value: +Inf' y aborta todo.\n• Con C6: ProfitFactor = 999.9999, DDTracker incluye el -$1.60 de fees y el JSON se exporta limpio.",
+        problem: `Tres fisuras en la frontera entre punto fijo 1e-8 y float64 en §3.6:
+1) En §3.6 líneas 447, 464 y 499 se especifica retornar math.Inf(1) en ProfitFactor (cuando GrossLoss == 0), Calmar (cuando EffectiveMaxDD == 0) y Sortino (cuando DownsideDev == 0). ¡En Go, encoding/json.Marshal falla con "json: unsupported value: +Inf" (o NaN) si cualquier float64 de RunMetrics contiene Inf o NaN! Basta 1 celda con 1 trade ganador y 0 perdedores para que cmd/sweep run falle al exportar el JSON. Además, si FinalNetEquity <= 0 (liquidación + fees), math.Pow y math.Log en CAGR/TimingExcess dan NaN.
+2) En loop.go, DrawdownTracker se alimenta con AvailableCash + LockedMargin + unrealizedPnL SIN restar AccruedFeesNetUSDT, mientras que EquitySampler (NetEquity) SÍ resta AccruedFeesNetUSDT.
+3) La vela 1m de las 23:59Z tiene currentMinuteEndTs = 00:00:00Z del día siguiente; si se agrupa por ts.Raw() / DayInMs en vez de (ts.Raw() - 1) / DayInMs, el cierre diario UTC de las 00:00Z cae en el día equivocado.`,
+        badCode: `// En §3.6 actual:
+if grossLoss == 0 && grossWin > 0 {
+    m.ProfitFactor = math.Inf(1) // -> ¡ROMPE json.Marshal(report) en cmd/sweep run!
+}
+// Y si FinalNetEquity <= 0:
+m.TimingExcess = math.Log(finalNet / initCap) // -> math.Log(<=0) = NaN / -Inf!`,
+        solution: `1) Prohibir math.NaN() y math.Inf() en RunMetrics: cuando el denominador es 0 y el numerador > 0 (en ProfitFactor, Sortino, Calmar, Payoff), acotar al techo constante MaxMetricRatio = 999.9999 (y 0.0 si numerador <= 0). Si FinalNetEquity <= 0, fijar CAGR = -1.0 y piso eps = 1e-9 para log().
+2) En TradingLoop, descontar AccruedFeesNetUSDT también al actualizar DDTracker (o en un helper netEquityAtPrice) para que MaxDDIntraVela y MaxDDCurva midan siempre la misma magnitud neta.
+3) Agrupar muestras diarias UTC con bucketDay = (sample.Timestamp.Raw() - 1) / DayInMs.`,
+        goodCode: `// 1. Cota finita determinista (JSON-safe y Plateau-safe):
+const MaxMetricRatio = 999.9999
+func safeRatio(num, den float64) float64 {
+    if math.IsNaN(num) || math.IsNaN(den) || num <= 0 { return 0 }
+    if den <= 1e-12 { return MaxMetricRatio }
+    r := num / den
+    if r > MaxMetricRatio { return MaxMetricRatio }
+    return r
+}
+// 2. Bucket diario UTC exacto para cierres en 00:00:00Z:
+dayIdx := (sample.Timestamp.Raw() - 1) / (24 * 60 * domain.MinuteInMs)`,
+        options: [
+          { key: "REC", label: "Aplicar Recomendada (Cota finita JSON-safe + DDTracker neto + (ts-1)/DayInMs)", desc: "Evita panics/errores en json.Marshal, alinea DrawdownTracker con NetEquity y corrige el borde 00:00Z." },
+          { key: "ALT", label: "Mantener +Inf en memoria y escribir un MarshalJSON custom", desc: "Evita el error de JSON pero obliga a manejar +Inf manualmente en la mediana vecinal de EvaluatePlateau." }
+        ]
+      },
+      {
+        id: "C7",
+        severity: "IMPORTANT",
+        severityLabel: "IMPORTANTE · RECOMENDADO",
+        axis: "WFO",
+        axisLabel: "3. Causalidad WFO / Mesetas",
+        title: "C7. Hueco de Especificación: Cómo se Rankean las Mesetas en Walk-Forward Multi-Fold (IS vs OOS)",
+        files: "internal/sweeper/split.go (§3.3) · internal/research/plateau/plateau.go (§3.7)",
+        simpleProblem: "En Walk-Forward corrés varios tramos de entrenamiento (IS_0, IS_1, IS_2...) y varios de validación ciega (OOS_0, OOS_1, OOS_2...). Sin embargo, el documento no deja escrito qué métricas usa el buscador de mesetas para elegir a los parámetros ganadores.",
+        simpleImpact: "Si quien programa ese módulo promedia IS + OOS (o mira OOS) para elegir la meseta ganadora, estaría eligiendo parámetros espiando los datos de validación del futuro. El backtest daría hermoso en papel y se caería en vivo.",
+        simpleSolution: "1) Dividir el bloque histórico In-Sample (IS, ej. 2017–2022) en períodos consecutivos (P1, P2... Pk) y clasificar cada período como BULL, BEAR o LATERAL según qué hizo el activo (BuyAndHoldCAGR). 2) En la Tabla 1 (sweep_cells / cells.csv), asignar a cada celda columnas fijas para Bull (Score, CAGR, MaxDD, Rank), Bear y Lateral, además de la Tabla 2 (sweep_cell_periods / folds.csv) con el detalle período por período para cruzar un Bull contra otros Bull. 3) Reservar los períodos posteriores (OOS) para validar al final las candidatas elegidas de IS.",
+        simpleWhy: "Porque mantiene una muralla estricta entre 'elegir parámetros' (solo con datos de entrenamiento IS) y 'evaluar la verdad' (OOS ciego), que es toda la razón de ser del Walk-Forward.",
+        simpleExample: "Walk-Forward Rolling con $1.000 USDT en 3 folds:\n• Paso 1: el algoritmo mira SOLO IS_0, IS_1 e IS_2 y elige la meseta ganadora (ej. EMA 13/50).\n• Paso 2: recién ahí el reporte muestra cómo rindió EMA 13/50 en OOS_0 (Bull), OOS_1 (Bear) y OOS_2 (Lateral) sin re-elegir.",
+        problem: `En §3.3 BuildWindows genera múltiples tramos (ej. IS_0, OOS_0, IS_1, OOS_1 en ROLLING/ANCHORED, o IS_0, OOS_0 en FIXED_SPLIT).
+Pero en §3.7 PlateauCandidate tiene un único campo Metrics (RunMetrics) y un único CenterScore.
+No está definido cómo se conectan los múltiples folds con EvaluatePlateau:
+- Si alguien calcula EvaluatePlateau usando el promedio de IS + OOS o eligiendo la meseta sobre OOS, comete Look-Ahead / Data Snooping directo sobre Out-Of-Sample (violando Invariante 1 y el propósito de WFO).`,
+        badCode: `// Ambigüedad actual entre §3.3 y §3.7:
+// ¿PlateauCandidate.Metrics es del Fold 0, del promedio IS+OOS, o solo de IS?`,
+        solution: `Especificar explícitamente en §3.7 y §3.8:
+1) La detección y ranking de mesetas (EvaluatePlateau) se ejecuta EXCLUSIVAMENTE sobre las métricas de los tramos In-Sample (IS): en FIXED_SPLIT sobre IS_0; en ROLLING/ANCHORED usando para cada celda la mediana (o media) de su TargetMetric a través de todos los tramos IS_k.
+2) Los tramos Out-of-Sample (OOS_k) jamás participan en la elección de la meseta: para cada meseta ganadora en IS, el reporte JSON/CSV adjunta su desempeño ciego en cada OOS_k y el resumen agregado por régimen (BULL, BEAR, LATERAL).`,
+        goodCode: `type CellSweepResult struct {
+    Cell         GridCell
+    ISMetrics    []metrics.RunMetrics            // 1 por cada fold IS_k
+    OOSMetrics   []metrics.RunMetrics            // 1 por cada fold OOS_k (validación ciega)
+    ISMedianScore float64                        // alimenta EvaluatePlateau (0 look-ahead a OOS)
+    OOSByRegime  map[metrics.MarketRegime]RegimeSummary
+}`,
+        options: [
+          { key: "REC", label: "Aplicar Recomendada (Selección de Meseta 100% en IS + Validación ciega en OOS y por Régimen)", desc: "Respeta estrictamente la causalidad In-Sample -> Out-of-Sample en los 3 modos WFO." },
+          { key: "ALT", label: "Ejecutar EvaluatePlateau por separado en cada fold IS_k", desc: "Elige una meseta ganadora distinta en cada fold k y la evalúa en su OOS_k inmediato." }
+        ]
+      },
+      {
+        id: "C8",
+        severity: "IMPORTANT",
+        severityLabel: "IMPORTANTE · RECOMENDADO",
+        axis: "PLATEAU",
+        axisLabel: "4. Detección de Mesetas y Determinismo",
+        title: "C8. Ambigüedad en Vecinas Podadas por Constraints, Ejes Booleanos y TradesHash con Posición Abierta al Cierre",
+        files: "internal/research/plateau/plateau.go (§3.7) · internal/research/metrics/trades.go (§3.6)",
+        simpleProblem: "El detector de mesetas tiene 3 zonas grises:\n1) Si una celda vecina no existe porque se podó con un filtro lógico (ej. ema_fast >= ema_slow), el texto dice dos cosas opuestas sobre cómo contarla.\n2) TradesHash (la huella para saber si un parámetro cambió los trades) solo miraba trades CERRADOS: si una estrategia compró y siguió abierta hasta el final (OpenAtEnd=true), su huella salía vacía igual que no haber operado nunca.\n3) Un parámetro verdadero/falso (bool) no es numérico continuo.",
+        simpleImpact: "Podría castigar injustamente buenos parámetros cercanos a la frontera de constraints, o creer que un parámetro que movió la fecha de entrada de una estrategia Buy & Hold condicional 'no hizo nada' (eje inerte) y borrar sus vecinas.",
+        simpleSolution: "1) CERO DESCARTE IN-RUN: Guardar el 100% de las combinaciones probadas en data/research.db (SQLite) y en CSV/JSON para poder entrenar Regresión Lineal, Regresión Logística, KNN y hacer queries SQL sin sesgo de supervivencia. 2) Opción 8B en Vecinos: las celdas [X] tachadas por filtro no cuentan como errores; cada celda guarda su ExistingNeighbors, NeighborCoverage (ej. 3/4 = 0.75) y su PenalizedPlateauScore = NeighborhoodMedian * (0.5 + 0.5 * NeighborCoverage). 3) Calcular TradesHash sobre todos los asientos reales del Ledger (incluyendo entradas abiertas al cierre) y tratar ejes bool como categóricos.",
+        simpleWhy: "Porque toda entrada abierta queda registrada como asiento real en el Ledger (aunque no haya cerrado) diferenciando fechas distintas; y evaluar la estabilidad solo sobre celdas válidas evita penalizar fronteras lógicas.",
+        simpleExample: "Estrategia lenta con $1.000 USDT:\n• Celda A compra BTC el 2020-04 y sigue abierta hasta 2023-10 (0 cerrados, OpenAtEnd=true).\n• Celda B compra BTC el 2021-07 y sigue abierta hasta 2023-10 (0 cerrados, OpenAtEnd=true).\n• Antes: ambas tenían TradesHash vacío y parecían clones.\n• Con C8: el asiento de compra de 2020-04 y el de 2021-07 dan hashes distintos.",
+        problem: `Tres casos borde en el algoritmo de mesetas (§3.7):
+1) En §3.7 punto 4 (línea 564) dice: "(si alguna vecina fue podada por constraints/filters, no cuenta como válida o se evalúa sobre las existentes en la grilla)". Esas dos frases son opuestas: si una celda cercana a la diagonal $ema_fast < $ema_slow tiene 1 vecina prohibida por la restricción lógica, contarla dentro de TotalCounting como fallida castiga toda la frontera; en cambio, excluir las celdas podadas de TotalCounting (exigiendo TotalCounting >= 1 cuando hay ejes activos) es matemáticamente limpio.
+2) En §3.6 (línea 490), TradesHash solo serializa los TradeCycle cerrados. Si una estrategia de baja frecuencia (Buy & Hold condicional) abre 1 posición y queda abierta al final (OpenAtEnd == true, 0 ciclos cerrados), su TradesHash sería el SHA-256 vacío, idéntico al de una celda inactiva (0 trades), haciendo que DetectInertAxes marque erróneamente el eje como inerte.
+3) Si un eje de la grilla es de tipo bool, no es un eje continuo: no debe mezclarse como vecino de suavidad con ±1 paso.`,
+        badCode: `// Si TradesHash solo mira ciclos cerrados ([]TradeCycle):
+// Celda A: compró BTC en 2020-03 y sigue abierta al final (OpenAtEnd=true, TotalTrades=0) -> Hash vacío
+// Celda B: compró BTC en 2021-08 y sigue abierta al final (OpenAtEnd=true, TotalTrades=0) -> Hash vacío
+// -> DetectInertAxes cree que ambas hicieron exactamente los mismos trades!`,
+        solution: `1) En TradesHash, además de los TradeCycles cerrados, incluir en el hash los asientos de apertura/DCA/funding de cualquier posición que haya quedado abierta al cierre (o hashear todos los JournalEntry contables > SequenceID 1).
+2) En EvaluatePlateau, TotalCounting cuenta únicamente las vecinas ortogonales (±1) que existen en la grilla válida (no podadas por constraints/filters). Si hay ejes activos pero TotalCounting == 0 (celda huérfana), PassedPlateau = false.
+3) Los ejes de tipo bool no se consideran ejes continuos de vecindad.`,
+        goodCode: `// En TradesHash: hashear todos los eventos contables reales del Ledger (SequenceID > 1):
+// Incluye aperturas, cierres parciales, cierres totales y posiciones que siguen abiertas al final!
+for _, e := range entries[1:] {
+    fmt.Fprintf(h, "%d|%d|%d|%d|%d|%d;", e.Timestamp, e.AmountDelta, e.LockedMargin, e.FeeAccrued, e.EventType, e.ReasonCode)
+}`,
+        options: [
+          { key: "REC", label: "Aplicar Recomendada (TradesHash sobre asientos reales + vecinas existentes no podadas)", desc: "Distingue estrategias OpenAtEnd y define sin ambigüedad el conteo en bordes de constraints." },
+          { key: "ALT", label: "Penalizar vecinas podadas por constraints como vecinas fallidas (score = 0)", desc: "Más conservador lejos de la diagonal de restricciones, pero rechaza bordes válidos." }
+        ]
+      },
+      {
+        id: "M1",
+        severity: "MINOR",
+        severityLabel: "MENOR · REGLAS DEL REPO",
+        axis: "DAG",
+        axisLabel: "5. DAG de Paquetes y Reglas del Repo",
+        title: "M1. Sincronizar Paquetes Stdlib de Fase 3 en .ai/rules/human/dependencias.md (Protocolo Append-Only)",
+        files: ".ai/rules/human/dependencias.md · .ai/rules/compiled/dependencias.json",
+        simpleProblem: "El código de Fase 3 usa 5 paquetes propios de Go (container/list, sync/atomic, encoding/csv, flag, sort) que todavía no están anotados en nuestro diccionario oficial dependencias.md.",
+        simpleImpact: "No rompe el programa ni la plata, pero incumple la regla interna del repo que exige dejar anotado todo paquete nuevo antes de importarlo.",
+        simpleSolution: "Agregarlos en modo Append-Only en .ai/rules/human/dependencias.md como primer paso del Bloque B1 y recompilar las reglas.",
+        simpleWhy: "Porque mantiene sincronizadas las reglas que leen todos los agentes de IA y garantiza que nadie meta librerías externas pesadas por error.",
+        simpleExample: "Antes de programar la caché LRU con container/list en Bloque B1, se agrega esa línea en dependencias.md y se ejecuta skill-manage-rules.",
+        problem: `El diseño de Fase 3 utiliza paquetes de la librería estándar de Go 1.23 como "container/list" y "sync/atomic" (en internal/sweeper/cache.go), "encoding/csv" y "flag" (en cmd/sweep/main.go), y "sort" (en plateau.go).
+Según .ai/rules/human/dependencias.md (línea 15), cualquier paquete no listado en la tabla canónica debe registrarse primero mediante el protocolo Append-Only.`,
+        badCode: `// Hoy en .ai/rules/human/dependencias.md:
+// "Concurrencia y Control": solo lista "context", "sync" (falta "sync/atomic", "container/list", "encoding/csv", "flag", "sort").`,
+        solution: `Incluir como primer paso del Bloque B1 la actualización Append-Only de .ai/rules/human/dependencias.md (y su compilado JSON con skill-manage-rules) registrando los paquetes stdlib puros: "container/list", "sync/atomic", "encoding/csv", "flag", "sort".`,
+        goodCode: `// En .ai/rules/human/dependencias.md (Sección 1 / Append-Only):
+// - "container/list", "sync/atomic", "sort", "encoding/csv", "flag" (stdlib Go 1.23, 0 CGO).`,
+        options: [
+          { key: "REC", label: "Aplicar Recomendada (Registrar stdlib en dependencias.md en Bloque B1)", desc: "Cumple 100% la regla de gobierno de dependencias del repositorio." },
+          { key: "SKIP", label: "Omitir cambio en dependencias.md", desc: "Dejar dependencias.md como está." }
+        ]
+      },
+      {
+        id: "M2",
+        severity: "MINOR",
+        severityLabel: "MENOR · DETERMINISMO",
+        axis: "PLATEAU",
+        axisLabel: "4. Detección de Mesetas y Determinismo",
+        title: "M2. Ordenamiento Canónico de Listas Explícitas (!!seq) y Recolección Indexada por LinearIndex en el Pool",
+        files: "internal/sweeper/grid.go (§3.2) · internal/sweeper/pool.go (§3.8)",
+        simpleProblem: "Si en el archivo YAML ponés una lista desordenada como ema_slow: [100, 21, 50], el diseño no aclaraba que había que ordenarla antes de armar la grilla. Además, como los 12 hilos terminan a distinta velocidad, hay que fijar el orden en que guardan los resultados.",
+        simpleImpact: "Sin ordenar la lista, el buscador de mesetas creería que el vecino inmediato de 21 es 100 en lugar de 50. Y sin índice fijo de escritura, el CSV/JSON podría salir desordenado según qué hilo termine antes.",
+        simpleSolution: "Ordenar de menor a mayor (y quitar duplicados) toda lista explícita al cargar el sweep, y que cada hilo guarde su resultado directo en results[LinearIndex].",
+        simpleWhy: "Porque ±1 paso siempre apuntará al valor vecino numérico real y correr con 1 hilo o 12 hilos dará un archivo CSV/JSON byte a byte idéntico sin necesidad de locks.",
+        simpleExample: "Escribís en tu YAML ema_slow: [100, 21, 50]:\n• Sin M2: vecinos de 21 = [100, 50].\n• Con M2: se ordena a [21, 50, 100] -> los vecinos de 50 son 21 y 100, y cada corrida escribe en su casillero fijo.",
+        problem: `1) En §3.1 se permite declarar un parámetro como lista explícita (ej. ema_slow: [100, 21, 50] o tf_fast: ["4h", "15m", "1h"]). Si ExpandedAxis no ordena ascendentemente ni deduplica los valores de las listas explícitas, la vecindad ortogonal (±1 índice en Coords) no representará valores contiguos reales.
+2) En el Worker Pool concurrente (12 goroutines), las corridas terminan en orden arbitrario. Conviene explicitar en pool.go que el slice de salida se prealoca y escribe directamente en results[job.LinearIndex] (sin lock y 100% determinista).`,
+        badCode: `// Si el usuario escribe en el YAML:
+// ema_slow: [100, 21, 50]
+// Sin ordenar ExpandedAxis.Values, los vecinos de 21 serían 100 y 50 en vez de [21, 50, 100]!`,
+        solution: `1) Al expandir cada eje en grid.go, ordenar ascendentemente y deduplicar sus valores (int por IntVal, decimal/rate por FixedRaw, timeframe por DurationMs()).
+2) En RunSweep (pool.go), prealocar out := make([]CellResult, len(validCells)) y que cada worker escriba en out[cell.LinearIndex], garantizando determinismo total sin mutex ni sort post-pool.`,
+        goodCode: `// En RunSweep (pool.go):
+results := make([]CellResult, len(validCells))
+// Cada worker procesa job y asigna directo en su slot único:
+results[job.Cell.LinearIndex] = res // 0 locks, 0 contención, orden 100% determinista`,
+        options: [
+          { key: "REC", label: "Aplicar Recomendada (Ordenar/deduplicar ejes + escritura directa en results[LinearIndex])", desc: "Garantiza vecindad coherente y orden de salida idéntico con 1 o 12 hilos." },
+          { key: "SKIP", label: "Mantener el orden literal de la lista YAML", desc: "Solo ordenar al recolectar resultados del pool." }
+        ]
+      },
+      {
+        id: "M3",
+        severity: "MINOR",
+        severityLabel: "MENOR · TESORERÍA BNB",
+        axis: "METRICS",
+        axisLabel: "2. Punto Fijo 1e-8 vs Float en Métricas",
+        title: "M3. Alcance de ConciliateBNB Post-Corrida en Sweeps Masivos y Derivación de GrossFeeUSDT sin inflar JournalEntry",
+        files: "internal/engine/treasury/bnb.go:28 · internal/engine/ledger/journal.go:19",
+        simpleProblem: "Cada asiento contable (JournalEntry) ocupa exactamente 64 bytes (el tamaño justo de 1 línea de caché del procesador) y guarda solo la comisión neta con descuento BNB, no la comisión bruta que pide la función ConciliateBNB.",
+        simpleImpact: "Si alguien agranda JournalEntry para guardar ahí también la comisión bruta, rompe los 64 bytes, consume más RAM y vuelve más lentos todos los sweeps; y correr ConciliateBNB en las 10.000 combinaciones frena el pool al divino botón (porque NetEquity ya descuenta las comisiones).",
+        simpleSolution: "Dejar JournalEntry intacto en 64 bytes y reconstruir la comisión bruta con aritmética exacta (MulDiv) únicamente cuando se quiera correr ConciliateBNB sobre las mesetas ganadoras.",
+        simpleWhy: "Porque con el factor de descuento BNB (feePayFactorBps) se recupera la comisión bruta exacta al satoshi desde la neta sin ocupar 1 byte extra en el hot-path.",
+        simpleExample: "Cuenta de $1.000 USDT con descuento BNB de 25% (feePayFactorBps = 7500):\n• El asiento guarda FeeAccrued = $0.75 (en 64 bytes).\n• Si al final auditamos esa meseta con ConciliateBNB, se recupera exacto: $0.75 * 10000 / 7500 = $1.00.",
+        problem: `En §1 (D4) y en el árbol de archivos (línea 82) se menciona "ConciliateBNB post-corrida".
+Pero al revisar internal/engine/treasury/bnb.go y journal.go:
+1) JournalEntry (64 bytes exactos) guarda FeeAccrued = netFee, pero no guarda grossFee por asiento.
+2) ConciliateBNB requiere []treasury.FeeRecord y las velas de BNBUSDT. En el diseño no se aclara que NetEquity ya descuenta AccruedFeesNetUSDT minuto a minuto, ni cómo se construye []FeeRecord si se invoca ConciliateBNB sobre las celdas ganadoras.`,
+        badCode: `// JournalEntry tiene 64 bytes exactos (1 cache line L1):
+// Agregar GrossFee domain.Amount a JournalEntry lo subiría a 72 bytes, rompiendo la alineación de 64B!`,
+        solution: `Aclarar en §3.6 / §3.8 que JournalEntry se mantiene intacto en 64 bytes: cuando se requiera construir []treasury.FeeRecord post-corrida a partir de Ledger.Entries (para auditar las mesetas ganadoras si están cargadas las velas BNBUSDT), GrossFeeUSDT se reconstruye exactamente con domain.MulDiv(e.FeeAccrued.Raw(), domain.BpsScale, feePayFactorBps), sin tocar los 64 bytes de JournalEntry ni frenar las 10.000 celdas del pool.`,
+        goodCode: `// Reconstrucción O(N) post-corrida sin tocar los 64 bytes de JournalEntry:
+grossFee := domain.AmountFromRaw(domain.MulDiv(entry.FeeAccrued.Raw(), domain.BpsScale, inst.FeePayFactorBps))`,
+        options: [
+          { key: "REC", label: "Aplicar Recomendada (Derivar GrossFee por MulDiv post-corrida manteniendo JournalEntry en 64B)", desc: "Preserva 1 cache line (64B) en Ledger y habilita ConciliateBNB post-sweep sin costo en el pool." },
+          { key: "SKIP", label: "Omitir ConciliateBNB en el Sweeper (dejarlo solo para Backtest individual / Live)", desc: "Simplifica pool.go ya que NetEquity ya descuenta AccruedFeesNetUSDT." }
+        ]
+      },
+      {
+        id: "M4",
+        severity: "MINOR",
+        severityLabel: "MENOR · FÓRMULA DSR",
+        axis: "METRICS",
+        axisLabel: "2. Punto Fijo 1e-8 vs Float en Métricas",
+        title: "M4. Especificar el Cálculo en 2 Pasos de DeflatedSharpe (DSR) al Finalizar el Pool",
+        files: "internal/research/metrics/metrics.go (§3.6) · internal/sweeper/pool.go",
+        simpleProblem: "El Deflated Sharpe Ratio (DSR) mide si un buen Sharpe fue suerte por haber probado cientos de combinaciones o alpha real. Para calcularlo hace falta saber la variabilidad de los Sharpes de TODAS las combinaciones del sweep — dato que un hilo individual no conoce cuando recién termina la celda #1.",
+        simpleImpact: "Si se intenta calcular dentro de cada worker aislado, falta la varianza del resto de la grilla y daría un número incompleto o habría que bloquear hilos.",
+        simpleSolution: "Calcularlo en un paso final rapidísimo (en microsegundos) en pool.go una vez que los 12 hilos terminaron todas las M celdas válidas.",
+        simpleWhy: "Porque recién al cerrar el pool están todos los Sharpe Ratios juntos en results[], permitiendo aplicar la fórmula original de Bailey & López de Prado con math.Erfc de la stdlib.",
+        simpleExample: "Sweep de 1.000 combinaciones:\n• Durante el pool cada hilo guarda su Sharpe, Skewness y Kurtosis.\n• Al terminar las 1.000 corridas, un bucle final de <1 ms calcula la varianza transversal de los 1.000 Sharpes y asigna el DeflatedSharpe real a cada celda.",
+        problem: `En §3.6 (línea 471) RunMetrics incluye DeflatedSharpe float64 (Bailey & López de Prado).
+Sin embargo, un worker que termina la celda #1 no puede calcular DeflatedSharpe en ese instante porque el umbral esperado E[max SR] depende de la media y desviación estándar de los Sharpe Ratios a través de TODAS las N celdas válidas del sweep (además del skewness y kurtosis de los retornos diarios de cada celda).`,
+        badCode: `// Dentro del worker individual:
+// No conoce la varianza transversal Var(SR_1 .. SR_M) de las demás celdas que siguen corriendo.`,
+        solution: `Especificar en §3.6 que durante la corrida de cada worker se guardan el Skewness y Kurtosis muestral de los retornos diarios (o se calcula DSR en un paso final O(M) en pool.go una vez recolectadas las M celdas válidas, usando la varianza transversal de los Sharpes de la grilla y la CDF normal estándar math.Erfc).`,
+        goodCode: `// Al finalizar el pool sobre las M celdas válidas:
+// 1. Calcular media y std transversal de Sharpe sobre las M celdas.
+// 2. Calcular SR* (Expected Maximum Sharpe para M ensayos vía aproximación Euler-Mascheroni).
+// 3. Para cada celda, evaluar PSR(SR*) = 0.5 * math.Erfc(-z / math.Sqrt2) en [0, 1].`,
+        options: [
+          { key: "REC", label: "Aplicar Recomendada (Cálculo DSR en post-procesamiento O(M) con math.Erfc)", desc: "Matemáticamente fiel a Bailey & López de Prado y sin acoplar los workers entre sí." },
+          { key: "SKIP", label: "Usar aproximación unitaria de varianza (Var(SR)=1) por celda", desc: "Más simple (se calcula dentro del worker), aunque menos preciso." }
+        ]
+      },
+      {
+        id: "M5",
+        severity: "MINOR",
+        severityLabel: "MENOR · VALIDACIÓN CI",
+        axis: "DAG",
+        axisLabel: "5. DAG de Paquetes y Reglas del Repo",
+        title: "M5. Incluir explícitamente cmd/ en el comando check_docstrings.py del Bloque B4",
+        files: ".agents/skills/skill-go-docstrings/scripts/check_docstrings.py:270 · FASE_3_RESEARCH_DISENO.md:578",
+        simpleProblem: "El comando de verificación final del Bloque B4 llama a check_docstrings.py --all, pero ese script con --all revisa solamente las carpetas pkg/ e internal/ y se saltea cmd/ (donde vive el CLI nuevo cmd/sweep/main.go).",
+        simpleImpact: "Si queda algún símbolo público sin docstring estilo V3 en cmd/sweep, la auditoría automática final no lo detectaría.",
+        simpleSolution: "Cambiar el comando del Bloque B4 en FASE_3_RESEARCH_DISENO.md a check_docstrings.py --all cmd.",
+        simpleWhy: "Porque el script acepta rutas extra además de --all, auditando pkg/, internal/ y cmd/ en una sola pasada.",
+        simpleExample: "Al cerrar la Fase 3 en Bloque B4, Python audita todo pkg/, internal/ y también cmd/sweep/main.go antes del commit.",
+        problem: `En el comando de validación del Bloque B4 (línea 578) se ejecuta:
+check_docstrings.py --all
+Pero inspeccionando check_docstrings.py (línea 270), el flag --all solo audita ["pkg", "internal"] e ignora el directorio "cmd" donde vive cmd/sweep/main.go.`,
+        badCode: `# En check_docstrings.py línea 270:
+if args.all:
+    files.extend(collect_go_files(["pkg", "internal"])) # <- no incluye "cmd"`,
+        solution: `En la tabla del Bloque B4 de FASE_3_RESEARCH_DISENO.md, invocar check_docstrings.py --all cmd para auditar también cmd/sweep/main.go.`,
+        goodCode: `z_legacy_python\\.venv\\Scripts\\python.exe .agents\\skills\\skill-go-docstrings\\scripts\\check_docstrings.py --all cmd`,
+        options: [
+          { key: "REC", label: "Aplicar Recomendada (Pasar --all cmd en el comando de B4)", desc: "Asegura auditoría GoDoc V3 completa en pkg/, internal/ y cmd/." },
+          { key: "SKIP", label: "Dejar solo --all", desc: "Solo audita pkg/ e internal/." }
+        ]
+      }
+    ];
+
+    const STORAGE_KEY = 'sr_aurum_auditoria_fase3_v2';
+    const DOUBT_KEY = 'DONT_UNDERSTAND';
+    const PENDING_KEY = 'PENDING';
+    const TAB_SUMMARY_V2 = 'SUMMARY_V2';
+    const TAB_PLAN_REVIEW = 'PLAN_REVIEW';
+
+    const state = {
+      activeTab: TAB_SUMMARY_V2,
+      severityFilter: 'ALL',
+      statusFilter: 'ALL',
+      axisFilter: 'ALL',
+      modalScope: 'BATCH',
+      decisions: {},
+      checked: {},
+      notes: {}
+    };
+
+    function initDefaultState() {
+      FINDINGS.forEach(f => {
+        state.decisions[f.id] = f.options[0].key;
+        state.checked[f.id] = true;
+        state.notes[f.id] = "";
+      });
+    }
+
+    function loadSavedState() {
+      initDefaultState();
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (!raw) return;
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') {
+          if (typeof parsed.activeTab === 'string') {
+            const validTab = parsed.activeTab === TAB_SUMMARY_V2 ||
+                             parsed.activeTab === TAB_PLAN_REVIEW ||
+                             FINDINGS.some(f => f.id === parsed.activeTab);
+            state.activeTab = validTab ? parsed.activeTab : TAB_SUMMARY_V2;
+          }
+          FINDINGS.forEach(f => {
+            if (parsed.decisions && typeof parsed.decisions[f.id] === 'string') {
+              state.decisions[f.id] = parsed.decisions[f.id];
+            }
+            if (parsed.checked && typeof parsed.checked[f.id] === 'boolean') {
+              state.checked[f.id] = parsed.checked[f.id];
+            }
+            if (parsed.notes && typeof parsed.notes[f.id] === 'string') {
+              state.notes[f.id] = parsed.notes[f.id];
+            }
+          });
+        }
+      } catch (_) {}
+    }
+
+    function saveState() {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify({
+          activeTab: state.activeTab,
+          decisions: state.decisions,
+          checked: state.checked,
+          notes: state.notes
+        }));
+      } catch (_) {}
+    }
+
+    loadSavedState();
+
+    function escapeHtml(s) {
+      if (!s) return "";
+      return String(s)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    function getBadgeClass(sev) {
+      if (sev === "CRITICAL") return "badge-crit";
+      if (sev === "IMPORTANT") return "badge-imp";
+      return "badge-min";
+    }
+
+    function getNavIdClass(sev) {
+      if (sev === "CRITICAL") return "nav-id-crit";
+      if (sev === "IMPORTANT") return "nav-id-imp";
+      return "nav-id-min";
+    }
+
+    function getCardClass(sev) {
+      if (sev === "CRITICAL") return "crit";
+      if (sev === "IMPORTANT") return "imp";
+      return "min";
+    }
+
+    function getShortTitle(f) {
+      return f.title.replace(/^C\d+\.|^M\d+\./, '').trim();
+    }
+
+    function getStatusInfo(f) {
+      const key = state.decisions[f.id] || PENDING_KEY;
+      if (key === PENDING_KEY) {
+        return { key, isPending: true, isDoubt: false, badgeCls: 'badge-pending', badgeText: '⏳ Pendiente', dot: '⏳', dotCls: 'text-muted' };
+      }
+      if (key === DOUBT_KEY) {
+        return { key, isPending: false, isDoubt: true, badgeCls: 'badge-doubt', badgeText: '❓ No entiendo', dot: '❓', dotCls: 'text-amber' };
+      }
+      const opt = f.options.find(o => o.key === key) || f.options[0];
+      return {
+        key: opt.key,
+        opt,
+        isPending: false,
+        isDoubt: false,
+        badgeCls: 'badge-ok',
+        badgeText: `${opt.key}: ${opt.label.split('(')[0].trim()}`,
+        dot: `✓ ${opt.key}`,
+        dotCls: 'text-emerald'
+      };
+    }
+
+    function switchTab(tabId, scrollId) {
+      state.activeTab = tabId;
+      saveState();
+      renderAll();
+      if (scrollId) {
+        setTimeout(() => {
+          const el = document.getElementById(scrollId);
+          if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }, 30);
+      } else {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+    }
+
+    function setSeverityFilter(sev) {
+      state.severityFilter = sev;
+      renderTabViewport();
+    }
+
+    function setStatusFilter(st) {
+      state.statusFilter = st;
+      renderTabViewport();
+    }
+
+    function setAxisFilter(axis) {
+      state.axisFilter = axis;
+      renderTabViewport();
+    }
+
+    function selectFindingOption(findingId, optKey) {
+      state.decisions[findingId] = optKey;
+      state.checked[findingId] = (optKey !== PENDING_KEY);
+      saveState();
+      renderAll();
+    }
+
+    function toggleChecked(findingId, ev) {
+      if (ev) ev.stopPropagation();
+      state.checked[findingId] = !state.checked[findingId];
+      saveState();
+      renderAll();
+    }
+
+    function selectCheckedByFilter(mode) {
+      FINDINGS.forEach(f => {
+        const key = state.decisions[f.id] || PENDING_KEY;
+        if (mode === 'ALL') state.checked[f.id] = true;
+        else if (mode === 'NONE') state.checked[f.id] = false;
+        else if (mode === 'NON_PENDING') state.checked[f.id] = (key !== PENDING_KEY);
+      });
+      saveState();
+      renderAll();
+    }
+
+    function updateFindingNote(findingId, val) {
+      state.notes[findingId] = val;
+      saveState();
+    }
+
+    function applyAllRecommended() {
+      FINDINGS.forEach(f => {
+        state.decisions[f.id] = f.options[0].key;
+        state.checked[f.id] = true;
+      });
+      saveState();
+      renderAll();
+    }
+
+    function resetAllToPending() {
+      initDefaultState();
+      saveState();
+      renderAll();
+    }
+
+    function copyTextWithFeedback(text, btn, okLabel) {
+      const finish = () => {
+        if (!btn) return;
+        const old = btn.innerHTML;
+        btn.innerHTML = okLabel || "✅ ¡Copiado!";
+        setTimeout(() => { btn.innerHTML = old; }, 2000);
+      };
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(finish).catch(() => {
+          fallbackCopyText(text);
+          finish();
+        });
+      } else {
+        fallbackCopyText(text);
+        finish();
+      }
+    }
+
+    function fallbackCopyText(text) {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.left = '-9999px';
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand('copy'); } catch (_) {}
+      document.body.removeChild(ta);
+    }
+
+    function formatSingleFindingText(f) {
+      const info = getStatusInfo(f);
+      const shortTitle = getShortTitle(f);
+      const note = (state.notes[f.id] || "").trim();
+      const noteSuffix = note ? `\n- **Mi consulta / nota:** ${note}` : '';
+
+      if (info.isDoubt) {
+        return `Sobre **${f.id}** (*${shortTitle}*) de la Auditoría de \`docs/fases/FASE_3_RESEARCH_DISENO.md\`:\n- **Estado:** ❓ **No entiendo esta decisión.** Por favor explicamela de forma simple (qué pasa exactamente si no se cambia, un ejemplo concreto y por qué conviene la solución propuesta) antes de decidir si aplicarla.${noteSuffix}`;
+      }
+      if (info.isPending) {
+        return `Sobre **${f.id}** (*${shortTitle}*) de la Auditoría de \`docs/fases/FASE_3_RESEARCH_DISENO.md\`:\n- **Estado:** ⏳ Todavía no decidí; quiero consultarte puntualmente sobre este punto.${noteSuffix}`;
+      }
+      return `Sobre **${f.id}** (*${shortTitle}*) de la Auditoría de \`docs/fases/FASE_3_RESEARCH_DISENO.md\`:\n- **Decisión:** **[${info.opt.key}]** ${info.opt.label}${noteSuffix}`;
+    }
+
+    function copySingleFinding(findingId, btn, ev) {
+      if (ev) ev.stopPropagation();
+      const f = FINDINGS.find(item => item.id === findingId);
+      if (!f) return;
+      copyTextWithFeedback(formatSingleFindingText(f), btn, "✅ ¡Copiado!");
+    }
+
+    function getScopedFindings(scope) {
+      if (scope === 'ALL') return FINDINGS;
+      if (scope === 'DOUBTS') return FINDINGS.filter(f => state.decisions[f.id] === DOUBT_KEY);
+      if (scope === 'NON_PENDING') return FINDINGS.filter(f => state.decisions[f.id] !== PENDING_KEY);
+      return FINDINGS.filter(f => !!state.checked[f.id]);
+    }
+
+    function buildSummaryMarkdown(scope) {
+      const items = getScopedFindings(scope);
+      if (items.length === 0) {
+        if (scope === 'DOUBTS') {
+          return "No hay decisiones marcadas con '❓ No entiendo' en este momento.";
+        }
+        return "No hay decisiones tildadas. Tildá al menos una decisión en la tabla o tarjetas, o usá '📋 Copiar solo [ID]' en la pestaña que quieras consultar.";
+      }
+
+      const decided = items.filter(f => {
+        const k = state.decisions[f.id];
+        return k !== PENDING_KEY && k !== DOUBT_KEY;
+      });
+      const doubts = items.filter(f => state.decisions[f.id] === DOUBT_KEY);
+      const pending = items.filter(f => state.decisions[f.id] === PENDING_KEY);
+
+      const lines = [];
+      lines.push(`Revisión de la Auditoría Adversarial de \`docs/fases/FASE_3_RESEARCH_DISENO.md\` (${items.length} punto(s) seleccionado(s)):`);
+
+      if (decided.length > 0) {
+        lines.push("");
+        lines.push("### Decisiones tomadas (aplicar al diseño)");
+        decided.forEach(f => {
+          const info = getStatusInfo(f);
+          const note = (state.notes[f.id] || "").trim();
+          lines.push(`- **${f.id}** (${getShortTitle(f)}): **[${info.opt.key}]** ${info.opt.label}${note ? ` — *Nota: ${note}*` : ''}`);
+        });
+      }
+
+      if (doubts.length > 0) {
+        lines.push("");
+        lines.push("### Dudas (❓ No entiendo — necesito explicación antes de decidir)");
+        doubts.forEach(f => {
+          const note = (state.notes[f.id] || "").trim();
+          lines.push(`- **${f.id}** (${getShortTitle(f)}): Explicame en términos simples qué problema hay, qué pasa si no se cambia y por qué conviene la solución propuesta.${note ? ` — *Mi duda puntual: ${note}*` : ''}`);
+        });
+      }
+
+      if (pending.length > 0) {
+        lines.push("");
+        lines.push("### En consulta (⏳ Pendientes de decisión)");
+        pending.forEach(f => {
+          const note = (state.notes[f.id] || "").trim();
+          lines.push(`- **${f.id}** (${getShortTitle(f)}): Quiero revisar este punto.${note ? ` — *Nota: ${note}*` : ''}`);
+        });
+      }
+
+      return lines.join("\n");
+    }
+
+    function openSummaryModal(scope) {
+      state.modalScope = scope || 'BATCH';
+      refreshModalContent();
+      document.getElementById('summary-modal').classList.add('open');
+    }
+
+    function setModalScope(scope) {
+      state.modalScope = scope;
+      refreshModalContent();
+    }
+
+    function refreshModalContent() {
+      ['BATCH', 'NON_PENDING', 'DOUBTS', 'ALL'].forEach(s => {
+        const b = document.getElementById('mode-btn-' + s);
+        if (b) b.classList.toggle('active', s === state.modalScope);
+      });
+      document.getElementById('summary-text').textContent = buildSummaryMarkdown(state.modalScope);
+    }
+
+    function closeSummaryModal() {
+      document.getElementById('summary-modal').classList.remove('open');
+    }
+
+    function copyModalSummary() {
+      const txt = buildSummaryMarkdown(state.modalScope);
+      copyTextWithFeedback(txt, document.getElementById('btn-modal-copy'), "✅ ¡Copiado al Portapapeles!");
+    }
+
+    function copySelectedToClipboard() {
+      const btn = document.getElementById('btn-copy');
+      const items = getScopedFindings('BATCH');
+      if (items.length === 0) {
+        const old = btn.innerHTML;
+        btn.innerHTML = "⚠ Tildá al menos 1 decisión";
+        setTimeout(() => { btn.innerHTML = old; }, 2200);
+        return;
+      }
+      copyTextWithFeedback(buildSummaryMarkdown('BATCH'), btn, "✅ ¡Veredicto Copiado!");
+    }
+
+    function copyDoubtsToClipboard() {
+      const btn = document.getElementById('btn-copy-doubts');
+      const items = getScopedFindings('DOUBTS');
+      if (items.length === 0) {
+        const old = btn.innerHTML;
+        btn.innerHTML = "⚠ Sin dudas marcadas";
+        setTimeout(() => { btn.innerHTML = old; }, 2200);
+        return;
+      }
+      copyTextWithFeedback(buildSummaryMarkdown('DOUBTS'), btn, "✅ ¡Dudas Copiadas!");
+    }
+
+    function renderSidebar() {
+      document.getElementById('nav-summary-list').innerHTML = `
+        <button type="button" class="nav-btn ${state.activeTab === TAB_SUMMARY_V2 ? 'active' : ''}" onclick="switchTab('${TAB_SUMMARY_V2}')">
+          <div class="nav-btn-left">
+            <span class="nav-id" style="background:var(--teal-soft); color:var(--teal); border:1px solid rgba(20,184,166,0.4);">RES</span>
+            <span class="nav-title" style="font-weight:700;">Resumen Auditoría</span>
+          </div>
+          <span class="nav-status-dot text-sky">★</span>
+        </button>
+        <button type="button" class="nav-btn ${state.activeTab === TAB_PLAN_REVIEW ? 'active' : ''}" onclick="switchTab('${TAB_PLAN_REVIEW}')">
+          <div class="nav-btn-left">
+            <span class="nav-id" style="background:var(--emerald-soft); color:var(--emerald); border:1px solid rgba(16,185,129,0.4);">PLAN</span>
+            <span class="nav-title" style="font-weight:700;">Review Plan B1..B5</span>
+          </div>
+          <span class="nav-status-dot text-emerald">✓</span>
+        </button>
+      `;
+
+      const renderNavItems = (list) => list.map(f => {
+        const info = getStatusInfo(f);
+        return `
+          <button type="button" class="nav-btn ${state.activeTab === f.id ? 'active' : ''}" onclick="switchTab('${f.id}')" title="${escapeHtml(f.title)}">
+            <div class="nav-btn-left">
+              <span class="nav-id ${getNavIdClass(f.severity)}">${f.id}</span>
+              <span class="nav-title">${escapeHtml(getShortTitle(f))}</span>
+            </div>
+            <span class="nav-status-dot ${info.dotCls}">${escapeHtml(info.dot)}</span>
+          </button>
+        `;
+      }).join('');
+
+      document.getElementById('nav-crit-list').innerHTML = renderNavItems(FINDINGS.filter(f => f.severity !== 'MINOR'));
+      document.getElementById('nav-min-list').innerHTML = renderNavItems(FINDINGS.filter(f => f.severity === 'MINOR'));
+    }
+
+    function renderD1toD5Section() {
+      return `
+        <section class="card">
+          <div class="section-header">
+            <div>
+              <span class="badge badge-ok">Verificación Preliminar</span>
+              <h2 class="section-title" style="margin-top:6px;">¿Contempla el plan lo definido en <code>docs/conclusiones_fase_3.html</code>?</h2>
+              <p class="section-subtitle">
+                <strong>Sí, a nivel declarativo contempla el 100% de los acuerdos D1..D5.</strong> Sin embargo, al cruzar las fórmulas y firmas propuestas contra el código real de Fase 1 y Fase 2 aparecen <strong>8 fisuras críticas/importantes</strong> y <strong>5 ajustes menores</strong> que conviene blindar antes de ejecutar.
+              </p>
+            </div>
+          </div>
+
+          <div class="d-grid">
+            <div class="d-box">
+              <div class="d-box-top">
+                <span>D1 · Grilla YAML &amp; Dry-Run</span>
+                <span class="badge badge-ok">Contemplado</span>
+              </div>
+              <div class="d-box-body">
+                YAML dedicado en <code>config/research/sweeps/</code>, 3 formatos (fijo, lista, rango struct), comillas <code>!!str</code> (D2), filtros exactos 1e-8 y Dry-Run con estimación de RAM.
+              </div>
+              <div class="d-box-note">⚠ Ver C4 (Acuerdo D5 ventana) y M2 (ordenamiento de listas explícitas).</div>
+            </div>
+
+            <div class="d-box">
+              <div class="d-box-top">
+                <span>D2 · Holdout + WFO (2A)</span>
+                <span class="badge badge-ok">Contemplado</span>
+              </div>
+              <div class="d-box-body">
+                <code>holdout.yaml</code> obligatorio, modos <code>FIXED_SPLIT</code>, <code>ROLLING</code> y <code>ANCHORED</code> con Warmup causal previo a <code>EvalStartMs</code> y <code>Ledger</code> limpio por fold.
+              </div>
+              <div class="d-box-note">⚠ Ver C3 (contaminación de caché entre folds) y C7 (agregación IS vs OOS).</div>
+            </div>
+
+            <div class="d-box">
+              <div class="d-box-top">
+                <span>D3 · Pool 12T, LRU y Ledger</span>
+                <span class="badge badge-ok">Contemplado</span>
+              </div>
+              <div class="d-box-body">
+                Zero-Copy, streaming <em>outer-indicators / inner-risk</em>, <code>FeatureCache</code> con Singleflight + LRU por bytes documentado en detalle y <code>InitialLedgerCap = 2048</code>.
+              </div>
+              <div class="d-box-note">⚠ Ver C1 (data race en scratch de MACD/ADX/BB) y C2 (<code>Reset()</code> incompleto en Loop/Clock).</div>
+            </div>
+
+            <div class="d-box">
+              <div class="d-box-top">
+                <span>D4 · Métricas 4A + Régimen VITAL</span>
+                <span class="badge badge-ok">Contemplado</span>
+              </div>
+              <div class="d-box-body">
+                Mismo <code>Ledger</code>, <code>NetEquity</code> descontando fees BNB, ciclos de trade, <code>TimingExcess</code>, <code>DeflatedSharpe</code> y clasificación <code>BULL</code> / <code>BEAR</code> / <code>LATERAL</code>.
+              </div>
+              <div class="d-box-note">⚠ Ver C5 (bug doble resta de funding/DCA en <code>ExtractTradeCycles</code>) y C6 (<code>+Inf/NaN</code> rompe JSON + <code>DDTracker</code> sin fees).</div>
+            </div>
+
+            <div class="d-box">
+              <div class="d-box-top">
+                <span>D5 · Mesetas (5A), Perfiles y CLI</span>
+                <span class="badge badge-ok">Contemplado</span>
+              </div>
+              <div class="d-box-body">
+                Vecindad ortogonal (±1 paso), mediana vecinal, ejes inertes por <code>TradesHash</code>, sin filtro de <code>WinRate</code> ni <code>min_trades: 30</code> rígido, perfiles y CLI <code>cmd/sweep</code>.
+              </div>
+              <div class="d-box-note">⚠ Ver C8 (ambigüedad en vecinas podadas + <code>TradesHash</code> cuando <code>OpenAtEnd=true</code>).</div>
+            </div>
+          </div>
+        </section>
+      `;
+    }
+
+    function getFilteredFindings() {
+      return FINDINGS.filter(f => {
+        if (state.severityFilter === 'CRITICAL' && f.severity === 'MINOR') return false;
+        if (state.severityFilter === 'MINOR' && f.severity !== 'MINOR') return false;
+        if (state.axisFilter !== 'ALL' && f.axis !== state.axisFilter) return false;
+        const key = state.decisions[f.id] || PENDING_KEY;
+        if (state.statusFilter === 'PENDING' && key !== PENDING_KEY) return false;
+        if (state.statusFilter === 'DOUBT' && key !== DOUBT_KEY) return false;
+        if (state.statusFilter === 'DECIDED' && (key === PENDING_KEY || key === DOUBT_KEY)) return false;
+        if (state.statusFilter === 'CHECKED' && !state.checked[f.id]) return false;
+        return true;
+      });
+    }
+
+    function renderFilterBar() {
+      return `
+        <div class="filter-bar">
+          <div class="filter-group">
+            <span style="font-size:12px; font-weight:700; color:var(--text-muted); margin-right:4px;">SEVERIDAD:</span>
+            <button class="filter-btn ${state.severityFilter === 'ALL' ? 'active' : ''}" onclick="setSeverityFilter('ALL')">Todos (13)</button>
+            <button class="filter-btn ${state.severityFilter === 'CRITICAL' ? 'active' : ''}" onclick="setSeverityFilter('CRITICAL')">🔴 Críticos / Importantes (8)</button>
+            <button class="filter-btn ${state.severityFilter === 'MINOR' ? 'active' : ''}" onclick="setSeverityFilter('MINOR')">🟣 Menores / Opcionales (5)</button>
+          </div>
+          <div class="filter-group">
+            <span style="font-size:12px; font-weight:700; color:var(--text-muted); margin-right:4px;">ESTADO:</span>
+            <button class="filter-btn ${state.statusFilter === 'ALL' ? 'active' : ''}" onclick="setStatusFilter('ALL')">Todos</button>
+            <button class="filter-btn ${state.statusFilter === 'PENDING' ? 'active' : ''}" onclick="setStatusFilter('PENDING')">⏳ Pendientes</button>
+            <button class="filter-btn ${state.statusFilter === 'DECIDED' ? 'active' : ''}" onclick="setStatusFilter('DECIDED')">✅ Decididas</button>
+            <button class="filter-btn ${state.statusFilter === 'DOUBT' ? 'active' : ''}" onclick="setStatusFilter('DOUBT')">❓ No entiendo</button>
+            <button class="filter-btn ${state.statusFilter === 'CHECKED' ? 'active' : ''}" onclick="setStatusFilter('CHECKED')">☑ Tildadas</button>
+          </div>
+          <div class="filter-group">
+            <span style="font-size:12px; font-weight:700; color:var(--text-muted); margin-right:4px;">EJE:</span>
+            <button class="filter-btn ${state.axisFilter === 'ALL' ? 'active' : ''}" onclick="setAxisFilter('ALL')">Todos</button>
+            <button class="filter-btn ${state.axisFilter === 'CONCURRENCY' ? 'active' : ''}" onclick="setAxisFilter('CONCURRENCY')">1. Concurrencia / RAM</button>
+            <button class="filter-btn ${state.axisFilter === 'METRICS' ? 'active' : ''}" onclick="setAxisFilter('METRICS')">2. Punto Fijo vs Float / Métricas</button>
+            <button class="filter-btn ${state.axisFilter === 'WFO' ? 'active' : ''}" onclick="setAxisFilter('WFO')">3. Causalidad WFO / D5</button>
+            <button class="filter-btn ${state.axisFilter === 'PLATEAU' ? 'active' : ''}" onclick="setAxisFilter('PLATEAU')">4. Mesetas / Determinismo</button>
+            <button class="filter-btn ${state.axisFilter === 'DAG' ? 'active' : ''}" onclick="setAxisFilter('DAG')">5. DAG y Reglas Repo</button>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderExecTable(list) {
+      const rows = list.length === 0
+        ? `<tr><td colspan="8" style="text-align:center; padding:26px; color:var(--text-muted);">No hay hallazgos que coincidan con los filtros activos.</td></tr>`
+        : list.map(f => {
+          const info = getStatusInfo(f);
+          const isChecked = !!state.checked[f.id];
+
+          return `
+            <tr style="cursor:pointer;" onclick="switchTab('${f.id}')">
+              <td onclick="event.stopPropagation()" style="text-align:center;">
+                <input type="checkbox" ${isChecked ? 'checked' : ''} onchange="toggleChecked('${f.id}', event)" title="Incluir ${f.id} en copia parcial" style="accent-color:var(--primary); width:15px; height:15px; cursor:pointer;" />
+              </td>
+              <td class="mono" style="font-weight:700; color:#fff;">${f.id}</td>
+              <td><span class="badge ${getBadgeClass(f.severity)}">${f.severity === 'CRITICAL' ? 'Crítico' : (f.severity === 'IMPORTANT' ? 'Importante' : 'Menor')}</span></td>
+              <td><span class="badge badge-axis">${escapeHtml(f.axisLabel)}</span></td>
+              <td style="font-weight:600; color:#e2e8f0;">${escapeHtml(getShortTitle(f))}</td>
+              <td style="color:var(--text-muted); font-size:11.5px;"><code>${escapeHtml(f.files.split('·')[0].trim())}</code></td>
+              <td><span class="badge ${info.badgeCls}">${escapeHtml(info.badgeText)}</span></td>
+              <td onclick="event.stopPropagation()">
+                <div style="display:flex; gap:5px;">
+                  <button type="button" class="btn btn-sm btn-primary" onclick="switchTab('${f.id}')" title="Abrir pestaña ${f.id}">Abrir →</button>
+                  <button type="button" class="btn btn-sm" onclick="copySingleFinding('${f.id}', this, event)" title="Copiar únicamente ${f.id}">📋</button>
+                </div>
+              </td>
+            </tr>
+          `;
+        }).join('');
+
+      return `
+        <section class="card">
+          <div class="section-header">
+            <div>
+              <h2 class="section-title">Listado Ejecutivo Numerado de Hallazgos</h2>
+              <p class="section-subtitle">
+                Hacé clic en cualquier fila (o en <strong>Abrir →</strong>) para entrar a la pestaña enfocada de esa decisión, con explicación en criollo + detalle técnico.
+              </p>
+            </div>
+            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+              <button class="btn btn-sm" onclick="selectCheckedByFilter('NON_PENDING')">☑ Tildar Decididas + Dudas</button>
+              <button class="btn btn-sm" onclick="selectCheckedByFilter('ALL')">☑ Tildar Todas</button>
+              <button class="btn btn-sm" onclick="selectCheckedByFilter('NONE')">☐ Limpiar Tildes</button>
+            </div>
+          </div>
+
+          <div class="exec-table-wrap">
+            <table class="exec-table">
+              <thead>
+                <tr>
+                  <th style="width:38px;">Sel</th>
+                  <th>#</th>
+                  <th>Severidad</th>
+                  <th>Eje Auditado</th>
+                  <th>Problema Detectado en <code>FASE_3_RESEARCH_DISENO.md</code></th>
+                  <th>Archivo Clave</th>
+                  <th>Estado / Decisión</th>
+                  <th style="width:125px;">Acción</th>
+                </tr>
+              </thead>
+              <tbody>${rows}</tbody>
+            </table>
+          </div>
+        </section>
+      `;
+    }
+
+    function renderDecisionCard(f, includeCriollo) {
+      const info = getStatusInfo(f);
+      const chosenKey = info.key;
+      const isChecked = !!state.checked[f.id];
+      const notePlaceholder = info.isDoubt
+        ? `¿Qué parte de ${f.id} te genera duda o querés que te explique? (opcional)...`
+        : `Nota opcional para ${f.id} (ej. ajuste adicional o comentario)...`;
+
+      const criolloHtml = includeCriollo ? `
+        <div class="criollo-panel">
+          <div class="criollo-header">
+            <div style="display:flex; align-items:center; gap:8px;">
+              <span class="badge badge-sky">Explicación en Criollo</span>
+              <span style="font-size:13px; font-weight:700; color:#fff;">Lo esencial en 1 minuto antes de entrar al código</span>
+            </div>
+          </div>
+
+          <div class="criollo-grid">
+            <div class="criollo-box c-prob">
+              <div class="criollo-q text-rose">1. ¿Cuál es el problema?</div>
+              <div class="criollo-a" style="white-space:pre-line;">${escapeHtml(f.simpleProblem)}</div>
+            </div>
+            <div class="criollo-box c-impact">
+              <div class="criollo-q text-amber">2. ¿Cómo afecta a tus resultados / al bot?</div>
+              <div class="criollo-a" style="white-space:pre-line;">${escapeHtml(f.simpleImpact)}</div>
+            </div>
+            <div class="criollo-box c-sol">
+              <div class="criollo-q text-emerald">3. ¿Cuál es la solución propuesta?</div>
+              <div class="criollo-a" style="white-space:pre-line;">${escapeHtml(f.simpleSolution)}</div>
+            </div>
+            <div class="criollo-box c-why">
+              <div class="criollo-q text-sky">4. ¿Por qué funciona esa solución?</div>
+              <div class="criollo-a" style="white-space:pre-line;">${escapeHtml(f.simpleWhy)}</div>
+            </div>
+          </div>
+
+          <div class="example-box">
+            <div class="example-title">💡 Ejemplo Concreto (Cuenta / Escenario Real)</div>
+            <div class="example-text">${escapeHtml(f.simpleExample)}</div>
+          </div>
+        </div>
+
+        <div class="tech-divider">Detalle Técnico — Qué genera el problema y Cómo se soluciona</div>
+      ` : '';
+
+      return `
+        <article id="card-${f.id}" class="finding-card ${getCardClass(f.severity)}">
+          <div class="finding-head">
+            <div class="finding-title-wrap">
+              <div class="finding-badges">
+                <span class="badge ${getBadgeClass(f.severity)}">${escapeHtml(f.severityLabel)}</span>
+                <span class="badge badge-axis">${escapeHtml(f.axisLabel)}</span>
+                <span class="badge ${info.badgeCls}">${escapeHtml(info.badgeText)}</span>
+                <span class="mono" style="font-size:11.5px; color:var(--text-muted);">${escapeHtml(f.files)}</span>
+              </div>
+              <h3 class="finding-title">${escapeHtml(f.title)}</h3>
+            </div>
+
+            <div class="card-actions">
+              <label class="check-pill ${isChecked ? 'checked' : ''}" title="Incluir en el botón superior 'Copiar Veredicto'">
+                <input type="checkbox" ${isChecked ? 'checked' : ''} onchange="toggleChecked('${f.id}', event)" />
+                <span>Incluir en lote</span>
+              </label>
+              <button type="button" class="btn btn-sm btn-primary" onclick="copySingleFinding('${f.id}', this, event)" title="Copiar veredicto o consulta únicamente de ${f.id}">
+                📋 Copiar solo ${f.id}
+              </button>
+            </div>
+          </div>
+
+          <div class="finding-body">
+            ${criolloHtml}
+
+            <div class="grid-2">
+              <div class="subbox subbox-danger">
+                <div class="subbox-label text-rose">🔍 Qué genera el problema (Detalle Técnico)</div>
+                <p style="font-size:13px; white-space:pre-line;">${escapeHtml(f.problem)}</p>
+                <pre>${escapeHtml(f.badCode)}</pre>
+              </div>
+
+              <div class="subbox subbox-success">
+                <div class="subbox-label text-emerald">🛠 Cómo se soluciona (Implementación Go)</div>
+                <p style="font-size:13px; white-space:pre-line;">${escapeHtml(f.solution)}</p>
+                <pre>${escapeHtml(f.goodCode)}</pre>
+              </div>
+            </div>
+
+            <div class="decision-strip">
+              <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px;">
+                <span class="subbox-label text-indigo">⚡ Tu Decisión para ${f.id} (elegí una opción, marcá duda, o dejalo pendiente):</span>
+                ${chosenKey !== PENDING_KEY ? `<button type="button" class="btn btn-sm" onclick="selectFindingOption('${f.id}', '${PENDING_KEY}')">↺ Dejar Pendiente</button>` : ''}
+              </div>
+              <div class="decision-options">
+                ${f.options.map(o => `
+                  <button type="button" class="opt-card ${chosenKey === o.key ? 'selected' : ''}" onclick="selectFindingOption('${f.id}', '${o.key}')">
+                    <div class="opt-card-head">
+                      <span>${escapeHtml(o.label)}</span>
+                      ${chosenKey === o.key ? '<span class="text-emerald">● Elegida</span>' : ''}
+                    </div>
+                    <div class="opt-card-desc">${escapeHtml(o.desc)}</div>
+                  </button>
+                `).join('')}
+                <button type="button" class="opt-card opt-doubt ${chosenKey === DOUBT_KEY ? 'selected-doubt' : ''}" onclick="selectFindingOption('${f.id}', '${DOUBT_KEY}')">
+                  <div class="opt-card-head">
+                    <span>❓ No entiendo esta decisión / Explicame mejor</span>
+                    ${chosenKey === DOUBT_KEY ? '<span class="text-amber">● Marcada</span>' : ''}
+                  </div>
+                  <div class="opt-card-desc">Pedir aclaración en el chat con un ejemplo simple antes de decidir si aplicarla.</div>
+                </button>
+              </div>
+              <input
+                type="text"
+                class="note-input"
+                placeholder="${escapeHtml(notePlaceholder)}"
+                value="${escapeHtml(state.notes[f.id] || '')}"
+                oninput="updateFindingNote('${f.id}', this.value)"
+              />
+            </div>
+          </div>
+        </article>
+      `;
+    }
+
+    function renderPlanReviewSection() {
+      return `
+        <section class="card" style="border-color: rgba(16, 185, 129, 0.45);">
+          <div class="section-header">
+            <div>
+              <span class="badge badge-ok">Plan Consolidado Fase 3 · B1..B5</span>
+              <h2 class="section-title" style="margin-top:6px;">Review Completa: ¿Qué presenta <code>FASE_3_RESEARCH_DISENO.md</code> tras los ajustes?</h2>
+              <p class="section-subtitle">
+                Resumen integral en criollo de cómo funciona de punta a punta el Sweeper, cómo se guardan los datos en <code>data/research.db</code> + CSV/JSON sin descartar nada, y qué construye cada uno de los 5 bloques (<code>B1..B5</code>).
+              </p>
+            </div>
+          </div>
+
+          <div class="grid-2" style="margin-bottom:16px;">
+            <div class="subbox subbox-success">
+              <div class="subbox-label text-emerald">1. Flujo de Períodos IS (2017–2022) por Clima y OOS Final (C7)</div>
+              <p style="font-size:13px; line-height:1.55;">
+                • <strong>Períodos In-Sample (<code>IS_PERIODS</code>):</strong> El rango de entrenamiento (ej. 2017 a 2022) se divide en períodos consecutivos (<code>P1_IS, P2_IS... Pk_IS</code>). Cada período arranca con su calentamiento previo (alineado con <code>FloorToCoarsestBucket</code>) y con <code>InitialCapital</code> limpio en <code>EvalStartMs</code>.<br>
+                • <strong>Etiqueta Automática de Clima:</strong> En cada período se mide el <code>BuyAndHoldCAGR</code> del activo y se clasifica como <strong><code>BULL</code></strong> (&gt; +20%), <strong><code>BEAR</code></strong> (&lt; -20%) o <strong><code>LATERAL</code></strong>.<br>
+                • <strong>Validación Cruzada:</strong> Permite ver si una combinación que ganó en el Bull de 2017 también gana en el Bull de 2020–2021, y cuánto sufre o gana en los Bear de 2018 y 2022.<br>
+                • <strong>Out-of-Sample (<code>OOS</code>) y <code>Holdout</code>:</strong> Los períodos posteriores a IS quedan reservados para validar al final a las estrategias candidatas, y <code>holdout.yaml</code> bloquea cualquier lectura posterior al corte sellado (<code>2023-10-01Z</code>).
+              </p>
+            </div>
+
+            <div class="subbox subbox-success">
+              <div class="subbox-label text-emerald">2. Base de Datos <code>data/research.db</code> + 2 Tablas CSV sin Descarte (C8 + B5)</div>
+              <p style="font-size:13px; line-height:1.55;">
+                • <strong>Cero Descarte In-Run:</strong> Se guardan el <strong>100% de las combinaciones ejecutadas</strong> (las buenas, las malas y las de borde) para que tus scripts de <strong>Regresión Lineal, Regresión Logística, KNN y SQL</strong> no sufran sesgo de supervivencia.<br>
+                • <strong>SQLite Dedicada (<code>data/research.db</code>):</strong> Separada de <code>market.db</code> (Invariante 10), guarda todo al terminar el sweep en una sola transacción (&lt; 80 ms) en 4 tablas indexadas:<br>
+                &nbsp;&nbsp;1. <code>sweep_runs</code> (metadatos de la corrida y plantilla).<br>
+                &nbsp;&nbsp;2. <code>sweep_periods</code> (catálogo de períodos <code>P1_IS..Pk_IS</code> y su clima <code>BULL|BEAR|LATERAL</code>).<br>
+                &nbsp;&nbsp;3. <code>sweep_cells</code> (<strong>Tabla 1:</strong> 1 fila por combinación con <code>params_json</code>, columnas <code>is_bull_*</code>, <code>is_bear_*</code>, <code>is_lat_*</code>, <code>is_global_*</code>, <code>profile_tag</code> y vecindad 8B <code>neighbor_coverage</code> / <code>penalized_plateau_score</code>).<br>
+                &nbsp;&nbsp;4. <code>sweep_cell_periods</code> (<strong>Tabla 2:</strong> detalle de cada combinación en cada período individual).<br>
+                • <strong>Espejo en CSV/JSON:</strong> Además exporta <code>cells.csv</code>, <code>folds.csv</code> y <code>report.json</code> en <code>reports/</code>.
+              </p>
+            </div>
+          </div>
+
+          <div class="exec-table-wrap">
+            <table class="exec-table">
+              <thead>
+                <tr>
+                  <th>Bloque</th>
+                  <th>Qué construye (En Criollo)</th>
+                  <th>Archivos Go Incluidos</th>
+                  <th>Validaciones Clave</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td class="mono" style="font-weight:800; color:#38bdf8;">B1</td>
+                  <td><strong>Configuración, Grilla YAML, Filtros Exactos y Dry-Run:</strong> Registra paquetes stdlib (<code>M1</code>), lee <code>holdout.yaml</code> y el YAML del sweep, ordena listas explícitas (<code>M2</code>), valida el instrumento histórico para las fechas del sweep (<code>C4</code>) y calcula el Dry-Run (combinaciones y RAM) sin tocar SQLite.</td>
+                  <td><code>.ai/rules/human/dependencias.md</code>, <code>internal/config/{paths.go,schema.go,research.go}</code>, <code>internal/sweeper/{grid.go,dryrun.go}</code></td>
+                  <td>Rechazo si <code>end &gt; holdout</code>, comillas <code>!!str</code> (D2), filtros en $10^{-8}$ y Acuerdo D5.</td>
+                </tr>
+                <tr>
+                  <td class="mono" style="font-weight:800; color:#38bdf8;">B2</td>
+                  <td><strong>Períodos Temporales, Reset Exhaustivo y Caché LRU de Indicadores:</strong> Corta los períodos <code>IS_PERIODS / WFO</code> alineados (<code>C3</code>), agrega <code>Reset()</code> completo a Reloj/Ledger/Loop (<code>C2</code>), descuenta fees BNB en <code>DrawdownTracker</code> (<code>C6</code>) y arma <code>FeatureCache</code> con Singleflight multi-salida + LRU por bytes (<code>C1</code>).</td>
+                  <td><code>internal/engine/clock/clock.go</code>, <code>internal/engine/ledger/{journal.go,sampler.go}</code>, <code>internal/engine/loop/{loop.go,loop_sizing.go}</code>, <code>internal/runtime/assembler.go</code>, <code>internal/sweeper/{split.go,cache.go}</code></td>
+                  <td><code>0 allocs/op</code> en loop, <code>0 data races</code> con <code>-race</code> en 12 hilos y <code>DrawdownTracker</code> de 24 bytes.</td>
+                </tr>
+                <tr>
+                  <td class="mono" style="font-weight:800; color:#38bdf8;">B3</td>
+                  <td><strong>Métricas Regularizadas (<code>Acuerdo_C6_v3</code>), Snapshot de Cierre, 5 Perfiles y Mesetas 8B:</strong> Reconstruye trades actualizando <code>prevLocked</code> en cada evento + foto de cierre si quedó abierta (<code>C5</code>), aplica pisos teóricos de riesgo (<code>6B</code>), etiqueta los 5 perfiles (<code>HOLDING</code> vs <code>SNIPER</code>) y calcula vecindad 8B sin descartar filas (<code>C8</code>).</td>
+                  <td><code>internal/research/metrics/{trades.go,metrics.go,regime.go}</code>, <code>internal/research/plateau/plateau.go</code></td>
+                  <td>Cero <code>+Inf/NaN</code> en JSON, exactitud al satoshi con funding/DCA y <code>TradesHash</code> sobre asientos reales.</td>
+                </tr>
+                <tr>
+                  <td class="mono" style="font-weight:800; color:#38bdf8;">B4</td>
+                  <td><strong>Motor Concurrente (Worker Pool 12 Hilos) y Agregación por Clima:</strong> Carga velas 1 sola vez en <code>SharedDataset</code>, corre período por período limpiando la caché de indicadores, usa <code>WorkerScratch</code> privado por hilo y agrupa las columnas <code>Bull / Bear / Lateral / Global</code> en <code>results[LinearIndex]</code>.</td>
+                  <td><code>internal/sweeper/{pool.go,pool_test.go,benchmark_test.go}</code></td>
+                  <td>Paridad exacta 1 hilo vs 12 hilos bajo <code>go test -race</code> y benchmark de 1.000 corridas.</td>
+                </tr>
+                <tr>
+                  <td class="mono" style="font-weight:800; color:#34d399;">B5</td>
+                  <td><strong>Base de Datos <code>data/research.db</code> (SQLite), Exportación CSV/JSON y CLI <code>cmd/sweep</code>:</strong> Guarda al final del sweep las 4 tablas relacionales en <code>data/research.db</code> en una sola transacción + exporta <code>cells.csv</code>, <code>folds.csv</code> y <code>report.json</code> desde el comando <code>aurum-sweep plan | run</code>.</td>
+                  <td><code>internal/sweeper/{store_sqlite.go,store_sqlite_test.go}</code>, <code>cmd/sweep/{main.go,main_test.go}</code></td>
+                  <td>Queries SQL por clima y <code>json_extract</code>, inmutabilidad de <code>market.db</code> y docstrings V3 (<code>--all cmd</code>).</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+      `;
+    }
+
+    function renderTabViewport() {
+      const viewport = document.getElementById('tab-viewport');
+
+      if (state.activeTab === TAB_PLAN_REVIEW) {
+        viewport.innerHTML = renderPlanReviewSection();
+        return;
+      }
+
+      if (state.activeTab === TAB_SUMMARY_V2) {
+        const filtered = getFilteredFindings();
+        viewport.innerHTML =
+          renderD1toD5Section() +
+          renderPlanReviewSection() +
+          renderFilterBar() +
+          renderExecTable(filtered);
+        return;
+      }
+
+      const idx = FINDINGS.findIndex(f => f.id === state.activeTab);
+      const f = idx >= 0 ? FINDINGS[idx] : FINDINGS[0];
+      const prev = idx > 0 ? FINDINGS[idx - 1] : null;
+      const next = idx < FINDINGS.length - 1 ? FINDINGS[idx + 1] : null;
+
+      const pager = `
+        <div class="tab-pager">
+          <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+            <button type="button" class="btn btn-sm" ${prev ? `onclick="switchTab('${prev.id}')"` : 'disabled'}>
+              ← ${prev ? `Anterior: ${prev.id}` : 'Inicio'}
+            </button>
+            <button type="button" class="btn btn-sm" onclick="switchTab('${TAB_SUMMARY_V2}')">
+              📋 Volver a Resumen
+            </button>
+          </div>
+          <div class="mono" style="font-size:12px; color:var(--text-muted);">
+            Decisión <strong style="color:#fff;">${idx + 1}</strong> de ${FINDINGS.length} (<strong>${f.id}</strong>)
+          </div>
+          <div>
+            <button type="button" class="btn btn-sm btn-primary" ${next ? `onclick="switchTab('${next.id}')"` : 'disabled'}>
+              ${next ? `Siguiente: ${next.id}` : 'Fin'} →
+            </button>
+          </div>
+        </div>
+      `;
+
+      viewport.innerHTML = pager + renderDecisionCard(f, true) + pager;
+    }
+
+    function renderCounters() {
+      let decided = 0;
+      let doubts = 0;
+      let checked = 0;
+      FINDINGS.forEach(f => {
+        const k = state.decisions[f.id] || PENDING_KEY;
+        if (k === DOUBT_KEY) doubts++;
+        else if (k !== PENDING_KEY) decided++;
+        if (state.checked[f.id]) checked++;
+      });
+      document.getElementById('decided-count').textContent = decided;
+      document.getElementById('doubt-count').textContent = doubts;
+      document.getElementById('selected-count').textContent = checked;
+      document.getElementById('btn-copy-num').textContent = checked;
+      document.getElementById('btn-doubt-num').textContent = doubts;
+    }
+
+    function renderAll() {
+      renderCounters();
+      renderSidebar();
+      renderTabViewport();
+    }
+
+    renderAll();
+  </script>
+</body>
+</html>

@@ -446,6 +446,9 @@ func LoadStrategyTemplate(path string) (StrategyTemplate, string, error) {
 	if strings.TrimSpace(tpl.Risk.FixedStopCapitalPct.Value) == "" {
 		return StrategyTemplate{}, "", errors.New("risk.fixed_stop_capital_pct obligatorio (Invariante 12)")
 	}
+	if _, err := NormalizeRiskBasis(tpl.Risk.RiskBasis); err != nil {
+		return StrategyTemplate{}, "", err
+	}
 
 	return tpl, SHA256NormalizedBytes(raw), nil
 }

@@ -82,6 +82,26 @@ const (
 // Symbol representa un ticker normalizado de instrumento (ej. BTCUSDT).
 type Symbol string
 
+// MarketRegime clasifica el régimen macro de mercado de un período histórico según su retorno Buy & Hold.
+type MarketRegime string
+
+// Regímenes de mercado soportados para categorización de períodos y agregación de resultados en research.
+const (
+	RegimeBull    MarketRegime = "BULL"
+	RegimeBear    MarketRegime = "BEAR"
+	RegimeLateral MarketRegime = "LATERAL"
+)
+
+// String devuelve la representación textual canónica del régimen de mercado ("BULL", "BEAR" o "LATERAL").
+func (r MarketRegime) String() string {
+	return string(r)
+}
+
+// IsValid verifica si MarketRegime corresponde a RegimeBull, RegimeBear o RegimeLateral.
+func (r MarketRegime) IsValid() bool {
+	return r == RegimeBull || r == RegimeBear || r == RegimeLateral
+}
+
 // ============================================================================
 // 2. IDENTIFICADORES OPACOS Y RESTRINGIDOS (Requisito 2c)
 // ============================================================================

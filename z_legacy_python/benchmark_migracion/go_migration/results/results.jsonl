@@ -1,4 +1,0 @@
-﻿{"ts":"2026-10-23T16:58:14","model":"reference","variant":"A","attempt":1,"tier":"1","compiled":true,"vet_clean":true,"cases_pass":63,"cases_total":63,"pass_rate":1,"hard_pass":0,"hard_total":0,"failed_funcs":"","notes":"sanity"}
-{"ts":"2026-10-23T16:58:16","model":"reference","variant":"A","attempt":1,"tier":"2","compiled":true,"vet_clean":true,"cases_pass":5,"cases_total":5,"pass_rate":1,"hard_pass":0,"hard_total":0,"failed_funcs":"","notes":"sanity"}
-{"ts":"2026-10-23T16:58:18","model":"reference","variant":"A","attempt":1,"tier":"3","compiled":true,"vet_clean":true,"cases_pass":94,"cases_total":94,"pass_rate":1,"hard_pass":10,"hard_total":10,"failed_funcs":"","notes":"sanity"}
-{"ts":"2026-10-23T16:58:20","model":"reference","variant":"A","attempt":1,"tier":"4","compiled":true,"vet_clean":true,"cases_pass":162,"cases_total":162,"pass_rate":1,"hard_pass":10,"hard_total":10,"failed_funcs":"","notes":"sanity"}

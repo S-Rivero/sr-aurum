@@ -37,6 +37,26 @@ type ADXResult struct {
 	ADX     IndicatorResult
 }
 
+// DonchianResult agrupa las tres bandas del Canal de Donchian (Upper, Middle y Lower).
+type DonchianResult struct {
+	Upper  IndicatorResult
+	Middle IndicatorResult
+	Lower  IndicatorResult
+}
+
+// SupertrendResult agrupa la línea de precio del Supertrend y su serie direccional (+1 alcista, -1 bajista).
+type SupertrendResult struct {
+	Line      IndicatorResult
+	Direction IndicatorResult
+}
+
+// KeltnerResult agrupa las tres bandas del Canal de Keltner (Upper, Middle y Lower).
+type KeltnerResult struct {
+	Upper  IndicatorResult
+	Middle IndicatorResult
+	Lower  IndicatorResult
+}
+
 // PrepareBuffer reutiliza dst si cap(dst) >= n (0 allocs en hot-path) o aloca uno nuevo,
 // inicializando el tramo de warmup [0..offset-1] en math.NaN().
 func PrepareBuffer(dst []float64, n int, offset int) []float64 {

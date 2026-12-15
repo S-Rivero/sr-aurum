@@ -95,6 +95,21 @@ func OpenMarketReadOnly(dbPath string) (*sql.DB, error) {
 
 // OpenMarketReadWrite abre o crea la base de datos de mercado en modo lectura/escritura (WAL).
 func OpenMarketReadWrite(dbPath string) (*sql.DB, error) {
+	db, err := OpenSQLiteReadWrite(dbPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if err := InitSchema(context.Background(), db); err != nil {
+		db.Close()
+		return nil, err
+	}
+
+	return db, nil
+}
+
+// OpenSQLiteReadWrite abre o crea una base de datos SQLite genérica en modo lectura/escritura (WAL) sin aplicar SchemaDDL de market.db (Refuerzo R4).
+func OpenSQLiteReadWrite(dbPath string) (*sql.DB, error) {
 	dir := filepath.Dir(dbPath)
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return nil, fmt.Errorf("no se pudo crear directorio %s: %w", dir, err)
@@ -115,11 +130,6 @@ func OpenMarketReadWrite(dbPath string) (*sql.DB, error) {
 			db.Close()
 			return nil, fmt.Errorf("error al aplicar %s: %w", p, err)
 		}
-	}
-
-	if err := InitSchema(context.Background(), db); err != nil {
-		db.Close()
-		return nil, err
 	}
 
 	return db, nil

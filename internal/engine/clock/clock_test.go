@@ -82,3 +82,51 @@ func TestHistoricalClockMultiTFAndGaps(t *testing.T) {
 		t.Fatal("ClosedIndexFor fuera de rango debe retornar -1")
 	}
 }
+
+func TestHistoricalClockResetZeroAllocs(t *testing.T) {
+	t0900 := domain.NewTimestamp(9 * 3600_000)
+	t1000 := domain.NewTimestamp(10 * 3600_000)
+	t0800 := domain.NewTimestamp(8 * 3600_000)
+
+	c1h := []domain.Candle{
+		{Timestamp: t0900, Close: domain.NewPrice(100)},
+		{Timestamp: t1000, Close: domain.NewPrice(105)},
+	}
+	c4h := []domain.Candle{
+		{Timestamp: t0800, Close: domain.NewPrice(100)},
+	}
+	activeTFs := []domain.Timeframe{domain.TF1h, domain.TF4h}
+	tfCandles := [][]domain.Candle{c1h, c4h}
+
+	hc := NewHistoricalClock(activeTFs, tfCandles)
+	// Avanzar reloj hasta cerrar velas
+	hc.Advance1m(t0900.Add(59 * domain.MinuteInMs))
+	hc.Advance1m(t1000.Add(59 * domain.MinuteInMs))
+	if hc.ClosedIndexFor(0) != 1 {
+		t.Fatalf("precondición fallida: esperado closedBarIdx[0]==1, obtenido %d", hc.ClosedIndexFor(0))
+	}
+
+	// Reset debe devolver todos los índices a -1 y reproducir exactamente NewHistoricalClock
+	hc.Reset(activeTFs, tfCandles)
+	if hc.ClosedIndexFor(0) != -1 || hc.ClosedIndexFor(1) != -1 {
+		t.Fatalf("Reset no reinició closedBarIdx a [-1, -1]: obtenido %v", hc.ClosedBarIndices())
+	}
+
+	fresh := NewHistoricalClock(activeTFs, tfCandles)
+	for m := int64(0); m < 180; m++ {
+		ts := t0900.Add(m * domain.MinuteInMs)
+		gotReset := hc.Advance1m(ts)
+		gotFresh := fresh.Advance1m(ts)
+		if gotReset != gotFresh || hc.ClosedIndexFor(0) != fresh.ClosedIndexFor(0) || hc.ClosedIndexFor(1) != fresh.ClosedIndexFor(1) {
+			t.Fatalf("divergencia tras Reset en minuto %d: reset=(%v,%v) vs fresh=(%v,%v)",
+				m, gotReset, hc.ClosedBarIndices(), gotFresh, fresh.ClosedBarIndices())
+		}
+	}
+
+	allocs := testing.AllocsPerRun(100, func() {
+		hc.Reset(activeTFs, tfCandles)
+	})
+	if allocs != 0 {
+		t.Fatalf("HistoricalClock.Reset debía ejecutar con 0 allocs/op, obtenido %.2f", allocs)
+	}
+}

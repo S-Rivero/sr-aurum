@@ -1,0 +1,52 @@
+# Perfil Oficial Freeze v2.2.1 — Cand_Moderado (Paralelo 50/50 con rebalanceo en flip ST_1d, cuenta base $500 USD)
+# Billetera Spot ($250 iniciales): BULL (ADX_1d > 22) y LATERAL (ADX_1d < 20) son mutuamente excluyentes.
+# Billetera Perp ($250 iniciales): BEAR (Arq6 C3 SHORT 2x, nocional $500 >= MIN_NOTIONAL $100).
+# Regla de rebalanceo 50/50: al cierre diario cuando Supertrend 1d(10,3) cambia de signo (ST_1d[t] != ST_1d[t-1]),
+# se igualan Spot y Perp al 50%/50% del capital total (transferencia interna gratuita en Binance).
+# Si alguna billetera tiene posicion abierta al momento del flip, NO se cierra a la fuerza:
+# queda rebalance_pending = true y se iguala a 50/50 en el primer dia en que ambas billeteras esten flat.
+user_id: "usr_00000002"
+profile_id: "prof_00000001"
+account_id: "acct_00000002"
+label: "cand_moderado_50_50_sin_switch"
+credential_ref: "cred_00000002"
+fee_tier: "vip0_no_bnb"
+sample_interval: "1h"
+pessimistic_mode: true
+
+sleeves:
+  - sleeve_id: "slv_00000001"
+    label: "bull_donchian_1d_adx22_spot"
+    venue: "spot"
+    symbol: "BTCUSDT"
+    template_ref: "users/usr_00000002/strat_00000001@v1"
+    initial_capital: "250.00"
+    leverage: 1
+    sizing_mode: "PCT_AVAILABLE"
+    sizing_rate: "1.00"
+    fixed_order_usdt: "0"
+    param_overrides: {}
+
+  - sleeve_id: "slv_00000002"
+    label: "lateral_arq18_8h_spot"
+    venue: "spot"
+    symbol: "BTCUSDT"
+    template_ref: "users/usr_00000002/strat_00000003@v1"
+    initial_capital: "250.00"
+    leverage: 1
+    sizing_mode: "PCT_AVAILABLE"
+    sizing_rate: "1.00"
+    fixed_order_usdt: "0"
+    param_overrides: {}
+
+  - sleeve_id: "slv_00000003"
+    label: "bear_arq6_c3_2x_perp"
+    venue: "usdm_perp"
+    symbol: "BTCUSDT"
+    template_ref: "users/usr_00000002/strat_00000002@v1"
+    initial_capital: "250.00"
+    leverage: 2
+    sizing_mode: "PCT_AVAILABLE"
+    sizing_rate: "1.00"
+    fixed_order_usdt: "0"
+    param_overrides: {}

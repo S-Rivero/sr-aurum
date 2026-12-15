@@ -182,3 +182,30 @@ func (l *Ledger) SettleFunding(ts domain.Timestamp, cashflow domain.Amount) {
 func (l *Ledger) NetPnL() domain.Amount {
 	return l.RealizedPnL.Sub(l.AccruedFeesNetUSDT).Add(l.NetFundingCashflow)
 }
+
+// Reset limpia exhaustivamente el libro mayor reutilizando el slice Entries subyacente, reinserta el depósito inicial
+// y verifica la Invariante 3 (0 allocs/op en hot-path del sweeper, Acuerdo C2).
+func (l *Ledger) Reset(symbol domain.Symbol, initialCapital domain.Amount) {
+	l.Symbol = symbol
+	l.InitialCapital = initialCapital
+	l.AvailableCash = initialCapital
+	l.LockedMargin = 0
+	l.RealizedPnL = 0
+	l.NetFundingCashflow = 0
+	l.AccruedFeesNetUSDT = 0
+	l.AccruedFeesGrossUSDT = 0
+
+	if cap(l.Entries) == 0 {
+		l.Entries = make([]JournalEntry, 0, 1)
+	} else {
+		l.Entries = l.Entries[:0]
+	}
+	l.Entries = append(l.Entries, JournalEntry{
+		SequenceID:   1,
+		AmountDelta:  initialCapital,
+		Balance:      l.AvailableCash,
+		LockedMargin: 0,
+		EventType:    EventDeposit,
+	})
+	l.AssertInvariant3()
+}

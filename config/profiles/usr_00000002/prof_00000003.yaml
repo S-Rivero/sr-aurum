@@ -1,0 +1,48 @@
+# Perfil ARCHIVADO Freeze v2.2 — Cand_Archivado_35_35_30 (solo cuentas >= $1000 USD)
+# 35% BULL ($350 Spot) + 35% Keltner 8h ATR>3.5 ($350 Spot) + 30% BEAR ($300 Perp 2x).
+# Archivado para $500 por restriccion de MIN_NOTIONAL en TP1 parcial y filtro ATR>3.5% fijo.
+user_id: "usr_00000002"
+profile_id: "prof_00000003"
+account_id: "acct_00000002"
+label: "cand_archivado_35_35_30_cuentas_1000usd"
+credential_ref: "cred_00000002"
+fee_tier: "vip0_no_bnb"
+sample_interval: "1h"
+pessimistic_mode: true
+
+sleeves:
+  - sleeve_id: "slv_00000001"
+    label: "bull_donchian_1d_adx22_spot"
+    venue: "spot"
+    symbol: "BTCUSDT"
+    template_ref: "users/usr_00000002/strat_00000001@v1"
+    initial_capital: "350.00"
+    leverage: 1
+    sizing_mode: "PCT_AVAILABLE"
+    sizing_rate: "1.00"
+    fixed_order_usdt: "0"
+    param_overrides: {}
+
+  - sleeve_id: "slv_00000002"
+    label: "keltner_8h_atr35_spot_archivada"
+    venue: "spot"
+    symbol: "BTCUSDT"
+    template_ref: "users/usr_00000002/strat_00000004@v1"
+    initial_capital: "350.00"
+    leverage: 1
+    sizing_mode: "PCT_AVAILABLE"
+    sizing_rate: "1.00"
+    fixed_order_usdt: "0"
+    param_overrides: {}
+
+  - sleeve_id: "slv_00000003"
+    label: "bear_arq6_c3_2x_perp"
+    venue: "usdm_perp"
+    symbol: "BTCUSDT"
+    template_ref: "users/usr_00000002/strat_00000002@v1"
+    initial_capital: "300.00"
+    leverage: 2
+    sizing_mode: "PCT_AVAILABLE"
+    sizing_rate: "1.00"
+    fixed_order_usdt: "0"
+    param_overrides: {}

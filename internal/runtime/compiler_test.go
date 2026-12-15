@@ -96,12 +96,12 @@ func TestCompilerRejectsUnportedIndicatorsAndOperators(t *testing.T) {
 	rp := loadOfficialResolvedProfile(t)
 	base := rp.Sleeves[0]
 
-	// Indicador no portado (OBV)
+	// Indicador no portado (ICHIMOKU)
 	badKind := base
 	badKind.Template.Features = append([]config.FeatureSpecYAML{}, base.Template.Features...)
-	badKind.Template.Features[0].Kind = config.QuotedString{Value: "OBV"}
-	if _, err := CompileSleeve(badKind); err == nil || !strings.Contains(err.Error(), "OBV") {
-		t.Fatalf("se esperaba rechazo explícito para indicador OBV, err=%v", err)
+	badKind.Template.Features[0].Kind = config.QuotedString{Value: "ICHIMOKU"}
+	if _, err := CompileSleeve(badKind); err == nil || !strings.Contains(err.Error(), "ICHIMOKU") {
+		t.Fatalf("se esperaba rechazo explícito para indicador ICHIMOKU, err=%v", err)
 	}
 
 	// Operador no portado (obv_rising)

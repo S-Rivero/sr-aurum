@@ -1,0 +1,49 @@
+# Perfil Oficial Freeze v2.2 — Cand_Agresivo (Switch 0d 100%, cuenta base $500 USD)
+# Regla de Switch macro (Supertrend 1d(10,3)):
+#   - ST_1d > 0 -> 100% ($500) en Spot [BULL (ADX>22) | LATERAL (ADX<20)]
+#   - ST_1d < 0 -> 100% ($500) en Perp BEAR (Arq6 C3 SHORT 2x); si ADX<20 sin short activo opera LATERAL
+user_id: "usr_00000002"
+profile_id: "prof_00000002"
+account_id: "acct_00000002"
+label: "cand_agresivo_switch_0d_100pct"
+credential_ref: "cred_00000002"
+fee_tier: "vip0_no_bnb"
+sample_interval: "1h"
+pessimistic_mode: true
+
+sleeves:
+  - sleeve_id: "slv_00000001"
+    label: "bull_donchian_1d_adx22_spot"
+    venue: "spot"
+    symbol: "BTCUSDT"
+    template_ref: "users/usr_00000002/strat_00000001@v1"
+    initial_capital: "500.00"
+    leverage: 1
+    sizing_mode: "PCT_AVAILABLE"
+    sizing_rate: "1.00"
+    fixed_order_usdt: "0"
+    param_overrides: {}
+
+  - sleeve_id: "slv_00000002"
+    label: "lateral_arq18_8h_spot"
+    venue: "spot"
+    symbol: "BTCUSDT"
+    template_ref: "users/usr_00000002/strat_00000003@v1"
+    initial_capital: "500.00"
+    leverage: 1
+    sizing_mode: "PCT_AVAILABLE"
+    sizing_rate: "1.00"
+    fixed_order_usdt: "0"
+    param_overrides: {}
+
+  - sleeve_id: "slv_00000003"
+    label: "bear_arq6_c3_2x_perp"
+    venue: "usdm_perp"
+    symbol: "BTCUSDT"
+    template_ref: "users/usr_00000002/strat_00000002@v1"
+    initial_capital: "500.00"
+    leverage: 2
+    sizing_mode: "PCT_AVAILABLE"
+    sizing_rate: "1.00"
+    fixed_order_usdt: "0"
+    param_overrides: {}

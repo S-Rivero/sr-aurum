@@ -14,11 +14,13 @@ type RatchetStep struct {
 	LockCapitalROI    domain.Rate
 }
 
-// TrailAndRatchetConfig configura el Stop Loss fijo inicial, el trailing stop porcentual y los escalones de trinquete.
+// TrailAndRatchetConfig configura el Stop Loss fijo inicial, trailing porcentual, escalones de trinquete y múltiplos ATR.
 type TrailAndRatchetConfig struct {
 	FixedStopCapitalPct   domain.Rate
 	TrailingActivationROI domain.Rate
 	TrailingDistanceROI   domain.Rate
+	StopATRMult           domain.Rate
+	ChandelierATRMult     domain.Rate
 	RatchetSteps          []RatchetStep
 }
 
@@ -104,6 +106,86 @@ func UpdateMonotonicStop(c1m domain.Candle, pos *venue.Position, peakPrice *doma
 			if cand < pos.StopPrice {
 				pos.StopPrice = cand
 			}
+		}
+	}
+}
+
+// ComputeInitialStopPriceWithATR calcula el Stop Loss inicial combinando el tope fijo porcentual sobre margen
+// (Invariante 12) con un múltiplo dinámico de ATR (stopATRMult * atrPrice), eligiendo siempre el stop más protector.
+func ComputeInitialStopPriceWithATR(
+	side domain.Side,
+	entryPrice domain.Price,
+	leverage int64,
+	fixedStopCapitalPct domain.Rate,
+	atrPrice domain.Price,
+	stopATRMult domain.Rate,
+	tickSize domain.Price,
+) domain.Price {
+	fixedStop := ComputeInitialStopPrice(side, entryPrice, leverage, fixedStopCapitalPct, tickSize)
+	if stopATRMult <= 0 || atrPrice <= 0 || entryPrice <= 0 {
+		return fixedStop
+	}
+	atrDelta := domain.PriceFromRaw(domain.MulDiv(atrPrice.Raw(), stopATRMult.Raw(), domain.Scale))
+	if atrDelta <= 0 {
+		return fixedStop
+	}
+	switch side {
+	case domain.SideLong:
+		if atrDelta >= entryPrice {
+			return fixedStop
+		}
+		atrStop := (entryPrice - atrDelta).QuantizeFloor(tickSize)
+		if fixedStop == 0 || atrStop > fixedStop {
+			return atrStop
+		}
+		return fixedStop
+	case domain.SideShort:
+		atrStop := (entryPrice + atrDelta).QuantizeCeil(tickSize)
+		if fixedStop == 0 || atrStop < fixedStop {
+			return atrStop
+		}
+		return fixedStop
+	default:
+		return fixedStop
+	}
+}
+
+// UpdateChandelierStop actualiza el Stop Loss siguiendo el Chandelier Exit (peakPrice +/- chandelierATRMult * atrPrice)
+// respetando estrictamente la ley del trinquete (el stop solo avanza a favor de la posición, jamás retrocede).
+func UpdateChandelierStop(
+	c1m domain.Candle,
+	pos *venue.Position,
+	peakPrice *domain.Price,
+	atrPrice domain.Price,
+	chandelierATRMult domain.Rate,
+	tickSize domain.Price,
+) {
+	if pos == nil || !pos.IsOpen || chandelierATRMult <= 0 || atrPrice <= 0 {
+		return
+	}
+	atrDelta := domain.PriceFromRaw(domain.MulDiv(atrPrice.Raw(), chandelierATRMult.Raw(), domain.Scale))
+	if atrDelta <= 0 {
+		return
+	}
+	switch pos.Side {
+	case domain.SideLong:
+		if c1m.High > *peakPrice {
+			*peakPrice = c1m.High
+		}
+		if atrDelta >= *peakPrice {
+			return
+		}
+		cand := ((*peakPrice) - atrDelta).QuantizeFloor(tickSize)
+		if cand > pos.StopPrice {
+			pos.StopPrice = cand
+		}
+	case domain.SideShort:
+		if c1m.Low < *peakPrice {
+			*peakPrice = c1m.Low
+		}
+		cand := ((*peakPrice) + atrDelta).QuantizeCeil(tickSize)
+		if pos.StopPrice == 0 || cand < pos.StopPrice {
+			pos.StopPrice = cand
 		}
 	}
 }

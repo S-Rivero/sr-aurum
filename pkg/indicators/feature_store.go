@@ -9,27 +9,44 @@ type IndicatorKind string
 
 // Catálogo de indicadores y series base soportados por FeatureStore.
 const (
-	KindClose      IndicatorKind = "CLOSE"
-	KindHigh       IndicatorKind = "HIGH"
-	KindLow        IndicatorKind = "LOW"
-	KindSMA        IndicatorKind = "SMA"
-	KindWMA        IndicatorKind = "WMA"
-	KindEMA        IndicatorKind = "EMA"
-	KindRSI        IndicatorKind = "RSI"
-	KindMACDLine   IndicatorKind = "MACD_LINE"
-	KindMACDSignal IndicatorKind = "MACD_SIGNAL"
-	KindMACDHist   IndicatorKind = "MACD_HIST"
-	KindStochK     IndicatorKind = "STOCH_K"
-	KindStochD     IndicatorKind = "STOCH_D"
-	KindWillR      IndicatorKind = "WILLR"
-	KindATR        IndicatorKind = "ATR"
-	KindBBUpper    IndicatorKind = "BB_UPPER"
-	KindBBMiddle   IndicatorKind = "BB_MIDDLE"
-	KindBBLower    IndicatorKind = "BB_LOWER"
-	KindPlusDI     IndicatorKind = "PLUS_DI"
-	KindMinusDI    IndicatorKind = "MINUS_DI"
-	KindADX        IndicatorKind = "ADX"
-	KindPSAR       IndicatorKind = "PSAR"
+	KindClose         IndicatorKind = "CLOSE"
+	KindHigh          IndicatorKind = "HIGH"
+	KindLow           IndicatorKind = "LOW"
+	KindSMA           IndicatorKind = "SMA"
+	KindWMA           IndicatorKind = "WMA"
+	KindEMA           IndicatorKind = "EMA"
+	KindRSI           IndicatorKind = "RSI"
+	KindMACDLine      IndicatorKind = "MACD_LINE"
+	KindMACDSignal    IndicatorKind = "MACD_SIGNAL"
+	KindMACDHist      IndicatorKind = "MACD_HIST"
+	KindStochK        IndicatorKind = "STOCH_K"
+	KindStochD        IndicatorKind = "STOCH_D"
+	KindWillR         IndicatorKind = "WILLR"
+	KindATR           IndicatorKind = "ATR"
+	KindBBUpper       IndicatorKind = "BB_UPPER"
+	KindBBMiddle      IndicatorKind = "BB_MIDDLE"
+	KindBBLower       IndicatorKind = "BB_LOWER"
+	KindPlusDI        IndicatorKind = "PLUS_DI"
+	KindMinusDI       IndicatorKind = "MINUS_DI"
+	KindADX           IndicatorKind = "ADX"
+	KindPSAR          IndicatorKind = "PSAR"
+	KindDonchianUpper IndicatorKind = "DONCHIAN_UPPER"
+	KindDonchianMid   IndicatorKind = "DONCHIAN_MID"
+	KindDonchianLower IndicatorKind = "DONCHIAN_LOWER"
+	KindSupertrend    IndicatorKind = "SUPERTREND"
+	KindSupertrendDir IndicatorKind = "SUPERTREND_DIR"
+	KindVolume        IndicatorKind = "VOLUME"
+	KindVolumeSMA     IndicatorKind = "VOLUME_SMA"
+	KindVolumeRatio   IndicatorKind = "VOLUME_RATIO"
+	KindATRPct        IndicatorKind = "ATR_PCT"
+	KindKeltnerUpper  IndicatorKind = "KELTNER_UPPER"
+	KindKeltnerMid    IndicatorKind = "KELTNER_MID"
+	KindKeltnerLower  IndicatorKind = "KELTNER_LOWER"
+	KindVWAPRolling   IndicatorKind = "VWAP_ROLLING"
+	KindVWAPSession   IndicatorKind = "VWAP_SESSION"
+	KindROC           IndicatorKind = "ROC"
+	KindOBV           IndicatorKind = "OBV"
+	KindOBVEMA        IndicatorKind = "OBV_EMA"
 )
 
 // FeatureSpec define la configuración de una feature nombrada sobre un timeframe específico.
@@ -49,11 +66,13 @@ type FeatureSpec struct {
 }
 
 type tfBuffers struct {
-	high     []float64
-	low      []float64
-	close    []float64
-	scratch1 []float64
-	scratch2 []float64
+	timestamps []int64
+	high       []float64
+	low        []float64
+	close      []float64
+	volume     []float64
+	scratch1   []float64
+	scratch2   []float64
 }
 
 // FeatureStore mantiene series de velas multi-timeframe, buffers OHLC reutilizables y resultados precomputados
@@ -91,6 +110,23 @@ func ensureFloatBuf(buf []float64, n, extraCap int) []float64 {
 	return make([]float64, n, targetCap)
 }
 
+func ensureInt64Buf(buf []int64, n, extraCap int) []int64 {
+	if cap(buf) >= n {
+		return buf[:n]
+	}
+	targetCap := n + extraCap
+	if targetCap < cap(buf)*2 {
+		targetCap = cap(buf) * 2
+	}
+	if targetCap < 64 {
+		targetCap = 64
+	}
+	if targetCap < n {
+		targetCap = n
+	}
+	return make([]int64, n, targetCap)
+}
+
 func (fs *FeatureStore) getOrCreateBuffers(tf domain.Timeframe) *tfBuffers {
 	buf, ok := fs.buffers[tf]
 	if !ok {
@@ -113,6 +149,11 @@ func (fs *FeatureStore) Reserve(tf domain.Timeframe, capacity int) {
 		fs.series[tf] = grown
 	}
 	buf := fs.getOrCreateBuffers(tf)
+	if cap(buf.timestamps) < capacity {
+		nt := make([]int64, len(buf.timestamps), capacity)
+		copy(nt, buf.timestamps)
+		buf.timestamps = nt
+	}
 	if cap(buf.high) < capacity {
 		nh := make([]float64, len(buf.high), capacity)
 		copy(nh, buf.high)
@@ -127,6 +168,11 @@ func (fs *FeatureStore) Reserve(tf domain.Timeframe, capacity int) {
 		nc := make([]float64, len(buf.close), capacity)
 		copy(nc, buf.close)
 		buf.close = nc
+	}
+	if cap(buf.volume) < capacity {
+		nv := make([]float64, len(buf.volume), capacity)
+		copy(nv, buf.volume)
+		buf.volume = nv
 	}
 	if cap(buf.scratch1) < capacity {
 		buf.scratch1 = make([]float64, len(buf.scratch1), capacity)
@@ -165,15 +211,19 @@ func (fs *FeatureStore) syncTimeframeOHLC(tf domain.Timeframe) *tfBuffers {
 	candles := fs.series[tf]
 	n := len(candles)
 	buf := fs.getOrCreateBuffers(tf)
+	buf.timestamps = ensureInt64Buf(buf.timestamps, n, 0)
 	buf.high = ensureFloatBuf(buf.high, n, 0)
 	buf.low = ensureFloatBuf(buf.low, n, 0)
 	buf.close = ensureFloatBuf(buf.close, n, 0)
+	buf.volume = ensureFloatBuf(buf.volume, n, 0)
 	buf.scratch1 = ensureFloatBuf(buf.scratch1, n, 0)
 	buf.scratch2 = ensureFloatBuf(buf.scratch2, n, 0)
 	for i, c := range candles {
+		buf.timestamps[i] = int64(c.Timestamp)
 		buf.high[i] = c.HighPrice().ToFloat()
 		buf.low[i] = c.LowPrice().ToFloat()
 		buf.close[i] = c.ClosePrice().ToFloat()
+		buf.volume[i] = c.Volume.ToFloat()
 	}
 	return buf
 }
@@ -224,10 +274,12 @@ func (fs *FeatureStore) Append(tf domain.Timeframe, candle domain.Candle) {
 	n := len(candles)
 
 	buf := fs.getOrCreateBuffers(tf)
-	if len(buf.close) == n-1 && len(buf.high) == n-1 && len(buf.low) == n-1 {
+	if len(buf.close) == n-1 && len(buf.high) == n-1 && len(buf.low) == n-1 && len(buf.volume) == n-1 && len(buf.timestamps) == n-1 {
+		buf.timestamps = append(buf.timestamps, int64(candle.Timestamp))
 		buf.high = append(buf.high, candle.HighPrice().ToFloat())
 		buf.low = append(buf.low, candle.LowPrice().ToFloat())
 		buf.close = append(buf.close, candle.ClosePrice().ToFloat())
+		buf.volume = append(buf.volume, candle.Volume.ToFloat())
 		buf.scratch1 = ensureFloatBuf(buf.scratch1, n, n)
 		buf.scratch2 = ensureFloatBuf(buf.scratch2, n, n)
 	} else {
@@ -326,6 +378,50 @@ func (fs *FeatureStore) computeSpec(spec FeatureSpec, buf *tfBuffers) {
 		result = adx.ADX
 	case KindPSAR:
 		result = ParabolicSARInto(dst, buf.high, buf.low, spec.Step, spec.MaxStep)
+	case KindDonchianUpper:
+		dc := DonchianChannelInto(dst, buf.scratch1, buf.scratch2, buf.high, buf.low, spec.Period)
+		result = dc.Upper
+	case KindDonchianMid:
+		dc := DonchianChannelInto(buf.scratch1, dst, buf.scratch2, buf.high, buf.low, spec.Period)
+		result = dc.Middle
+	case KindDonchianLower:
+		dc := DonchianChannelInto(buf.scratch1, buf.scratch2, dst, buf.high, buf.low, spec.Period)
+		result = dc.Lower
+	case KindSupertrend:
+		st := SupertrendInto(dst, buf.scratch1, buf.high, buf.low, buf.close, spec.Period, spec.Mult)
+		result = st.Line
+	case KindSupertrendDir:
+		st := SupertrendInto(buf.scratch1, dst, buf.high, buf.low, buf.close, spec.Period, spec.Mult)
+		result = st.Direction
+	case KindVolume:
+		out := PrepareBuffer(dst, n, 0)
+		copy(out, buf.volume)
+		result = IndicatorResult{Values: out, Offset: 0}
+	case KindVolumeSMA:
+		result = SMAInto(dst, buf.volume, spec.Period)
+	case KindVolumeRatio:
+		result = VolumeRatioInto(dst, buf.volume, spec.Period)
+	case KindATRPct:
+		result = ATRPctInto(dst, buf.high, buf.low, buf.close, spec.Period)
+	case KindKeltnerUpper:
+		kc := KeltnerChannelInto(dst, buf.scratch1, buf.scratch2, buf.high, buf.low, buf.close, spec.Period, spec.Mult)
+		result = kc.Upper
+	case KindKeltnerMid:
+		kc := KeltnerChannelInto(buf.scratch1, dst, buf.scratch2, buf.high, buf.low, buf.close, spec.Period, spec.Mult)
+		result = kc.Middle
+	case KindKeltnerLower:
+		kc := KeltnerChannelInto(buf.scratch1, buf.scratch2, dst, buf.high, buf.low, buf.close, spec.Period, spec.Mult)
+		result = kc.Lower
+	case KindVWAPRolling:
+		result = VWAPRollingInto(dst, buf.high, buf.low, buf.close, buf.volume, spec.Period)
+	case KindVWAPSession:
+		result = VWAPSessionInto(dst, buf.timestamps, buf.high, buf.low, buf.close, buf.volume, spec.Period)
+	case KindROC:
+		result = ROCInto(dst, buf.close, spec.Period)
+	case KindOBV:
+		result = OBVInto(dst, buf.close, buf.volume)
+	case KindOBVEMA:
+		result = OBVEMAInto(dst, buf.scratch1, buf.close, buf.volume, spec.Period)
 	default:
 		result = IndicatorResult{Values: dst[:0], Offset: 0}
 	}

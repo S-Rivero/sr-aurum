@@ -35,3 +35,21 @@ func ATRInto(dst, high, low, close []float64, period int) IndicatorResult {
 
 	return IndicatorResult{Values: out, Offset: offset}
 }
+
+// ATRPct calcula el Average True Range porcentual (ATR / Close * 100) para una serie (high, low, close).
+func ATRPct(high, low, close []float64, period int) IndicatorResult {
+	return ATRPctInto(nil, high, low, close, period)
+}
+
+// ATRPctInto calcula el ATR porcentual (ATR / Close * 100) in-place reutilizando el buffer dst sin alocaciones.
+func ATRPctInto(dst, high, low, close []float64, period int) IndicatorResult {
+	res := ATRInto(dst, high, low, close, period)
+	for i := res.Offset; i < len(res.Values); i++ {
+		if close[i] != 0.0 {
+			res.Values[i] = (res.Values[i] / close[i]) * 100.0
+		} else {
+			res.Values[i] = 0.0
+		}
+	}
+	return res
+}

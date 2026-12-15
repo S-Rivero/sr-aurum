@@ -6,8 +6,10 @@ import (
 	"time"
 
 	"sr-aurum/internal/config"
+	"sr-aurum/internal/engine/loop"
 	"sr-aurum/internal/storage"
 	"sr-aurum/pkg/domain"
+	"sr-aurum/pkg/indicators"
 )
 
 func buildSynthetic1mWaveCandles(startMs int64, totalMinutes int) []domain.Candle {
@@ -148,5 +150,88 @@ func TestAssemblerMissingSeriesAndMultiSleeveIsolation(t *testing.T) {
 	}
 	if tl1.Ledger.InitialCapital == tl2.Ledger.InitialCapital {
 		t.Fatal("Ledgers debían preservar capitales iniciales independientes")
+	}
+}
+
+func TestAssembleConfigOnlyAndWithResolvedFeaturesParity(t *testing.T) {
+	rp := loadOfficialResolvedProfile(t)
+	cs, err := CompileSleeve(rp.Sleeves[0])
+	if err != nil {
+		t.Fatalf("CompileSleeve falló: %v", err)
+	}
+
+	startMs := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC).UnixMilli()
+	base1m := buildSynthetic1mWaveCandles(startMs, 12*24*60)
+
+	// Referencia oficial con AssembleFromBase1m
+	tlRef, err := AssembleFromBase1m(cs, base1m, nil)
+	if err != nil {
+		t.Fatalf("AssembleFromBase1m falló: %v", err)
+	}
+	tlRef.Run(base1m)
+
+	// Precomputar las features externamente en un mapa resolved
+	c1h, err := storage.Resample(base1m, domain.TF1h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c4h, err := storage.Resample(base1m, domain.TF4h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	candlesByTF := map[domain.Timeframe][]domain.Candle{
+		domain.TF1m: base1m,
+		domain.TF1h: c1h,
+		domain.TF4h: c4h,
+	}
+	tfCandles := make([][]domain.Candle, len(cs.ActiveTFs))
+	fs := indicators.NewFeatureStore()
+	for i, tf := range cs.ActiveTFs {
+		tfCandles[i] = candlesByTF[tf]
+		fs.SetCandles(tf, candlesByTF[tf])
+	}
+	fs.ComputeBatch(cs.FeatureSpecs)
+	resolved := make(map[string]indicators.IndicatorResult, len(cs.FeatureSpecs))
+	for _, spec := range cs.FeatureSpecs {
+		res, ok := fs.Get(spec.Name)
+		if !ok {
+			t.Fatalf("feature %s faltante en FeatureStore", spec.Name)
+		}
+		resolved[spec.Name] = res
+	}
+
+	// 1. AssembleConfigOnly con loopOverride
+	cfg, err := AssembleConfigOnly(cs, resolved, func(c *loop.LoopConfig) {
+		c.InitialLedgerCap = 2048
+	})
+	if err != nil {
+		t.Fatalf("AssembleConfigOnly falló: %v", err)
+	}
+	if cfg.InitialLedgerCap != 2048 || cfg.EntryRule == nil {
+		t.Fatalf("AssembleConfigOnly no aplicó override o no enlazó EntryRule: cap=%d entry=%v", cfg.InitialLedgerCap, cfg.EntryRule != nil)
+	}
+
+	// 2. AssembleWithResolvedFeatures debe dar paridad bit a bit contra AssembleFromBase1m
+	tlResolved, err := AssembleWithResolvedFeatures(cs, tfCandles, resolved, nil, func(c *loop.LoopConfig) {
+		c.InitialLedgerCap = 2048
+	})
+	if err != nil {
+		t.Fatalf("AssembleWithResolvedFeatures falló: %v", err)
+	}
+	if tlResolved == nil {
+		t.Fatal("AssembleWithResolvedFeatures retornó nil")
+	}
+	tlResolved.Run(base1m)
+	if tlResolved.Ledger.AvailableCash != tlRef.Ledger.AvailableCash ||
+		tlResolved.Ledger.LockedMargin != tlRef.Ledger.LockedMargin ||
+		len(tlResolved.Ledger.Entries) != len(tlRef.Ledger.Entries) {
+		t.Fatalf("divergencia AssembleWithResolvedFeatures vs AssembleFromBase1m: cash %s vs %s, entries %d vs %d",
+			tlResolved.Ledger.AvailableCash, tlRef.Ledger.AvailableCash, len(tlResolved.Ledger.Entries), len(tlRef.Ledger.Entries))
+	}
+
+	// 3. Mapa resolved incompleto -> debe retornar error explícito
+	delete(resolved, cs.FeatureSpecs[0].Name)
+	if _, err := AssembleConfigOnly(cs, resolved); err == nil {
+		t.Fatal("AssembleConfigOnly debía fallar cuando falta una feature en resolved")
 	}
 }

@@ -18,22 +18,26 @@ const (
 
 // LoopConfig agrupa los parámetros de capital, apalancamiento, instrumento, reglas y salidas del TradingLoop.
 type LoopConfig struct {
-	Symbol          domain.Symbol
-	InitialCapital  domain.Amount
-	Leverage        int64
-	SizingMode      SizingMode
-	SizingRate      domain.Rate
-	FixedOrderUSDT  domain.Amount
-	Instrument      venue.InstrumentSpec
-	PessimisticMode bool
-	SampleInterval  domain.Timeframe
-	ActiveTFs       []domain.Timeframe
-	EntrySide       domain.Side
-	EntryRule       rules.Rule
-	ExitRule        rules.Rule
-	TrailCfg        exits.TrailAndRatchetConfig
-	TPStages        []exits.TPStage
-	DCALevels       []exits.DCALevel
+	Symbol           domain.Symbol
+	InitialCapital   domain.Amount
+	Leverage         int64
+	SizingMode       SizingMode
+	SizingRate       domain.Rate
+	FixedOrderUSDT   domain.Amount
+	Instrument       venue.InstrumentSpec
+	PessimisticMode  bool
+	SampleInterval   domain.Timeframe
+	ActiveTFs        []domain.Timeframe
+	EntrySide        domain.Side
+	EntryRule        rules.Rule
+	ExitRule         rules.Rule
+	TrailCfg         exits.TrailAndRatchetConfig
+	ATRValues        []float64
+	ATRTFSlot        int
+	TPStages         []exits.TPStage
+	DCALevels        []exits.DCALevel
+	InitialLedgerCap int
+	EvalStartMs      domain.Timestamp
 }
 
 // ComputeOrderMarginBudget calcula el presupuesto de margen USDT a bloquear según SizingMode y availableCash.
