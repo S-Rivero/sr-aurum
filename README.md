@@ -15,7 +15,7 @@ Built for deterministic multi-timeframe simulation, zero-allocation hot paths, b
 
 ## Research Dashboard Preview (`cmd/sweep report`)
 
-Self-contained interactive HTML dashboard generated directly from `research.db` using pure Go (`internal/research/report`), shown below on synthetic benchmark data (`swp_demo_synthetic`):
+Self-contained interactive HTML dashboard generated directly from `research.db` using pure Go (`internal/research/report`), shown below on 100% synthetic benchmark data (`swp_demo_synthetic`; dashboard UI currently in Spanish):
 
 | Parameter Sensitivity & 2D Plateau Heatmap | Monte Carlo Block Bootstrap, ML Audit & Cell Explorer |
 | :---: | :---: |
@@ -24,6 +24,22 @@ Self-contained interactive HTML dashboard generated directly from `research.db` 
 ---
 
 ## Architecture & Module Map
+
+```mermaid
+flowchart LR
+    A["Market Data (SQLite WITHOUT ROWID / Stooq 1d CSV)"] --> B["Zero-Alloc ResampleInto & Gap Detector"]
+    B --> C["SharedDataset (Zero-Copy) & LRU Feature Cache"]
+    C --> D["TradingLoop (SimVenue 4-Point Path + Ledger 1e-8 + Exits)"]
+    D --> E["Concurrent Sweeper Worker Pool (research.db)"]
+    E --> F["Plateau 8B + Pure-Go ML Audit + Monte Carlo Bootstrap"]
+    F --> G["HTML Research Dashboard (cmd/sweep report)"]
+```
+
+### Core Capabilities by Layer (Phases 1–3)
+
+- **Phase 1 — Data & Storage (`pkg/domain`, `internal/storage`):** Pointer-free **48-byte `Candle`** struct (cache-line friendly, zero GC pointer scanning), fixed-point `1e-8` value objects with 128-bit `MulDiv`, pure-Go SQLite (`modernc.org/sqlite`, `CGO_ENABLED=0`) using `WITHOUT ROWID` composite PK `(venue, symbol, open_time)`, causal `ResampleInto` with bitwise Binance parity, non-interpolating gap detection, and dual `1m` SQLite + `1d` Stooq CSV ingestion.
+- **Phase 2 — Backtest Engine & Indicators (`pkg/indicators`, `internal/engine`, `internal/runtime`):** Deterministic `SimVenue` with **4-Point Path** intra-candle resolution (`O→L→H→C` on bullish bars, `O→H→L→C` on bearish bars) and pessimistic tie-breaking, **21 technical indicators** across 18 modules (`SMA`, `WMA`, `EMA`, `RSI`, `MACD`, `Stoch`, `WillR`, `ATR`/`ATRPct`, `BBands`, `ADX`, `PSAR`, `Donchian`, `Keltner`, `OBV`/`OBVEMA`, `ROC`, `Supertrend`, `VolumeRatio`, `VWAPRolling`/`VWAPSession`) verified for numerical parity against **TA-Lib** (`talib_parity_test.go`), composable exit stacks (ATR adaptive Stop Loss, Chandelier Trailing, staged Take Profit, ratchets), immutable event-sourced `Ledger` with bit-exact satoshi reconciliation, and a declarative YAML strategy compiler/assembler.
+- **Phase 3 — Concurrent Research & Validation (`internal/sweeper`, `internal/research`, `cmd/sweep`):** Lock-free `SharedDataset`, LRU-bounded feature cache, constrained Cartesian grid + Walk-Forward splitter, orthogonal 8B plateau scoring, pure-Go ML feature-importance audit (Ridge / Logistic / KNN), Monte Carlo Block Bootstrap + Sequence-of-Returns stress testing, Dual Momentum / Multi-Sleeve portfolio orchestrator, and self-contained interactive HTML reporting.
 
 ```text
 sr-aurum/
@@ -62,6 +78,42 @@ sr-aurum/
 └── .github/workflows/go-ci.yml    # CI: go mod verify, gofmt, go vet, go test -race, -benchmem & leak guard
 ```
 
+### Declarative Strategy Configuration (YAML)
+
+Strategies are versioned, data-driven YAML templates compiled into zero-alloc execution loops by `internal/runtime` (excerpt from [`config/strategies/shared/strat_00000001@v1.yaml`](config/strategies/shared/strat_00000001@v1.yaml)):
+
+```yaml
+template_id: "strat_00000001"
+version: 1
+direction: "LONG"
+
+params:
+  tf_fast:    {type: "timeframe", default: "1h"}
+  tf_slow:    {type: "timeframe", default: "4h"}
+  ema_fast:   {type: "int",       default: 9,    min: 2,     max: 100}
+  ema_slow:   {type: "int",       default: 21,   min: 5,     max: 300}
+  sl_pct:     {type: "rate",      default: "0.05", min: "0.005", max: "0.30"}
+
+constraints:
+  - {left: "$ema_fast", op: "lt", right: "$ema_slow"}
+
+features:
+  - {id: "rsi_1h",      kind: "RSI", timeframe: "$tf_fast", period: "$rsi_period"}
+  - {id: "ema_fast_4h", kind: "EMA", timeframe: "$tf_slow", period: "$ema_fast"}
+  - {id: "ema_slow_4h", kind: "EMA", timeframe: "$tf_slow", period: "$ema_slow"}
+
+entry_rule:
+  op: "and"
+  children:
+    - {op: "lt",          left: "rsi_1h",      right: "$rsi_os"}
+    - {op: "cross_above", left: "ema_fast_4h", right: "$ema_slow_4h"}
+
+risk:
+  fixed_stop_capital_pct: "$sl_pct"
+  tp_stages:
+    - {target_capital_roi: "$tp_pct", reaction: "CLOSE_100_PCT", close_pct: "1.0"}
+```
+
 ---
 
 ## Core Engineering Invariants
@@ -71,7 +123,7 @@ All production code and tests enforce **13 non-negotiable invariants** (full spe
 1. **Zero Look-Ahead Bias (Invariant 1):** Decisions and indicators consume strictly closed candles (`[0..t]`). Multi-timeframe resampling discards incomplete heads/tails deterministically.
 2. **No `float` Touches Money (Invariant 2):** Prices, quantities, balances, fees, and PnL use fixed-point `1e-8` integers (`pkg/domain`) with 128-bit intermediate `MulDiv` (`math/bits`) to prevent overflow. `float64` is isolated strictly to FPU indicator math.
 3. **Bit-Exact Accounting (Invariant 3):** `InitialCapital + RealizedPnL - Fees - Funding == CurrentCapital` is asserted to the single satoshi (`1e-8`) after every ledger event; any discrepancy triggers an immediate halt.
-4. **Zero-Alloc Hot Path (Invariant 2):** `domain.Candle` is a flat 48-byte pointer-free struct; `ResampleInto`, indicator `Into` buffers, and the assembled `TradingLoop` execute with `0 allocs/op` to eliminate GC pauses.
+4. **Zero-Alloc Hot Path (Memory & GC Contract):** `domain.Candle` is a flat 48-byte pointer-free struct; `ResampleInto`, indicator `Into` buffers, and the assembled `TradingLoop` execute with `0 allocs/op` to eliminate GC pauses.
 5. **Zero Backtest/Live Divergence (Invariant 6):** Backtest and future live adapters share identical rule and engine interfaces with no `if isBacktest` branching.
 6. **Plateaus, Not Peaks & Sealed Holdout (Invariants 7 & 8):** Parameter selection requires stable orthogonal neighborhoods rather than isolated Sharpe/Calmar spikes; pre-registered Holdout datasets are evaluated once and archived transparently—even on failure (see [`docs/journal/EXPERIENCIAS_FALLIDAS.md`](docs/journal/EXPERIENCIAS_FALLIDAS.md)).
 
@@ -99,14 +151,28 @@ Measured on **AMD Ryzen 5 5600G** (6C/12T, 16 MB L3) over a 5-year `1m` syntheti
 - **Hardware-bound scaling:** Speedup tops out at 5.39× due to RAM bandwidth (~126 MB dataset vs. 16 MB shared L3) and SMT ALU contention on `uint128` `MulDiv` arithmetic.
 - **Single vs. sweep delta (56 ms → 93 ms/run):** The sweep scenario runs with higher trade exposure (more `positionPnL` evaluations) plus full post-run metrics (`ExtractTradeCycles`, daily UTC returns, Sharpe/Sortino/MaxDD).
 
-### Micro-Benchmark Zero-Alloc Verification (`go test -bench=. -benchmem`)
+### Micro-Benchmark Zero-Alloc Verification (`go test -run=^$ -bench=. -benchmem -count=3`)
 
-| Benchmark | Package | Latency | Memory | Allocs |
-| :--- | :--- | :---: | :---: | :---: |
-| `BenchmarkCandleSeriesAll` | `pkg/domain` | `3.22 µs/op` | `0 B/op` | **0 allocs/op** |
-| `BenchmarkBBandsInto_5Y1H_P20` | `pkg/indicators` | `470 µs/op` | `0 B/op` | **0 allocs/op** |
-| `BenchmarkResampleInto1mTo1hZeroAlloc` | `internal/storage` | `5.60 ms/op` | `0 B/op` | **0 allocs/op** |
-| `BenchmarkAssembledTradingLoop_OnMinuteCandle` | `internal/runtime` | `86.9 µs/op` | `0 B/op` | **0 allocs/op** |
+Clean-machine medians on the same **AMD Ryzen 5 5600G** (`-count=3`, no competing `-race` load):
+
+| Benchmark | Package | Input Size | Median Latency | Memory | Allocs |
+| :--- | :--- | :--- | :---: | :---: | :---: |
+| `BenchmarkCandleSeriesAll` | `pkg/domain` | 1,000 candles | `1.80 µs/op` | `0 B/op` | **0 allocs/op** |
+| `BenchmarkClosesFloatIntoZeroAlloc` | `pkg/domain` | 1,000 candles | `1.51 µs/op` | `0 B/op` | **0 allocs/op** |
+| `BenchmarkBBandsInto_5Y1H_P20` | `pkg/indicators` | 5y `1h` (~43.8k candles) | `203 µs/op` | `0 B/op` | **0 allocs/op** |
+| `BenchmarkWMAInto_5Y1H_P20` | `pkg/indicators` | 5y `1h` (~43.8k candles) | `57.2 µs/op` | `0 B/op` | **0 allocs/op** |
+| `BenchmarkResampleInto1mTo1hZeroAlloc` | `internal/storage` | 1y `1m` (525,600 candles) | `4.03 ms/op` (~7.7 ns/candle) | `0 B/op` | **0 allocs/op** |
+| `BenchmarkAssembledTradingLoop_OnMinuteCandle` | `internal/runtime` | 2,000 `1m` + MTF `1h`/`4h` | `57.3 µs/op` (~28.6 ns/candle) | `0 B/op` | **0 allocs/op** |
+
+> *Note:* The unit-level `BenchmarkSweeper_1000Runs` in `internal/sweeper` runs 1,000 parameter combinations over a short 9-day `1m` synthetic window (~`87.1 ms/op`, **~11,487 runs/s**), whereas the 5-year `1m` scaling table above (~2.63M candles) reflects full multi-year macro throughput (**57.96 runs/s**).
+
+---
+
+## Engineering Quality & Test Suite
+
+- **Codebase & Coverage:** **141 Go source files** backed by **71 dedicated test files (`*_test.go`)** spanning `pkg/`, `internal/`, and `cmd/`.
+- **Concurrency & Memory Safety:** Full suite runs under Go's `-race` detector in CI alongside `-benchmem` zero-allocation verification on hot-path packages.
+- **Numerical & Accounting Verification:** Indicator parity verified against **TA-Lib** (`pkg/indicators/talib_parity_test.go`); bit-exact satoshi reconciliation (`1e-8`) asserted on every ledger event; automated CI guard blocks `.db`, `.env`, and key files from entering Git.
 
 ---
 
@@ -146,6 +212,13 @@ go run ./cmd/sweep run -sweep swp_00000001 -user usr_00000001 -workers 12
 go run ./cmd/sweep report -db data/research.db -out dashboard.html -sims 5000
 ```
 
+### Market Database Migration CLI (`cmd/migrate`)
+
+```bash
+# Stream-migrate a legacy SQLite market database into the pure-Go WITHOUT ROWID schema (paths via internal/config)
+go run ./cmd/migrate
+```
+
 ---
 
 ## Project Roadmap
@@ -163,6 +236,9 @@ go run ./cmd/sweep report -db data/research.db -out dashboard.html -sims 5000
 
 ## Documentation & Engineering Transparency
 
+> *Note: Deep-dive design blueprints, system invariants, and the research journal under `docs/` are written in Spanish (the author's native language).*
+
+- [`docs/README.md`](docs/README.md) — Full technical documentation index (architecture, hardware studies, indicator dictionary, phase blueprints).
 - [`CHANGELOG.md`](CHANGELOG.md) — Version history (`v0.1.0` → `v0.3.0`, Keep a Changelog + SemVer).
 - [`docs/INVARIANTES.md`](docs/INVARIANTES.md) — The 13 non-negotiable domain, accounting, and security invariants.
 - [`docs/fases/INDICE_FASES.md`](docs/fases/INDICE_FASES.md) — Master phase roadmap and acceptance criteria.
