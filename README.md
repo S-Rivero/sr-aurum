@@ -78,6 +78,42 @@ sr-aurum/
 └── .github/workflows/go-ci.yml    # CI: go mod verify, gofmt, go vet, go test -race, -benchmem & leak guard
 ```
 
+### Declarative Strategy Configuration (YAML)
+
+Strategies are versioned, data-driven YAML templates compiled into zero-alloc execution loops by `internal/runtime` (excerpt from [`config/strategies/shared/strat_00000001@v1.yaml`](config/strategies/shared/strat_00000001@v1.yaml)):
+
+```yaml
+template_id: "strat_00000001"
+version: 1
+direction: "LONG"
+
+params:
+  tf_fast:    {type: "timeframe", default: "1h"}
+  tf_slow:    {type: "timeframe", default: "4h"}
+  ema_fast:   {type: "int",       default: 9,    min: 2,     max: 100}
+  ema_slow:   {type: "int",       default: 21,   min: 5,     max: 300}
+  sl_pct:     {type: "rate",      default: "0.05", min: "0.005", max: "0.30"}
+
+constraints:
+  - {left: "$ema_fast", op: "lt", right: "$ema_slow"}
+
+features:
+  - {id: "rsi_1h",      kind: "RSI", timeframe: "$tf_fast", period: "$rsi_period"}
+  - {id: "ema_fast_4h", kind: "EMA", timeframe: "$tf_slow", period: "$ema_fast"}
+  - {id: "ema_slow_4h", kind: "EMA", timeframe: "$tf_slow", period: "$ema_slow"}
+
+entry_rule:
+  op: "and"
+  children:
+    - {op: "lt",          left: "rsi_1h",      right: "$rsi_os"}
+    - {op: "cross_above", left: "ema_fast_4h", right: "$ema_slow_4h"}
+
+risk:
+  fixed_stop_capital_pct: "$sl_pct"
+  tp_stages:
+    - {target_capital_roi: "$tp_pct", reaction: "CLOSE_100_PCT", close_pct: "1.0"}
+```
+
 ---
 
 ## Core Engineering Invariants
@@ -129,6 +165,14 @@ Clean-machine medians on the same **AMD Ryzen 5 5600G** (`-count=3`, no competin
 | `BenchmarkAssembledTradingLoop_OnMinuteCandle` | `internal/runtime` | 2,000 `1m` + MTF `1h`/`4h` | `57.3 µs/op` (~28.6 ns/candle) | `0 B/op` | **0 allocs/op** |
 
 > *Note:* The unit-level `BenchmarkSweeper_1000Runs` in `internal/sweeper` runs 1,000 parameter combinations over a short 9-day `1m` synthetic window (~`87.1 ms/op`, **~11,487 runs/s**), whereas the 5-year `1m` scaling table above (~2.63M candles) reflects full multi-year macro throughput (**57.96 runs/s**).
+
+---
+
+## Engineering Quality & Test Suite
+
+- **Codebase & Coverage:** **141 Go source files** backed by **71 dedicated test files (`*_test.go`)** spanning `pkg/`, `internal/`, and `cmd/`.
+- **Concurrency & Memory Safety:** Full suite runs under Go's `-race` detector in CI alongside `-benchmem` zero-allocation verification on hot-path packages.
+- **Numerical & Accounting Verification:** Indicator parity verified against **TA-Lib** (`pkg/indicators/talib_parity_test.go`); bit-exact satoshi reconciliation (`1e-8`) asserted on every ledger event; automated CI guard blocks `.db`, `.env`, and key files from entering Git.
 
 ---
 
