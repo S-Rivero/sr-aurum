@@ -38,7 +38,7 @@ flowchart LR
 ### Core Capabilities by Layer (Phases 1–3)
 
 - **Phase 1 — Data & Storage (`pkg/domain`, `internal/storage`):** Pointer-free **48-byte `Candle`** struct (cache-line friendly, zero GC pointer scanning), fixed-point `1e-8` value objects with 128-bit `MulDiv`, pure-Go SQLite (`modernc.org/sqlite`, `CGO_ENABLED=0`) using `WITHOUT ROWID` composite PK `(venue, symbol, open_time)`, causal `ResampleInto` with bitwise Binance parity, non-interpolating gap detection, and dual `1m` SQLite + `1d` Stooq CSV ingestion.
-- **Phase 2 — Backtest Engine & Indicators (`pkg/indicators`, `internal/engine`, `internal/runtime`):** Deterministic `SimVenue` with **4-Point Path** intra-candle resolution (`O→L→H→C` on bullish bars, `O→H→L→C` on bearish bars) and pessimistic tie-breaking, **18 technical indicators** (`SMA`, `WMA`, `EMA`, `RSI`, `MACD`, `Stoch`, `WillR`, `ATR`, `BBands`, `ADX`, `PSAR`, `Donchian`, `Keltner`, `OBV`, `ROC`, `Supertrend`, `Volume`, `VWAP`) verified for numerical parity against **TA-Lib** (`talib_parity_test.go`), composable exit stacks (ATR adaptive Stop Loss, Chandelier Trailing, staged Take Profit, ratchets), immutable event-sourced `Ledger` with bit-exact satoshi reconciliation, and a declarative YAML strategy compiler/assembler.
+- **Phase 2 — Backtest Engine & Indicators (`pkg/indicators`, `internal/engine`, `internal/runtime`):** Deterministic `SimVenue` with **4-Point Path** intra-candle resolution (`O→L→H→C` on bullish bars, `O→H→L→C` on bearish bars) and pessimistic tie-breaking, **21 technical indicators** across 18 modules (`SMA`, `WMA`, `EMA`, `RSI`, `MACD`, `Stoch`, `WillR`, `ATR`/`ATRPct`, `BBands`, `ADX`, `PSAR`, `Donchian`, `Keltner`, `OBV`/`OBVEMA`, `ROC`, `Supertrend`, `VolumeRatio`, `VWAPRolling`/`VWAPSession`) verified for numerical parity against **TA-Lib** (`talib_parity_test.go`), composable exit stacks (ATR adaptive Stop Loss, Chandelier Trailing, staged Take Profit, ratchets), immutable event-sourced `Ledger` with bit-exact satoshi reconciliation, and a declarative YAML strategy compiler/assembler.
 - **Phase 3 — Concurrent Research & Validation (`internal/sweeper`, `internal/research`, `cmd/sweep`):** Lock-free `SharedDataset`, LRU-bounded feature cache, constrained Cartesian grid + Walk-Forward splitter, orthogonal 8B plateau scoring, pure-Go ML feature-importance audit (Ridge / Logistic / KNN), Monte Carlo Block Bootstrap + Sequence-of-Returns stress testing, Dual Momentum / Multi-Sleeve portfolio orchestrator, and self-contained interactive HTML reporting.
 
 ```text
@@ -235,6 +235,8 @@ go run ./cmd/migrate
 ---
 
 ## Documentation & Engineering Transparency
+
+> *Note: Deep-dive design blueprints, system invariants, and the research journal under `docs/` are written in Spanish (the author's native language).*
 
 - [`docs/README.md`](docs/README.md) — Full technical documentation index (architecture, hardware studies, indicator dictionary, phase blueprints).
 - [`CHANGELOG.md`](CHANGELOG.md) — Version history (`v0.1.0` → `v0.3.0`, Keep a Changelog + SemVer).
