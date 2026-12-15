@@ -25,6 +25,22 @@ Self-contained interactive HTML dashboard generated directly from `research.db` 
 
 ## Architecture & Module Map
 
+```mermaid
+flowchart LR
+    A["Market Data (SQLite WITHOUT ROWID / Stooq 1d CSV)"] --> B["Zero-Alloc ResampleInto & Gap Detector"]
+    B --> C["SharedDataset (Zero-Copy) & LRU Feature Cache"]
+    C --> D["TradingLoop (SimVenue 4-Point Path + Ledger 1e-8 + Exits)"]
+    D --> E["Concurrent Sweeper Worker Pool (research.db)"]
+    E --> F["Plateau 8B + Pure-Go ML Audit + Monte Carlo Bootstrap"]
+    F --> G["HTML Research Dashboard (cmd/sweep report)"]
+```
+
+### Core Capabilities by Layer (Phases 1–3)
+
+- **Phase 1 — Data & Storage (`pkg/domain`, `internal/storage`):** Pointer-free **48-byte `Candle`** struct (cache-line friendly, zero GC pointer scanning), fixed-point `1e-8` value objects with 128-bit `MulDiv`, pure-Go SQLite (`modernc.org/sqlite`, `CGO_ENABLED=0`) using `WITHOUT ROWID` composite PK `(venue, symbol, open_time)`, causal `ResampleInto` with bitwise Binance parity, non-interpolating gap detection, and dual `1m` SQLite + `1d` Stooq CSV ingestion.
+- **Phase 2 — Backtest Engine & Indicators (`pkg/indicators`, `internal/engine`, `internal/runtime`):** Deterministic `SimVenue` with **4-Point Path** intra-candle resolution (`O→L→H→C` on bullish bars, `O→H→L→C` on bearish bars) and pessimistic tie-breaking, **18 technical indicators** (`SMA`, `WMA`, `EMA`, `RSI`, `MACD`, `Stoch`, `WillR`, `ATR`, `BBands`, `ADX`, `PSAR`, `Donchian`, `Keltner`, `OBV`, `ROC`, `Supertrend`, `Volume`, `VWAP`) verified for numerical parity against **TA-Lib** (`talib_parity_test.go`), composable exit stacks (ATR adaptive Stop Loss, Chandelier Trailing, staged Take Profit, ratchets), immutable event-sourced `Ledger` with bit-exact satoshi reconciliation, and a declarative YAML strategy compiler/assembler.
+- **Phase 3 — Concurrent Research & Validation (`internal/sweeper`, `internal/research`, `cmd/sweep`):** Lock-free `SharedDataset`, LRU-bounded feature cache, constrained Cartesian grid + Walk-Forward splitter, orthogonal 8B plateau scoring, pure-Go ML feature-importance audit (Ridge / Logistic / KNN), Monte Carlo Block Bootstrap + Sequence-of-Returns stress testing, Dual Momentum / Multi-Sleeve portfolio orchestrator, and self-contained interactive HTML reporting.
+
 ```text
 sr-aurum/
 ├── cmd/
