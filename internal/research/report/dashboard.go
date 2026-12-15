@@ -594,12 +594,12 @@ document.getElementById("subLine").textContent =
   " · Modo: " + dashData.run.window_mode + " · Métrica: " + dashData.run.target_metric + " · Generado: " + dashData.generated_at;
 
 const passCnt = dashData.cells.filter(c => c.passed_plateau).length;
-const top = dashData.cells[0] || {};
+const topCell = dashData.cells[0] || {};
 document.getElementById("kpiRow").innerHTML = [
   ["Celdas Evaluadas", dashData.cells.length, "100% sin descartes"],
   ["Aprobadas Meseta", passCnt + " (" + (dashData.cells.length ? (passCnt/dashData.cells.length*100).toFixed(1) : 0) + "%)", "Cobertura ortogonal 8B"],
   ["Períodos / Folds", dashData.periods.length, dashData.run.window_mode],
-  ["Top Meseta Score", (top.penalized_plateau_score||0).toFixed(3), top.params_label || "-"],
+  ["Top Meseta Score", (topCell.penalized_plateau_score||0).toFixed(3), topCell.params_label || "-"],
   ["Bootstrap P95 DD", dashData.bootstrap ? (dashData.bootstrap.max_dd.p95*100).toFixed(1)+"%" : "-", dashData.bootstrap ? dashData.bootstrap.simulations + " sims" : "N/A"]
 ].map(k => '<div class="kpi"><div class="l">'+k[0]+'</div><div class="v">'+k[1]+'</div><div style="font-size:11px;color:var(--mut)">'+k[2]+'</div></div>').join("");
 
