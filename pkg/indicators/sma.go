@@ -17,6 +17,9 @@ func SMAInto(dst []float64, src []float64, period int) IndicatorResult {
 	if len(src) < period {
 		return IndicatorResult{Values: out, Offset: offset}
 	}
+	if _, err := taCore.SMA(0, len(src)-1, src, period, out[offset:]); err == nil {
+		return IndicatorResult{Values: out, Offset: offset}
+	}
 
 	var sum float64
 	for i := 0; i < period; i++ {
