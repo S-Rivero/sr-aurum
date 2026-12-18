@@ -16,6 +16,9 @@ func ROCInto(dst, src []float64, period int) IndicatorResult {
 	if n <= period {
 		return IndicatorResult{Values: out, Offset: offset}
 	}
+	if _, err := taCore.ROC(0, n-1, src, period, out[offset:]); err == nil {
+		return IndicatorResult{Values: out, Offset: offset}
+	}
 
 	for i := period; i < n; i++ {
 		prev := src[i-period]

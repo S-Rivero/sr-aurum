@@ -23,6 +23,9 @@ func WMAInto(dst []float64, src []float64, period int) IndicatorResult {
 		copy(out, src)
 		return IndicatorResult{Values: out, Offset: offset}
 	}
+	if _, err := taCore.WMA(0, len(src)-1, src, period, out[offset:]); err == nil {
+		return IndicatorResult{Values: out, Offset: offset}
+	}
 
 	weightSum := float64(period*(period+1)) / 2.0
 	pf := float64(period)

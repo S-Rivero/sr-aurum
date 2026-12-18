@@ -19,6 +19,9 @@ func ATRInto(dst, high, low, close []float64, period int) IndicatorResult {
 	if len(close) <= period {
 		return IndicatorResult{Values: out, Offset: offset}
 	}
+	if _, err := taCore.ATR(0, len(close)-1, high, low, close, period, out[offset:]); err == nil {
+		return IndicatorResult{Values: out, Offset: offset}
+	}
 
 	pf := float64(period)
 	sum := 0.0

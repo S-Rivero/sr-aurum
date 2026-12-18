@@ -31,6 +31,19 @@ func ADXInto(dstPlusDI, dstMinusDI, dstADX, high, low, close []float64, period i
 			ADX:     IndicatorResult{Values: adx, Offset: adxOffset},
 		}
 	}
+	_, errP := taCore.PLUS_DI(0, n-1, high, low, close, period, pdi[diOffset:])
+	_, errM := taCore.MINUS_DI(0, n-1, high, low, close, period, mdi[diOffset:])
+	var errA error
+	if n > adxOffset {
+		_, errA = taCore.ADX(0, n-1, high, low, close, period, adx[adxOffset:])
+	}
+	if errP == nil && errM == nil && errA == nil {
+		return ADXResult{
+			PlusDI:  IndicatorResult{Values: pdi, Offset: diOffset},
+			MinusDI: IndicatorResult{Values: mdi, Offset: diOffset},
+			ADX:     IndicatorResult{Values: adx, Offset: adxOffset},
+		}
+	}
 
 	pf := float64(period)
 	var smoothTR, smoothPDM, smoothMDM float64

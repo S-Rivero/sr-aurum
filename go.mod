@@ -2,6 +2,8 @@ module sr-aurum
 
 go 1.23.4
 
+require ta-lib.github.io/go v0.8.4
+
 require (
 	github.com/dustin/go-humanize v1.0.1 // indirect
 	github.com/google/uuid v1.6.0 // indirect
