@@ -13,13 +13,19 @@ Built for deterministic multi-timeframe simulation, zero-allocation hot paths, b
 
 ---
 
-## Research Dashboard Preview (`cmd/sweep report`)
+## Research & Backtesting Previews
 
-Self-contained interactive HTML dashboard generated directly from `research.db` using pure Go (`internal/research/report`), shown below on 100% synthetic benchmark data (`swp_demo_synthetic`; dashboard UI currently in Spanish):
+Interactive HTML reports generated from real historical Binance data (`BTCUSDT`, pessimistic intra-candle execution, zero look-ahead; UI currently in Spanish):
 
-| Parameter Sensitivity & 2D Plateau Heatmap | Monte Carlo Block Bootstrap, ML Audit & Cell Explorer |
+### 1. Multi-Year Backtest Equity Curve (`2018–2026` · IS / OOS / Sealed Holdout)
+
+![8-Year BTCUSDT Equity Curve with IS, OOS, and Holdout Zones](docs/assets/01_equity_curve_is_oos_holdout.png)
+
+### 2. Monte Carlo Risk & Parameter Plateau Sweeps
+
+| Monte Carlo Fan Chart (100 Paths) & Sequence-of-Returns Stress | Native Go Sweeper (`cmd/sweep report` · 126 Cells, 2D Plateau Heatmap) |
 | :---: | :---: |
-| ![Sweep Dashboard Overview](docs/assets/01_sweep_dashboard_overview.png) | ![Sweep Dashboard Monte Carlo & Cell Explorer](docs/assets/02_sweep_dashboard_montecarlo.png) |
+| ![Monte Carlo Fan Chart and Sequence Risk](docs/assets/02_montecarlo_sequence_risk.png) | ![Go Sweeper Sensitivity and 2D Plateau Heatmap](docs/assets/03_sweep_plateau_heatmap.png) |
 
 ---
 
@@ -71,7 +77,7 @@ sr-aurum/
 │       └── report/                # Self-contained interactive HTML research dashboard generator
 ├── config/                        # Versioned example profiles, strategy templates & sweep manifests
 ├── docs/
-│   ├── assets/                    # Synthetic dashboard screenshots
+│   ├── assets/                    # Real backtest & sweeper HTML report previews (public BTCUSDT data)
 │   ├── fases/                     # Phase design blueprints & master roadmap
 │   ├── journal/                   # Scientific research log, ADRs (DEC-031..035) & documented Holdout failures
 │   └── INVARIANTES.md             # Full specification of the 13 hard system invariants

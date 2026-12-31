@@ -44,7 +44,7 @@ Registro experimental, decisiones arquitectónicas y guías operativas:
 - **[`journal/README.md`](journal/README.md):** Diario de investigación científica, capítulos (`CAP-032`..`CAP-034`), ADRs (`DEC-031`..`DEC-035`) y resultados negativos documentados ([`journal/EXPERIENCIAS_FALLIDAS.md`](journal/EXPERIENCIAS_FALLIDAS.md)).
 - **[`Diccionario_Indicadores.md`](Diccionario_Indicadores.md):** Referencia técnica y fórmulas de los indicadores implementados en `pkg/indicators`.
 - **[`ESTRATEGIA_USUARIO.md`](ESTRATEGIA_USUARIO.md):** Guía de diseño y parametrización de estrategias declarativas YAML.
-- **[`assets/`](assets/):** Capturas sintéticas del dashboard HTML interactivo generado por `cmd/sweep report`.
+- **[`assets/`](assets/):** Capturas reales de reportes HTML de backtesting, Monte Carlo y sweeps (`cmd/sweep report`) sobre datos históricos públicos de Binance (`BTCUSDT`).
 
 ---
 
