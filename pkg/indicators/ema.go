@@ -18,6 +18,9 @@ func EMAInto(dst []float64, src []float64, period int) IndicatorResult {
 	if len(src) < period {
 		return IndicatorResult{Values: out, Offset: offset}
 	}
+	if _, err := taCore.EMA(0, len(src)-1, src, period, out[offset:]); err == nil {
+		return IndicatorResult{Values: out, Offset: offset}
+	}
 
 	// Calculate the initial simple moving average (SMA)
 	sma := 0.0

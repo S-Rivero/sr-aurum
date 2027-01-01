@@ -19,6 +19,9 @@ func ParabolicSARInto(dst, high, low []float64, step, maxStep float64) Indicator
 	if len(high) < 2 {
 		return IndicatorResult{Values: out, Offset: offset}
 	}
+	if _, err := taCore.SAR(0, len(high)-1, high, low, step, maxStep, out[offset:]); err == nil {
+		return IndicatorResult{Values: out, Offset: offset}
+	}
 
 	// Inicialización siguiendo TA-Lib (ta_SAR.c): orienta tendencia inicial con -DM de barra 1.
 	diffP := high[1] - high[0]

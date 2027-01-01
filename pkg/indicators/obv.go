@@ -12,6 +12,9 @@ func OBVInto(dst, close, volume []float64) IndicatorResult {
 		return IndicatorResult{Values: dst[:0], Offset: 0}
 	}
 	out := PrepareBuffer(dst, n, 0)
+	if _, err := taCore.OBV(0, n-1, close, volume, out); err == nil {
+		return IndicatorResult{Values: out, Offset: 0}
+	}
 	out[0] = volume[0]
 	for i := 1; i < n; i++ {
 		if close[i] > close[i-1] {

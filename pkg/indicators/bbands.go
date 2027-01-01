@@ -2,6 +2,8 @@ package indicators
 
 import (
 	"math"
+
+	talib "ta-lib.github.io/go"
 )
 
 // BollingerBands calcula las Bandas de Bollinger (Upper, Middle, Lower) para la serie src.
@@ -20,6 +22,14 @@ func BollingerBandsInto(dstUpper, dstMiddle, dstLower, src []float64, period int
 	l := PrepareBuffer(dstLower, len(src), offset)
 
 	if len(src) < period {
+		return BBandsResult{
+			Upper:  IndicatorResult{Values: u, Offset: offset},
+			Middle: IndicatorResult{Values: m, Offset: offset},
+			Lower:  IndicatorResult{Values: l, Offset: offset},
+		}
+	}
+	if _, err := taCore.BBANDS(0, len(src)-1, src, period, stdDevMult, stdDevMult, talib.MATypeSMA,
+		u[offset:], m[offset:], l[offset:]); err == nil {
 		return BBandsResult{
 			Upper:  IndicatorResult{Values: u, Offset: offset},
 			Middle: IndicatorResult{Values: m, Offset: offset},
